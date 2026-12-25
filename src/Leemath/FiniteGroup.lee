@@ -1,0 +1,235 @@
+/-! # Leemath.FiniteGroup
+
+Finite groups and **Lagrange's theorem** (counting uses classical decidability).
+
+A finite group is given by a duplicate-free list `elems` of all its elements (`IsEnum`); the
+size of a subset `P` is `card elems P`, the number of entries satisfying `P`.
+
+- Left multiplication `x ↦ a·x` permutes `elems` (`perm_mul_left`), so **every coset `aH` is
+  as large as `H`** (`card_coset`).
+- **Lagrange's theorem** (`lagrange`): the order of a subgroup divides the order of the group.
+  Strong induction on the size of a union of cosets `S`: removing one coset from `S` leaves a
+  union of cosets.
+- Corollary: **a group of prime order has only the trivial subgroup and itself**
+  (`subgroup_of_prime`).
+-/
+import Leemath.GroupHom
+import Leemath.NumberTheory
+import Leemath.ListPerm
+
+namespace Leemath
+
+namespace FiniteGroup
+
+open Leemath.Group Leemath.Monoid Leemath.GroupHom Leemath.ListPerm Classical
+
+/-! ## Counting -/
+
+section Count
+
+variable {α : Type}
+
+theorem ite01_pos {p : Prop} [Decidable p] (h : p) : (if p then (1 : Nat) else 0) = 1 := if_pos h
+
+theorem ite01_neg {p : Prop} [Decidable p] (h : ¬p) : (if p then (1 : Nat) else 0) = 0 := if_neg h
+
+/-- The number of entries of `l` satisfying `P`. -/
+noncomputable def card : List α → Set α → Nat
+  | [], _ => 0
+  | x :: l, P => (if P x then 1 else 0) + card l P
+
+theorem card_nil (P : Set α) : card [] P = 0 unfolding card := rfl
+
+theorem card_cons (x : α) (l : List α) (P : Set α) :
+    card (x :: l) P = (if P x then 1 else 0) + card l P unfolding card := rfl
+
+theorem card_eraseL {P : Set α} {x : α} : {l : List α} → x ∈ l →
+    card l P = (if P x then 1 else 0) + card (eraseL l x) P
+  | [], h => absurd h (List.not_mem_nil x)
+  | b :: l, h => by
+    rw [eraseL_cons]
+    by_cases e : b = x
+    · rw [if_pos e, card_cons, e]
+    · rw [if_neg e, card_cons, card_cons]
+      cases List.mem_cons.mp h with
+      | inl e2 => exact absurd e2.symm e
+      | inr hm =>
+        rw [card_eraseL hm]
+        omega
+
+/-- Permuting a list keeps every count. -/
+theorem card_perm {P : Set α} : {l₁ l₂ : List α} → Perm l₁ l₂ → card l₁ P = card l₂ P
+  | [], l₂, h => by rw [Perm.nil_eq h]
+  | x :: l₁, l₂, h => by
+    have hx : x ∈ l₂ := h.mem_iff.mp (List.mem_cons_self x l₁)
+    have h2 : Perm l₁ (eraseL l₂ x) := (h.trans (perm_cons_erase hx)).cons_inv
+    rw [card_cons, card_eraseL hx, card_perm h2]
+
+theorem card_map {β : Type} (f : α → β) (P : Set β) : (l : List α) →
+    card (l.map f) P = card l (fun x => P (f x))
+  | [] => by rw [List.map_nil, card_nil, card_nil]
+  | x :: l => by
+    rw [List.map_cons, card_cons, card_cons, card_map f P l]
+
+theorem card_congr {P Q : Set α} : (l : List α) → (∀ x, x ∈ l → (P x ↔ Q x)) → card l P = card l Q
+  | [], _ => by rw [card_nil, card_nil]
+  | x :: l, h => by
+    rw [card_cons, card_cons, card_congr l (fun y hy => h y (List.mem_cons_of_mem x hy))]
+    by_cases hp : P x
+    · rw [if_pos hp, if_pos ((h x (List.mem_cons_self x l)).mp hp)]
+    · have hq : ¬Q x := fun hq => hp ((h x (List.mem_cons_self x l)).mpr hq)
+      rw [if_neg hp, if_neg hq]
+
+theorem card_cons_pos {P : Set α} {x : α} (l : List α) (h : P x) :
+    card (x :: l) P = 1 + card l P := by
+  rw [card_cons, ite01_pos h]
+
+theorem card_cons_neg {P : Set α} {x : α} (l : List α) (h : ¬P x) :
+    card (x :: l) P = card l P := by
+  rw [card_cons, ite01_neg h, _root_.Nat.zero_add]
+
+/-- Splitting a count: `|S| = |S ∩ T| + |S \ T|`. -/
+theorem card_split (S T : Set α) : (l : List α) →
+    card l S = card l (fun x => S x ∧ T x) + card l (fun x => S x ∧ ¬T x)
+  | [] => by rw [card_nil, card_nil, card_nil]
+  | x :: l => by
+    have ih := card_split S T l
+    by_cases hS : S x
+    · by_cases hT : T x
+      · rw [card_cons_pos l hS, card_cons_pos (P := fun y => S y ∧ T y) l ⟨hS, hT⟩,
+          card_cons_neg (P := fun y => S y ∧ ¬T y) l (fun h => h.right hT), ih]
+        omega
+      · rw [card_cons_pos l hS, card_cons_neg (P := fun y => S y ∧ T y) l (fun h => hT h.right),
+          card_cons_pos (P := fun y => S y ∧ ¬T y) l ⟨hS, hT⟩, ih]
+        omega
+    · rw [card_cons_neg l hS, card_cons_neg (P := fun y => S y ∧ T y) l (fun h => hS h.left),
+        card_cons_neg (P := fun y => S y ∧ ¬T y) l (fun h => hS h.left), ih]
+
+/-- A positive count has a witness. -/
+theorem exists_of_card_pos {S : Set α} : {l : List α} → 0 < card l S → ∃ a, S a
+  | [], h => by
+    rw [card_nil] at h
+    omega
+  | x :: l, h => by
+    rw [card_cons] at h
+    by_cases hS : S x
+    · exact ⟨x, hS⟩
+    · rw [if_neg hS] at h
+      exact exists_of_card_pos (by omega)
+
+theorem card_pos_of_mem {S : Set α} {a : α} (hS : S a) : {l : List α} → a ∈ l → 0 < card l S
+  | [], h => absurd h (List.not_mem_nil a)
+  | x :: l, h => by
+    rw [card_cons]
+    cases List.mem_cons.mp h with
+    | inl e =>
+      rw [e] at hS
+      rw [ite01_pos hS]
+      omega
+    | inr hm =>
+      have := card_pos_of_mem hS hm
+      omega
+
+theorem card_true : (l : List α) → card l (fun _ => True) = l.length
+  | [] => by rw [card_nil, length_nil']
+  | x :: l => by
+    rw [card_cons, if_pos trivial, card_true l, length_cons']
+    omega
+
+end Count
+
+/-! ## Cosets and Lagrange's theorem -/
+
+variable {G : Type} [Group G]
+
+/-- `elems` enumerates the whole group: no duplicates, every element. -/
+abbrev IsEnum (elems : List G) : Prop := Nodup elems ∧ ∀ g, g ∈ elems
+
+/-- Left multiplication permutes the whole group. -/
+theorem perm_mul_left {elems : List G} (he : IsEnum elems) (a : G) :
+    Perm (elems.map (fun x => a * x)) elems := by
+  apply perm_of_nodup
+  · apply nodup_map he.left
+    intro x y _ _ h
+    exact mul_left_cancel a x y h
+  · exact he.left
+  · intro g
+    constructor
+    · intro _
+      exact he.right g
+    · intro _
+      apply List.mem_map.mpr
+      refine ⟨inv a * g, he.right _, ?_⟩
+      show a * (inv a * g) = g
+      rw [← Monoid.mul_assoc, mul_right_inv, Monoid.one_mul]
+
+/-- **Translation keeps sizes**: `|{x | P(a⁻¹x)}| = |P|`. -/
+theorem card_translate {elems : List G} (he : IsEnum elems) (a : G) (P : Set G) :
+    card elems (fun x => P (inv a * x)) = card elems P := by
+  have h := card_perm (P := P) (perm_mul_left he (inv a))
+  rw [card_map] at h
+  exact h
+
+/-- The coset `aH = {x | a⁻¹x ∈ H}`. -/
+abbrev coset (a : G) (H : Set G) : Set G := fun x => inv a * x ∈ H
+
+/-- **Every coset is as large as `H`.** -/
+theorem card_coset {elems : List G} (he : IsEnum elems) (a : G) (H : Set G) :
+    card elems (coset a H) = card elems H := card_translate he a H
+
+/-- `(x⁻¹y)⁻¹ = y⁻¹x`. -/
+theorem inv_inv_mul (x y : G) : inv (inv x * y) = inv y * x := by
+  apply Eq.symm
+  apply inv_unique _ (mul_right_inv _)
+  rw [Monoid.mul_assoc, ← Monoid.mul_assoc x, mul_right_inv, Monoid.one_mul, mul_left_inv]
+
+/-- **Lagrange's theorem**: the order of a subgroup `H` of a finite group divides `|G|`. -/
+theorem lagrange {elems : List G} (he : IsEnum elems) {H : Set G} (hH : IsSubgroup H) :
+    card elems H ∣ elems.length := by
+  -- if `S` is a union of cosets then `|H|` divides `|S|` (strong induction on `|S|`)
+  have key : ∀ n, ∀ S : Set G, card elems S = n →
+      (∀ x y, S x → inv x * y ∈ H → S y) → card elems H ∣ card elems S := by
+    apply Leemath.Nat.strong_induction (P := fun n => ∀ S : Set G, card elems S = n →
+      (∀ x y, S x → inv x * y ∈ H → S y) → card elems H ∣ card elems S)
+    intro n ih S hn hS
+    cases _root_.Nat.eq_zero_or_pos (card elems S) with
+    | inl h0 =>
+      rw [h0]
+      exact Leemath.Nat.dvd_zero _
+    | inr hpos =>
+      obtain ⟨a, ha⟩ := exists_of_card_pos hpos
+      -- `aH ⊆ S`
+      have hsub : ∀ x, coset a H x → S x := fun x hx => hS a x ha hx
+      have hsplit := card_split S (coset a H) elems
+      have hinter : card elems (fun x => S x ∧ coset a H x) = card elems H := by
+        rw [← card_coset he a H]
+        apply card_congr
+        intro x _
+        exact ⟨fun h => h.right, fun h => ⟨hsub x h, h⟩⟩
+      have hrest : card elems H ∣ card elems (fun x => S x ∧ ¬coset a H x) := by
+        have hHpos : 0 < card elems H := card_pos_of_mem hH.left (he.right Monoid.one)
+        apply ih _ (by rw [← hn, hsplit, hinter]; omega) _ rfl
+        intro x y hx hxy
+        refine ⟨hS x y hx.left hxy, ?_⟩
+        intro hy
+        apply hx.right
+        -- `a⁻¹y ∈ H`, `x⁻¹y ∈ H` ⇒ `a⁻¹x = (a⁻¹y)(x⁻¹y)⁻¹ ∈ H`
+        have e : inv a * x = inv a * y * inv (inv x * y) := by
+          rw [inv_inv_mul, Monoid.mul_assoc, ← Monoid.mul_assoc y, mul_right_inv, Monoid.one_mul]
+        show inv a * x ∈ H
+        rw [e]
+        exact hH.right.left _ _ hy (hH.right.right _ hxy)
+      rw [hsplit, hinter]
+      exact Leemath.Nat.dvd_add (Leemath.Nat.dvd_refl _) hrest
+  have huniv := key _ (fun _ => True) rfl (fun _ _ _ _ => trivial)
+  rw [card_true] at huniv
+  exact huniv
+
+/-- **A group of prime order has only two kinds of subgroups**: `|H| = 1` or `|H| = p`. -/
+theorem subgroup_of_prime {elems : List G} (he : IsEnum elems) {H : Set G} (hH : IsSubgroup H)
+    (hp : NumberTheory.Prime elems.length) : card elems H = 1 ∨ card elems H = elems.length :=
+  (NumberTheory.prime_def.mp hp).right _ (lagrange he hH)
+
+end FiniteGroup
+
+end Leemath

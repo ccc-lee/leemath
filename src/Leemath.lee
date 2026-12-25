@@ -27,6 +27,7 @@ import Leemath.Mersenne
 import Leemath.GroupHom
 import Leemath.RingHom
 import Leemath.QuotGroup
+import Leemath.FiniteGroup
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey
