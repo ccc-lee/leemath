@@ -41,6 +41,7 @@ import Leemath.QuadResidue
 import Leemath.SqrtOneMod
 import Leemath.PrimeThree
 import Leemath.FourSquares
+import Leemath.GaussInt
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

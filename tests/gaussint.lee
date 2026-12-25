@@ -1,0 +1,14 @@
+-- Gaussian integers: ring laws, multiplicative norm, Euclidean division, PID, gcd.
+import Leemath.GaussInt
+open Leemath Leemath.GaussInt
+
+example : i * i = -1 := i_mul_i
+example (z w : GaussInt) : norm (z * w) = norm z * norm w := norm_mul z w
+example (z w : GaussInt) (hw : w ≠ 0) : ∃ q r, z = q * w + r ∧ (r = 0 ∨ norm r < norm w) :=
+  euclidean_div z w hw
+example (a b : GaussInt) : ∃ d, d ∣ a ∧ d ∣ b ∧ ∀ c, c ∣ a → c ∣ b → c ∣ d := exists_gcd a b
+
+#eval norm ⟨3, 4⟩
+-- expect: 25
+#eval (GaussInt.re (gmul ⟨1, 2⟩ ⟨3, 4⟩), GaussInt.im (gmul ⟨1, 2⟩ ⟨3, 4⟩))
+-- expect: (-5, 10)

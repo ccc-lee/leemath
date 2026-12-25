@@ -1,0 +1,502 @@
+/-! # Leemath.GaussInt
+
+**The Gaussian integers `ℤ[i]` form a Euclidean ring, so every ideal is principal (a PID) and
+any two elements have a greatest common divisor.** No new axioms (classical logic only);
+depends on `QuotRing` (ideals, principal ideals `span`).
+
+- `GaussInt`: `re + im·i` (`re, im : Int`), componentwise `+`, complex `*`; a commutative ring.
+- Conjugate `conj` and norm `norm z = re² + im²` (a natural number); **the norm is
+  multiplicative** (`norm_mul`).
+- **Euclidean division** (`euclidean_div`): `w ≠ 0` ⇒ `z = q·w + r` with `r = 0` or
+  `norm r < norm w`. No rounding: take `q` minimising `norm (z − q·w)`; if the remainder were
+  not smaller than `w`, one of `r ± w`, `r ± i·w` would be smaller.
+- **Every ideal is principal** (`ideal_principal`); **gcds exist** (`exists_gcd`).
+
+In Lee `norm z` is `Int.natAbs (normSq z)` (the original uses `toNat`; equal since
+`normSq z ≥ 0`).
+-/
+import Leemath.QuotRing
+import Std.Rat
+
+namespace Leemath
+
+open Leemath.Ring Leemath.CommRing Leemath.RingHom Classical
+
+/-- **Gaussian integers** `re + im·i`. -/
+structure GaussInt where
+  re : Int
+  im : Int
+
+namespace GaussInt
+
+/-! The operations are defined as functions and handed to the `CommRing` instance, so that
+`+`, `*`, `0`, `1`, `−` all come from that one instance (which `ring` then sees). -/
+
+def gadd (a b : GaussInt) : GaussInt := ⟨a.re + b.re, a.im + b.im⟩
+def gmul (a b : GaussInt) : GaussInt := ⟨a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re⟩
+def gzero : GaussInt := ⟨0, 0⟩
+def gone : GaussInt := ⟨1, 0⟩
+def gneg (a : GaussInt) : GaussInt := ⟨-a.re, -a.im⟩
+
+theorem gadd_re (a b : GaussInt) : (gadd a b).re = a.re + b.re unfolding gadd := rfl
+theorem gadd_im (a b : GaussInt) : (gadd a b).im = a.im + b.im unfolding gadd := rfl
+theorem gmul_re (a b : GaussInt) : (gmul a b).re = a.re * b.re - a.im * b.im unfolding gmul := rfl
+theorem gmul_im (a b : GaussInt) : (gmul a b).im = a.re * b.im + a.im * b.re unfolding gmul := rfl
+theorem gneg_re (a : GaussInt) : (gneg a).re = -a.re unfolding gneg := rfl
+theorem gneg_im (a : GaussInt) : (gneg a).im = -a.im unfolding gneg := rfl
+theorem gzero_re : gzero.re = 0 unfolding gzero := rfl
+theorem gzero_im : gzero.im = 0 unfolding gzero := rfl
+theorem gone_re : gone.re = 1 unfolding gone := rfl
+theorem gone_im : gone.im = 0 unfolding gone := rfl
+
+/-- Equal real and imaginary parts give equal Gaussian integers. -/
+theorem ext' : {a b : GaussInt} → a.re = b.re → a.im = b.im → a = b
+  | ⟨ar, ai⟩, ⟨br, bi⟩, h1, h2 => by
+    have e1 : ar = br := h1
+    have e2 : ai = bi := h2
+    rw [e1, e2]
+
+theorem gi_add_assoc (a b c : GaussInt) : gadd (gadd a b) c = gadd a (gadd b c) := by
+  apply ext'
+  · rw [gadd_re, gadd_re, gadd_re, gadd_re]
+    ring
+  · rw [gadd_im, gadd_im, gadd_im, gadd_im]
+    ring
+
+theorem gi_add_comm (a b : GaussInt) : gadd a b = gadd b a := by
+  apply ext'
+  · rw [gadd_re, gadd_re]
+    ring
+  · rw [gadd_im, gadd_im]
+    ring
+
+theorem gi_add_zero (a : GaussInt) : gadd a gzero = a := by
+  apply ext'
+  · rw [gadd_re, gzero_re]
+    ring
+  · rw [gadd_im, gzero_im]
+    ring
+
+theorem gi_add_left_neg (a : GaussInt) : gadd (gneg a) a = gzero := by
+  apply ext'
+  · rw [gadd_re, gneg_re, gzero_re]
+    ring
+  · rw [gadd_im, gneg_im, gzero_im]
+    ring
+
+theorem gi_mul_assoc (a b c : GaussInt) : gmul (gmul a b) c = gmul a (gmul b c) := by
+  apply ext'
+  · rw [gmul_re, gmul_re, gmul_im, gmul_re, gmul_re, gmul_im]
+    ring
+  · rw [gmul_im, gmul_re, gmul_im, gmul_im, gmul_re, gmul_im]
+    ring
+
+theorem gi_one_mul (a : GaussInt) : gmul gone a = a := by
+  apply ext'
+  · rw [gmul_re, gone_re, gone_im]
+    ring
+  · rw [gmul_im, gone_re, gone_im]
+    ring
+
+theorem gi_mul_one (a : GaussInt) : gmul a gone = a := by
+  apply ext'
+  · rw [gmul_re, gone_re, gone_im]
+    ring
+  · rw [gmul_im, gone_re, gone_im]
+    ring
+
+theorem gi_left_distrib (a b c : GaussInt) : gmul a (gadd b c) = gadd (gmul a b) (gmul a c) := by
+  apply ext'
+  · rw [gmul_re, gadd_re, gadd_im, gadd_re, gmul_re, gmul_re]
+    ring
+  · rw [gmul_im, gadd_re, gadd_im, gadd_im, gmul_im, gmul_im]
+    ring
+
+theorem gi_right_distrib (a b c : GaussInt) : gmul (gadd a b) c = gadd (gmul a c) (gmul b c) := by
+  apply ext'
+  · rw [gmul_re, gadd_re, gadd_im, gadd_re, gmul_re, gmul_re]
+    ring
+  · rw [gmul_im, gadd_re, gadd_im, gadd_im, gmul_im, gmul_im]
+    ring
+
+theorem gi_mul_comm (a b : GaussInt) : gmul a b = gmul b a := by
+  apply ext'
+  · rw [gmul_re, gmul_re]
+    ring
+  · rw [gmul_im, gmul_im]
+    ring
+
+theorem gi_zero_ne_one : gzero ≠ gone := by
+  intro h
+  have h' := congrArg GaussInt.re h
+  rw [gzero_re, gone_re] at h'
+  exact absurd h' (by decide)
+
+/-- **The Gaussian integers form a commutative ring.** -/
+instance instCommRing : CommRing GaussInt where
+  zero := gzero
+  one := gone
+  add := gadd
+  mul := gmul
+  neg := gneg
+  add_assoc := fun a b c => gi_add_assoc a b c
+  add_comm := fun a b => gi_add_comm a b
+  add_zero := fun a => gi_add_zero a
+  add_left_neg := fun a => gi_add_left_neg a
+  mul_assoc := fun a b c => gi_mul_assoc a b c
+  one_mul := fun a => gi_one_mul a
+  mul_one := fun a => gi_mul_one a
+  left_distrib := fun a b c => gi_left_distrib a b c
+  right_distrib := fun a b c => gi_right_distrib a b c
+  zero_ne_one := fun h => gi_zero_ne_one h
+  mul_comm := fun a b => gi_mul_comm a b
+
+theorem add_re (a b : GaussInt) : (a + b).re = a.re + b.re := gadd_re a b
+theorem add_im (a b : GaussInt) : (a + b).im = a.im + b.im := gadd_im a b
+theorem mul_re (a b : GaussInt) : (a * b).re = a.re * b.re - a.im * b.im := gmul_re a b
+theorem mul_im (a b : GaussInt) : (a * b).im = a.re * b.im + a.im * b.re := gmul_im a b
+theorem neg_re (a : GaussInt) : (-a).re = -a.re := gneg_re a
+theorem neg_im (a : GaussInt) : (-a).im = -a.im := gneg_im a
+theorem zero_re : (0 : GaussInt).re = 0 := gzero_re
+theorem zero_im : (0 : GaussInt).im = 0 := gzero_im
+theorem one_re : (1 : GaussInt).re = 1 := gone_re
+theorem one_im : (1 : GaussInt).im = 0 := gone_im
+
+/-- The imaginary unit `i`. -/
+def i : GaussInt := ⟨0, 1⟩
+
+theorem i_re : i.re = 0 unfolding i := rfl
+theorem i_im : i.im = 1 unfolding i := rfl
+
+/-- `i² = −1`. -/
+theorem i_mul_i : i * i = -1 := by
+  apply ext'
+  · rw [mul_re, i_re, i_im, neg_re, one_re]
+    ring
+  · rw [mul_im, i_re, i_im, neg_im, one_im]
+    ring
+
+/-- The literal `0` and `1` of `GaussInt` as `Int` casts (for `ring`, lee-requests #2). -/
+theorem zero_eq_cast : (0 : GaussInt) = ((0 : Int) : GaussInt) := (intCast_zero (R := GaussInt)).symm
+
+theorem one_eq_cast : (1 : GaussInt) = ((1 : Int) : GaussInt) := (intCast_one (R := GaussInt)).symm
+
+theorem sub_re (a b : GaussInt) : (a - b).re = a.re - b.re := by
+  show (a + -b).re = a.re - b.re
+  rw [add_re, neg_re]
+  ring
+
+theorem sub_im (a b : GaussInt) : (a - b).im = a.im - b.im := by
+  show (a + -b).im = a.im - b.im
+  rw [add_im, neg_im]
+  ring
+
+/-- Squares of integers are nonnegative. -/
+theorem sq_nonneg_int (a : Int) : 0 ≤ a * a := Int.mul_self_nonneg a
+
+/-- Squares of nonzero integers are positive. -/
+theorem sq_pos_int {a : Int} (h : a ≠ 0) : 0 < a * a := by
+  by_cases h0 : 0 < a
+  · exact Int.mul_pos h0 h0
+  · have h1 : a < 0 := by linarith
+    exact Int.mul_pos_of_neg_of_neg h1 h1
+
+/-- The conjugate: `conj (a + bi) = a − bi`. -/
+def conj (z : GaussInt) : GaussInt := ⟨z.re, -z.im⟩
+
+theorem conj_re (z : GaussInt) : (conj z).re = z.re unfolding conj := rfl
+theorem conj_im (z : GaussInt) : (conj z).im = -z.im unfolding conj := rfl
+
+/-- The squared norm (as an integer): `re² + im²`. -/
+def normSq (z : GaussInt) : Int := z.re * z.re + z.im * z.im
+
+theorem normSq_eq (z : GaussInt) : normSq z = z.re * z.re + z.im * z.im unfolding normSq := rfl
+
+/-- **The norm** `N(z) = re² + im²` (a natural number). -/
+def norm (z : GaussInt) : Nat := Int.natAbs (normSq z)
+
+theorem norm_eq (z : GaussInt) : norm z = Int.natAbs (normSq z) unfolding norm := rfl
+
+theorem normSq_nonneg (z : GaussInt) : 0 ≤ normSq z := by
+  rw [normSq_eq]
+  have h1 := sq_nonneg_int z.re
+  have h2 := sq_nonneg_int z.im
+  linarith
+
+/-- `normSq z = 0 ⇔ z = 0`. -/
+theorem normSq_eq_zero {z : GaussInt} : normSq z = 0 ↔ z = 0 := by
+  constructor
+  · intro h
+    rw [normSq_eq] at h
+    have h1 := sq_nonneg_int z.re
+    have h2 := sq_nonneg_int z.im
+    have hre : z.re = 0 := by
+      apply by_contra
+      intro hne
+      have := sq_pos_int hne
+      linarith
+    have him : z.im = 0 := by
+      apply by_contra
+      intro hne
+      have := sq_pos_int hne
+      linarith
+    apply ext'
+    · rw [hre, zero_re]
+    · rw [him, zero_im]
+  · intro h
+    rw [h, normSq_eq, zero_re, zero_im]
+    ring
+
+/-- `normSq` as a cast of `norm`. -/
+theorem normSq_eq_norm (z : GaussInt) : normSq z = (norm z : Int) := by
+  rw [norm_eq]
+  exact Int.eq_natAbs_of_nonneg (normSq_nonneg z)
+
+/-- `norm z = 0 ⇔ z = 0`. -/
+theorem norm_eq_zero {z : GaussInt} : norm z = 0 ↔ z = 0 := by
+  rw [norm_eq, Int.natAbs_zero_iff]
+  exact normSq_eq_zero
+
+/-- Nonzero elements have positive norm. -/
+theorem norm_pos {z : GaussInt} (hz : z ≠ 0) : 0 < norm z := by
+  cases _root_.Nat.eq_zero_or_pos (norm z) with
+  | inl h => exact absurd (norm_eq_zero.mp h) hz
+  | inr h => exact h
+
+/-- `z · conj z = N(z)` (as the Gaussian integer `⟨normSq z, 0⟩`). -/
+theorem mul_conj (z : GaussInt) : z * conj z = ⟨normSq z, 0⟩ := by
+  apply ext'
+  · rw [mul_re, conj_re, conj_im, normSq_eq]
+    show z.re * z.re - z.im * -z.im = z.re * z.re + z.im * z.im
+    ring
+  · rw [mul_im, conj_re, conj_im]
+    show z.re * -z.im + z.im * z.re = 0
+    ring
+
+theorem normSq_mul (z w : GaussInt) : normSq (z * w) = normSq z * normSq w := by
+  rw [normSq_eq, normSq_eq, normSq_eq, mul_re, mul_im]
+  ring
+
+/-- **The norm is multiplicative**: `N(z·w) = N(z)·N(w)`. -/
+theorem norm_mul (z w : GaussInt) : norm (z * w) = norm z * norm w := by
+  rw [norm_eq, norm_eq, norm_eq, normSq_mul, Int.natAbs_mul]
+
+theorem norm_conj (z : GaussInt) : norm (conj z) = norm z := by
+  rw [norm_eq, norm_eq, normSq_eq, normSq_eq, conj_re, conj_im]
+  have e : z.re * z.re + -z.im * -z.im = z.re * z.re + z.im * z.im := by ring
+  rw [e]
+
+theorem norm_one : norm 1 = 1 := by
+  rw [norm_eq, normSq_eq, one_re, one_im]
+  have e : (1 : Int) * 1 + 0 * 0 = ((1 : Nat) : Int) := by ring
+  rw [e, Int.natAbs_natCast]
+
+theorem norm_i : norm i = 1 := by
+  rw [norm_eq, normSq_eq, i_re, i_im]
+  have e : (0 : Int) * 0 + 1 * 1 = ((1 : Nat) : Int) := by ring
+  rw [e, Int.natAbs_natCast]
+
+/-! ## Euclidean division -/
+
+/-- A nonempty set has an element of least norm (strong induction on the norm). -/
+theorem exists_min_norm (s : Set GaussInt) (hne : ∃ z, z ∈ s) :
+    ∃ d, d ∈ s ∧ ∀ z, z ∈ s → norm d ≤ norm z := by
+  have aux : ∀ n : Nat, ∀ z, z ∈ s → norm z ≤ n → ∃ d, d ∈ s ∧ ∀ y, y ∈ s → norm d ≤ norm y := by
+    intro n
+    induction n with
+    | zero =>
+      intro z hz hzn
+      exact ⟨z, hz, fun y _ => by omega⟩
+    | succ n ih =>
+      intro z hz hzn
+      by_cases hlt : ∃ y, y ∈ s ∧ norm y < norm z
+      · obtain ⟨y, hy, hylt⟩ := hlt
+        exact ih y hy (by omega)
+      · refine ⟨z, hz, ?_⟩
+        intro y hy
+        apply by_contra
+        intro h
+        exact hlt ⟨y, hy, by omega⟩
+  obtain ⟨z0, hz0⟩ := hne
+  exact aux (norm z0) z0 hz0 (_root_.Nat.le_refl _)
+
+/-- `norm a ≤ norm b ⇒ normSq a ≤ normSq b`. -/
+theorem normSq_le_of_norm_le {a b : GaussInt} (h : norm a ≤ norm b) : normSq a ≤ normSq b := by
+  rw [normSq_eq_norm, normSq_eq_norm]
+  exact Int.natCast_le.mpr h
+
+theorem norm_lt_of_normSq_lt {a b : GaussInt} (h : normSq a < normSq b) : norm a < norm b := by
+  rw [normSq_eq_norm, normSq_eq_norm] at h
+  apply by_contra
+  intro h'
+  have h2 : norm b ≤ norm a := by omega
+  have h3 := Int.natCast_le.mpr h2
+  linarith
+
+theorem absurd_sq {M : Int} (h7 : 4 * M ≤ 2 * M) (hpos : 0 < M) : False := by linarith
+
+/-- The set of remainders `z − q·w`. -/
+abbrev remSet (z w : GaussInt) : Set GaussInt := fun r => ∃ q, r = z - q * w
+
+/-- **Euclidean division**: `w ≠ 0` ⇒ `z = q·w + r` with `r = 0` or `norm r < norm w`. -/
+theorem euclidean_div (z w : GaussInt) (hw : w ≠ 0) :
+    ∃ q r, z = q * w + r ∧ (r = 0 ∨ norm r < norm w) := by
+  have hne : ∃ r, r ∈ remSet z w := ⟨z, 0, by rw [zero_eq_cast]; ring⟩
+  obtain ⟨r, hr, hmin⟩ := exists_min_norm (remSet z w) hne
+  obtain ⟨q, hrq⟩ := (hr : ∃ q, r = z - q * w)
+  refine ⟨q, r, by rw [hrq]; ring, ?_⟩
+  by_cases hr0 : r = 0
+  · exact Or.inl hr0
+  · refine Or.inr ?_
+    apply by_contra
+    intro hge'
+    have hge : norm w ≤ norm r := by omega
+    have key : ∀ t : GaussInt, normSq r ≤ normSq (z - t * w) :=
+      fun t => normSq_le_of_norm_le (hmin _ ⟨t, rfl⟩)
+    have e1 : z - (q + 1) * w = r - w := by rw [hrq, one_eq_cast]; ring
+    have e2 : z - (q - 1) * w = r + w := by rw [hrq, one_eq_cast]; ring
+    have e3 : z - (q + i) * w = r - i * w := by rw [hrq]; ring
+    have e4 : z - (q - i) * w = r + i * w := by rw [hrq]; ring
+    have hA : ∃ A, A = r.re * w.re + r.im * w.im := ⟨_, rfl⟩
+    obtain ⟨A, hA⟩ := hA
+    have hB : ∃ B, B = r.im * w.re - r.re * w.im := ⟨_, rfl⟩
+    obtain ⟨B, hB⟩ := hB
+    have h1 : normSq (r - w) = normSq r - 2 * A + normSq w := by
+      rw [normSq_eq, normSq_eq, normSq_eq, sub_re, sub_im, hA]
+      ring
+    have h2 : normSq (r + w) = normSq r + 2 * A + normSq w := by
+      rw [normSq_eq, normSq_eq, normSq_eq, add_re, add_im, hA]
+      ring
+    have h3 : normSq (r - i * w) = normSq r - 2 * B + normSq w := by
+      rw [normSq_eq, normSq_eq, normSq_eq, sub_re, sub_im, mul_re, mul_im, i_re, i_im, hB]
+      ring
+    have h4 : normSq (r + i * w) = normSq r + 2 * B + normSq w := by
+      rw [normSq_eq, normSq_eq, normSq_eq, add_re, add_im, mul_re, mul_im, i_re, i_im, hB]
+      ring
+    have k1 := key (q + 1)
+    have k2 := key (q - 1)
+    have k3 := key (q + i)
+    have k4 := key (q - i)
+    rw [e1, h1] at k1
+    rw [e2, h2] at k2
+    rw [e3, h3] at k3
+    rw [e4, h4] at k4
+    have hwpos : 0 < normSq w := by
+      have h := normSq_nonneg w
+      have hne : normSq w ≠ 0 := fun hh => hw (normSq_eq_zero.mp hh)
+      rw [normSq_eq_norm] at h hne ⊢
+      have hn : norm w ≠ 0 := fun hh => hne (by rw [hh])
+      have hn' : 1 ≤ norm w := by omega
+      have := Int.natCast_le.mpr hn'
+      linarith
+    have hrw : normSq w ≤ normSq r := normSq_le_of_norm_le hge
+    have hab : A * A + B * B = normSq r * normSq w := by
+      rw [normSq_eq, normSq_eq, hA, hB]
+      ring
+    have hsq1 : 4 * (A * A) ≤ normSq w * normSq w := by
+      have hp : 0 ≤ (normSq w - 2 * A) * (normSq w + 2 * A) :=
+        Int.mul_nonneg (by linarith) (by linarith)
+      have he : (normSq w - 2 * A) * (normSq w + 2 * A) = normSq w * normSq w - 4 * (A * A) := by
+        ring
+      rw [he] at hp
+      linarith
+    have hsq2 : 4 * (B * B) ≤ normSq w * normSq w := by
+      have hp : 0 ≤ (normSq w - 2 * B) * (normSq w + 2 * B) :=
+        Int.mul_nonneg (by linarith) (by linarith)
+      have he : (normSq w - 2 * B) * (normSq w + 2 * B) = normSq w * normSq w - 4 * (B * B) := by
+        ring
+      rw [he] at hp
+      linarith
+    have hge2 : normSq w * normSq w ≤ normSq r * normSq w := by
+      have hp : 0 ≤ (normSq r - normSq w) * normSq w :=
+        Int.mul_nonneg (by linarith) (by linarith)
+      have he : (normSq r - normSq w) * normSq w = normSq r * normSq w - normSq w * normSq w := by
+        ring
+      rw [he] at hp
+      linarith
+    have hpos2 : 0 < normSq w * normSq w := Int.mul_pos hwpos hwpos
+    have h5 : 4 * (A * A + B * B) ≤ 2 * (normSq w * normSq w) := by linarith
+    rw [hab] at h5
+    have h6 : 4 * (normSq w * normSq w) ≤ 4 * (normSq r * normSq w) := by linarith
+    have h7 : 4 * (normSq w * normSq w) ≤ 2 * (normSq w * normSq w) := Int.le_trans h6 h5
+    exact absurd_sq h7 hpos2
+
+/-! ## Every ideal is principal; gcds -/
+
+/-- **Every ideal is principal** (`ℤ[i]` is a PID): a nonzero element `d` of least norm
+generates, by Euclidean division. -/
+theorem ideal_principal (I : Set GaussInt) (hI : IsIdeal I) : ∃ d, ∀ x, x ∈ I ↔ x ∈ span (A := GaussInt) d := by
+  by_cases hsome : ∃ z, z ∈ I ∧ z ≠ 0
+  · obtain ⟨d, hd, hmin⟩ := exists_min_norm (fun z => z ∈ I ∧ z ≠ 0) hsome
+    obtain ⟨hdI, hd0⟩ := (hd : d ∈ I ∧ d ≠ 0)
+    refine ⟨d, fun x => ⟨?_, ?_⟩⟩
+    · intro hx
+      obtain ⟨q, r, hxr, hr⟩ := euclidean_div x d hd0
+      have hrI : r ∈ I := by
+        have hreq : r = x - q * d := by rw [hxr]; ring
+        rw [hreq]
+        exact ideal_sub hI hx (hI.right.right q d hdI)
+      have hr0 : r = 0 := by
+        cases hr with
+        | inl h => exact h
+        | inr hlt =>
+          apply by_contra
+          intro hne
+          have hle := hmin r ⟨hrI, hne⟩
+          omega
+      show ∃ c, x = c * d
+      exact ⟨q, by rw [hxr, hr0, add_zero]⟩
+    · intro hx
+      obtain ⟨c, hc⟩ := (hx : ∃ c, x = c * d)
+      rw [hc]
+      exact hI.right.right c d hdI
+  · refine ⟨0, fun x => ⟨?_, ?_⟩⟩
+    · intro hx
+      have hx0 : x = 0 := by
+        apply by_contra
+        intro hne
+        exact hsome ⟨x, hx, hne⟩
+      show ∃ c, x = c * 0
+      exact ⟨0, by rw [hx0, mul_zero]⟩
+    · intro hx
+      obtain ⟨c, hc⟩ := (hx : ∃ c, x = c * 0)
+      rw [hc, mul_zero]
+      exact hI.left
+
+instance : Leemath.Dvd GaussInt := ⟨fun a b => ∃ c, b = a * c⟩
+
+theorem dvd_def {a b : GaussInt} : a ∣ b ↔ ∃ c, b = a * c := Iff.rfl
+
+/-- The ideal generated by `a` and `b`. -/
+abbrev span2 (a b : GaussInt) : Set GaussInt := fun x => ∃ u v, x = u * a + v * b
+
+theorem span2_isIdeal (a b : GaussInt) : IsIdeal (span2 a b) := by
+  refine ⟨⟨0, 0, by rw [zero_eq_cast]; ring⟩, ?_, ?_⟩
+  · intro x y hx hy
+    obtain ⟨u, v, hx⟩ := (hx : ∃ u v, x = u * a + v * b)
+    obtain ⟨u', v', hy⟩ := (hy : ∃ u v, y = u * a + v * b)
+    exact ⟨u + u', v + v', by rw [hx, hy]; ring⟩
+  · intro r x hx
+    obtain ⟨u, v, hx⟩ := (hx : ∃ u v, x = u * a + v * b)
+    exact ⟨r * u, r * v, by rw [hx]; ring⟩
+
+/-- **gcds exist**: some `d` divides `a` and `b` and is divided by every common divisor (the
+generator of the ideal `(a, b)`). -/
+theorem exists_gcd (a b : GaussInt) : ∃ d, d ∣ a ∧ d ∣ b ∧ ∀ c, c ∣ a → c ∣ b → c ∣ d := by
+  obtain ⟨d, hd⟩ := ideal_principal _ (span2_isIdeal a b)
+  have haJ : a ∈ span2 a b := ⟨1, 0, by rw [one_eq_cast, zero_eq_cast]; ring⟩
+  have hbJ : b ∈ span2 a b := ⟨0, 1, by rw [one_eq_cast, zero_eq_cast]; ring⟩
+  obtain ⟨ra, hra⟩ := ((hd a).mp haJ : ∃ c, a = c * d)
+  obtain ⟨rb, hrb⟩ := ((hd b).mp hbJ : ∃ c, b = c * d)
+  obtain ⟨u, v, huv⟩ := ((hd d).mpr (span_isIdeal d).right : ∃ u v, d = u * a + v * b)
+  refine ⟨d, ⟨ra, by rw [hra, mul_comm]⟩, ⟨rb, by rw [hrb, mul_comm]⟩, ?_⟩
+  intro c hca hcb
+  obtain ⟨s, hs⟩ := (hca : ∃ s, a = c * s)
+  obtain ⟨t, ht⟩ := (hcb : ∃ t, b = c * t)
+  refine ⟨u * s + v * t, ?_⟩
+  rw [huv, hs, ht]
+  ring
+
+end GaussInt
+
+end Leemath
