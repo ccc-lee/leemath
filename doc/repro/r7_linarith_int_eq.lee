@@ -1,0 +1,5 @@
+import Std.Int
+-- linarith on an Int *equality* goal: it splits the goal into two `≤`, but the halves come out
+-- as `Int.le a b`, which linarith then rejects ("the goal is not `<`, `≤`, `=` ... over `Int`").
+theorem r7 (x y : Int) (h : x + y = 0) : x = 0 - y := by
+  linarith

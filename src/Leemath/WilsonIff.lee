@@ -1,0 +1,43 @@
+/-! # Leemath.WilsonIff
+
+**The converse of Wilson's theorem**, hence **`n` is prime ⇔ `n ∣ (n − 1)! + 1`** (`n ≥ 2`).
+
+- `prime_of_wilson`: a divisor `d` of `n` with `1 ≤ d < n` divides `(n − 1)!` and also
+  `(n − 1)! + 1`, so `d = 1`.
+- **`wilson_iff`**: together with `wilson`.
+-/
+import Leemath.NumberTheory3
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- **Converse of Wilson's theorem.** -/
+theorem prime_of_wilson {n : Nat} (hn : 2 ≤ n) (h : (fact (n - 1) + 1) % n = 0) : Prime n := by
+  apply prime_def.mpr
+  refine ⟨hn, ?_⟩
+  intro d hd
+  have hd1 : 1 ≤ d := by
+    cases _root_.Nat.eq_zero_or_pos d with
+    | inl e =>
+      rw [e] at hd
+      have := eq_zero_of_zero_dvd hd
+      omega
+    | inr hp => exact hp
+  have hdn := le_of_dvd (by omega) hd
+  by_cases e : d = n
+  · exact Or.inr e
+  · left
+    have h1 : d ∣ fact (n - 1) := dvd_fact hd1 (by omega)
+    have h2 : d ∣ fact (n - 1) + 1 := dvd_trans hd (dvd_of_mod_eq_zero h)
+    exact dvd_one (dvd_add_right h2 h1)
+
+/-- **`n` is prime ⇔ `n ∣ (n − 1)! + 1`** (`n ≥ 2`). -/
+theorem wilson_iff {n : Nat} (hn : 2 ≤ n) : Prime n ↔ (fact (n - 1) + 1) % n = 0 :=
+  ⟨wilson, prime_of_wilson hn⟩
+
+end NumberTheory
+
+end Leemath

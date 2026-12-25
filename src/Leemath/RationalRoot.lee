@@ -1,0 +1,169 @@
+/-! # Leemath.RationalRoot
+
+**Rational root theorem** (denominators cleared): if `p/q` with `gcd(p, q) = 1` is a root of
+the integer polynomial `Σ_{i≤n} aᵢxⁱ`, that is `Σ_{i≤n} aᵢ pⁱ qⁿ⁻ⁱ = 0`, then **`p ∣ a₀`** and
+**`q ∣ aₙ`**.
+
+- `p` divides every term with `i ≥ 1`, so it divides `a₀qⁿ`; `gcd(p, qⁿ) = 1` ⇒ `p ∣ a₀`.
+- `q` divides every term with `i < n`, so it divides `aₙpⁿ`; likewise `q ∣ aₙ`.
+
+Lee's `Int` has no `^` or `gcd`: powers are `npow`, and `gcd(p, q)` is
+`Nat.gcd p.natAbs q.natAbs`.
+-/
+import Leemath.NumberTheory
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- The integer sum `f 0 + ⋯ + f (n − 1)`. -/
+def sumZ (f : Nat → Int) : Nat → Int
+  | 0 => 0
+  | n + 1 => sumZ f n + f n
+
+theorem sumZ_zero (f : Nat → Int) : sumZ f 0 = 0 unfolding sumZ := rfl
+
+theorem sumZ_succ (f : Nat → Int) (n : Nat) : sumZ f (n + 1) = sumZ f n + f n
+    unfolding sumZ := rfl
+
+theorem sumZ_shift (f : Nat → Int) : (m : Nat) → sumZ f (m + 1) = f 0 + sumZ (fun j => f (j + 1)) m
+  | 0 => by
+    rw [sumZ_succ, sumZ_zero, sumZ_zero]
+    ring
+  | m + 1 => by
+    rw [sumZ_succ, sumZ_shift f m, sumZ_succ]
+    ring
+
+theorem dvd_sumZ {d : Int} {f : Nat → Int} : {m : Nat} → (∀ j, j < m → d ∣ f j) → d ∣ sumZ f m
+  | 0, _ => by
+    rw [sumZ_zero]
+    exact Leemath.Int.dvd_zero d
+  | m + 1, h => by
+    rw [sumZ_succ]
+    exact Leemath.Int.dvd_add (dvd_sumZ (fun j hj => h j (by omega))) (h m (by omega))
+
+/-! ## Divisibility through `natAbs` -/
+
+theorem int_sign_cases (x : Int) : x = (Int.natAbs x : Int) ∨ x = -(Int.natAbs x : Int) := by
+  cases Int.le_total 0 x with
+  | inl h => exact Or.inl (Int.eq_natAbs_of_nonneg h)
+  | inr h =>
+    have h2 : x ≤ 0 := h
+    have h' : 0 ≤ -x := by linarith
+    have e := Int.eq_natAbs_of_nonneg h'
+    rw [Int.natAbs_neg] at e
+    right
+    rw [← e]
+    ring
+
+theorem int_dvd_of_signs {a b : Int} {A B k : Nat} (ha : a = A ∨ a = -(A : Int))
+    (hb : b = B ∨ b = -(B : Int)) (hk : B = A * k) : a ∣ b := by
+  cases ha with
+  | inl ha =>
+    cases hb with
+    | inl hb =>
+      apply Leemath.Int.dvd_intro (k : Int)
+      rw [hb, ha, hk, Int.natCast_mul]
+    | inr hb =>
+      apply Leemath.Int.dvd_intro (-(k : Int))
+      rw [hb, ha, hk, Int.natCast_mul]
+      ring
+  | inr ha =>
+    cases hb with
+    | inl hb =>
+      apply Leemath.Int.dvd_intro (-(k : Int))
+      rw [hb, ha, hk, Int.natCast_mul]
+      ring
+    | inr hb =>
+      apply Leemath.Int.dvd_intro (k : Int)
+      rw [hb, ha, hk, Int.natCast_mul]
+      ring
+
+theorem int_dvd_iff_natAbs {a b : Int} : a ∣ b ↔ Int.natAbs a ∣ Int.natAbs b := by
+  constructor
+  · intro h
+    obtain ⟨c, hc⟩ := Leemath.Int.dvd_iff.mp h
+    apply dvd_intro (Int.natAbs c)
+    rw [hc, Int.natAbs_mul]
+  · intro h
+    obtain ⟨k, hk⟩ := dvd_iff.mp h
+    exact int_dvd_of_signs (int_sign_cases a) (int_sign_cases b) hk
+
+theorem natAbs_npow (x : Int) : (n : Nat) → Int.natAbs (npow x n) = Int.natAbs x ^ n
+  | 0 => by
+    rw [npow_zero, _root_.Nat.pow_zero]
+    exact Int.natAbs_natCast 1
+  | n + 1 => by
+    rw [npow_succ, Int.natAbs_mul, natAbs_npow x n, _root_.Nat.pow_succ]
+
+theorem coprime_pow {a n : Nat} (h : _root_.Nat.gcd a n = 1) : (k : Nat) → _root_.Nat.gcd (a ^ k) n = 1
+  | 0 => by
+    rw [_root_.Nat.pow_zero]
+    exact gcd_one_left n
+  | k + 1 => by
+    rw [_root_.Nat.pow_succ]
+    exact coprime_mul (coprime_pow h k) h
+
+/-- `gcd(b, p) = 1`, `p ∣ a·b` ⇒ `p ∣ a`. -/
+theorem int_dvd_of_dvd_mul {p a b : Int}
+    (h : _root_.Nat.gcd (Int.natAbs b) (Int.natAbs p) = 1) (hd : p ∣ a * b) : p ∣ a := by
+  have h1 := int_dvd_iff_natAbs.mp hd
+  rw [Int.natAbs_mul, _root_.Nat.mul_comm] at h1
+  exact int_dvd_iff_natAbs.mpr (dvd_of_dvd_mul_coprime h h1)
+
+/-- **Rational root theorem**: `Σ_{i≤n} aᵢ pⁱ qⁿ⁻ⁱ = 0`, `gcd(p, q) = 1` ⇒ `p ∣ a₀` and `q ∣ aₙ`. -/
+theorem rational_root (a : Nat → Int) (n : Nat) {p q : Int}
+    (hpq : _root_.Nat.gcd (Int.natAbs p) (Int.natAbs q) = 1)
+    (h : sumZ (fun i => a i * npow p i * npow q (n - i)) (n + 1) = 0) : p ∣ a 0 ∧ q ∣ a n := by
+  constructor
+  · rw [sumZ_shift] at h
+    have hd : p ∣ sumZ (fun j => a (j + 1) * npow p (j + 1) * npow q (n - (j + 1))) n := by
+      apply dvd_sumZ
+      intro j _
+      apply Leemath.Int.dvd_intro (a (j + 1) * npow p j * npow q (n - (j + 1)))
+      rw [npow_succ]
+      ring
+    have e : a 0 * npow p 0 * npow q (n - 0)
+        = 0 - sumZ (fun j => a (j + 1) * npow p (j + 1) * npow q (n - (j + 1))) n := by
+      rw [← h]
+      ring
+    have h0 : p ∣ a 0 * npow p 0 * npow q (n - 0) := by
+      rw [e]
+      exact Leemath.Int.dvd_sub (Leemath.Int.dvd_zero p) hd
+    have e2 : a 0 * npow p 0 * npow q (n - 0) = a 0 * npow q n := by
+      rw [npow_zero, _root_.Nat.sub_zero]
+      show a 0 * 1 * npow q n = a 0 * npow q n
+      ring
+    rw [e2] at h0
+    apply int_dvd_of_dvd_mul _ h0
+    rw [natAbs_npow]
+    exact coprime_pow (by rw [gcd_comm]; exact hpq) n
+  · rw [sumZ_succ] at h
+    have hd : q ∣ sumZ (fun i => a i * npow p i * npow q (n - i)) n := by
+      apply dvd_sumZ
+      intro j hj
+      have e : n - j = (n - j - 1) + 1 := by omega
+      apply Leemath.Int.dvd_intro (a j * npow p j * npow q (n - j - 1))
+      show a j * npow p j * npow q (n - j) = q * (a j * npow p j * npow q (n - j - 1))
+      rw [e, npow_succ]
+      ring
+    have e : a n * npow p n * npow q (n - n) = 0 - sumZ (fun i => a i * npow p i * npow q (n - i)) n := by
+      rw [← h]
+      ring
+    have h0 : q ∣ a n * npow p n * npow q (n - n) := by
+      rw [e]
+      exact Leemath.Int.dvd_sub (Leemath.Int.dvd_zero q) hd
+    have e2 : a n * npow p n * npow q (n - n) = a n * npow p n := by
+      rw [_root_.Nat.sub_self, npow_zero]
+      show a n * npow p n * 1 = a n * npow p n
+      ring
+    rw [e2] at h0
+    apply int_dvd_of_dvd_mul _ h0
+    rw [natAbs_npow]
+    exact coprime_pow hpq n
+
+end NumberTheory
+
+end Leemath

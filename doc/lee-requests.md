@@ -94,6 +94,8 @@ instance: "an abbrev may not list `unfolding`" (`doc/repro/r5a_decide_in_instanc
 **Request.** `h2 : (x : Int) + a = y ⊢ (x : Int) = y - a` gives "the goal is not … over `Int`:
 `Int.le (NatCast.natCast x) …`": after splitting `=` into two `≤`, the `≤` is not recognized
 (`doc/repro/r6_linarith_int_cast.lee`).
+Update: casts are not needed. Any `=` goal over `Int` fails the same way:
+`h : x + y = 0 ⊢ x = 0 - y` (`doc/repro/r7_linarith_int_eq.lee`).
 
 **Workaround.** `rw [← h2]; ring`.
 

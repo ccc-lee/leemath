@@ -16,6 +16,8 @@ import Leemath.ListPerm
 import Leemath.NumberTheory2
 import Leemath.ModArith
 import Leemath.NumberTheory3
+import Leemath.WilsonIff
+import Leemath.RationalRoot
 import Leemath.ChooseIdent
 import Leemath.Vandermonde
 import Leemath.CentralBinom
