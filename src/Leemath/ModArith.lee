@@ -64,6 +64,58 @@ theorem dvd_sub_of_mod_eq {x y n : Nat} (h : x % n = y % n) : n ∣ x - y := by
   rw [_root_.Nat.mul_sub]
   omega
 
+/-! ## gcd by common divisors (used by `Fibonacci`, `FibGcd`, `FermatNumbers`) -/
+
+theorem dvd_add_left' {k a b : Nat} (h1 : k ∣ a + b) (h2 : k ∣ b) : k ∣ a := by
+  rw [_root_.Nat.add_comm] at h1
+  exact dvd_add_right h1 h2
+
+/-- Two pairs with the same common divisors have the same gcd. -/
+theorem gcd_eq_of_dvd_iff {a b c d : Nat} (h : ∀ k, (k ∣ a ∧ k ∣ b) ↔ (k ∣ c ∧ k ∣ d)) :
+    _root_.Nat.gcd a b = _root_.Nat.gcd c d := by
+  apply dvd_antisymm
+  · have h1 := (h (_root_.Nat.gcd a b)).mp ⟨gcd_dvd_left a b, gcd_dvd_right a b⟩
+    exact dvd_gcd h1.left h1.right
+  · have h1 := (h (_root_.Nat.gcd c d)).mpr ⟨gcd_dvd_left c d, gcd_dvd_right c d⟩
+    exact dvd_gcd h1.left h1.right
+
+/-- `gcd(m, n + m) = gcd(m, n)`. -/
+theorem gcd_add_self_right (m n : Nat) : _root_.Nat.gcd m (n + m) = _root_.Nat.gcd m n := by
+  apply gcd_eq_of_dvd_iff
+  intro k
+  constructor
+  · intro h
+    exact ⟨h.left, dvd_add_left' h.right h.left⟩
+  · intro h
+    exact ⟨h.left, dvd_add h.right h.left⟩
+
+/-- `gcd(b·n + a, n) = gcd(a, n)`. -/
+theorem gcd_mul_add_left (a b n : Nat) : _root_.Nat.gcd (b * n + a) n = _root_.Nat.gcd a n := by
+  apply gcd_eq_of_dvd_iff
+  intro k
+  constructor
+  · intro h
+    exact ⟨dvd_add_right h.left (dvd_mul_of_dvd_right h.right b), h.right⟩
+  · intro h
+    exact ⟨dvd_add (dvd_mul_of_dvd_right h.right b) h.left, h.right⟩
+
+/-- `gcd(c, b) = 1` ⇒ `gcd(a·c, b) = gcd(a, b)`. -/
+theorem gcd_mul_right_of_coprime {a b c : Nat} (hc : _root_.Nat.gcd c b = 1) :
+    _root_.Nat.gcd (a * c) b = _root_.Nat.gcd a b := by
+  apply gcd_eq_of_dvd_iff
+  intro k
+  constructor
+  · intro h
+    have hkc : _root_.Nat.gcd k c = 1 := by
+      apply dvd_one
+      have h1 : _root_.Nat.gcd k c ∣ _root_.Nat.gcd c b :=
+        dvd_gcd (gcd_dvd_right k c) (dvd_trans (gcd_dvd_left k c) h.right)
+      rw [hc] at h1
+      exact h1
+    exact ⟨coprime_dvd_of_dvd_mul_left hkc h.left, h.right⟩
+  · intro h
+    exact ⟨dvd_mul_of_dvd h.left c, h.right⟩
+
 end Nat
 
 end Leemath

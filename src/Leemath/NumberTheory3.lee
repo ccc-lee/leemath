@@ -1,0 +1,310 @@
+/-! # Leemath.NumberTheory3
+
+The rest of lean-minilib's `NumberTheory`:
+
+- Fermat in remainder form (`fermat_mod`): `p ∤ x` ⇒ `x^(p−1) mod p = 1`.
+- **Wilson's theorem** (`wilson`): `(p − 1)! + 1 ≡ 0 (mod p)`. Inverses mod `p` are
+  `x^(p−2) mod p`; the numbers `2 … p − 2` pair off with their inverses (`prodSel_pairing`).
+- **Euler's theorem** (`euler`): `gcd(a, n) = 1` ⇒ `n ∣ a^φ(n) − 1`, where `φ(n)` counts the
+  `k < n` coprime to `n`; `k ↦ a·k mod n` permutes them (`perm_coprimeList`).
+  `totient_prime`: `φ(p) = p − 1`, so Fermat is a special case (`fermat_of_euler`).
+
+Lee's `Int` has no powers, so `euler` and `fermat_of_euler` are stated on `Nat` (`a^φ ≥ 1`
+whenever `gcd(a, n) = 1` and `n ≥ 2`, so the subtraction is exact).
+-/
+import Leemath.NumberTheory2
+import Leemath.ModArith
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat Leemath.ListPerm Classical
+
+/-! ## Fermat, remainder form -/
+
+theorem fermat_mod {p : Nat} (hp : Prime p) {x : Nat} (hx : ¬p ∣ x) : x ^ (p - 1) % p = 1 := by
+  have hp2 := hp.two_le
+  have hx0 : 1 ≤ x := by
+    cases _root_.Nat.eq_zero_or_pos x with
+    | inl h0 => rw [h0] at hx; exact absurd (dvd_zero p) hx
+    | inr h => exact h
+  have hpow : x ^ p = x * x ^ (p - 1) := by
+    have e : p = (p - 1) + 1 := by omega
+    rw [e, _root_.Nat.pow_succ, _root_.Nat.mul_comm, ← e]
+  have hge : 1 ≤ x ^ (p - 1) := _root_.Nat.pos_pow hx0 (p - 1)
+  have h1 := fermat_little hp x
+  have h2 : p ∣ x * (x ^ (p - 1) - 1) := by
+    rw [_root_.Nat.mul_sub, _root_.Nat.mul_one, ← hpow]
+    exact h1
+  cases euclid_lemma hp h2 with
+  | inl h => exact absurd h hx
+  | inr h =>
+    obtain ⟨k, hk⟩ := dvd_iff.mp h
+    have e : x ^ (p - 1) = p * k + 1 := by omega
+    rw [e, mul_add_mod]
+    exact _root_.Nat.mod_eq_of_lt 1 p (by omega)
+
+/-! ## Products over a selection -/
+
+/-- `∏_{k < n, s k} k`. -/
+noncomputable def prodSel (s : Nat → Prop) : Nat → Nat
+  | 0 => 1
+  | n + 1 => (if s n then n else 1) * prodSel s n
+
+theorem prodSel_zero (s : Nat → Prop) : prodSel s 0 = 1 unfolding prodSel := rfl
+
+theorem prodSel_succ (s : Nat → Prop) (n : Nat) :
+    prodSel s (n + 1) = (if s n then n else 1) * prodSel s n unfolding prodSel := rfl
+
+theorem prodSel_congr {s t : Nat → Prop} : {n : Nat} → (∀ k, k < n → (s k ↔ t k)) →
+    prodSel s n = prodSel t n
+  | 0, _ => by rw [prodSel_zero, prodSel_zero]
+  | n + 1, h => by
+    have ih : prodSel s n = prodSel t n := prodSel_congr (fun k hk => h k (by omega))
+    rw [prodSel_succ, prodSel_succ, ih]
+    by_cases hs : s n
+    · rw [if_pos hs, if_pos ((h n (by omega)).mp hs)]
+    · rw [if_neg hs, if_neg (fun ht => hs ((h n (by omega)).mpr ht))]
+
+theorem prodSel_succ_pos {s : Nat → Prop} {n : Nat} (h : s n) :
+    prodSel s (n + 1) = n * prodSel s n := by
+  rw [prodSel_succ, if_pos h]
+
+theorem prodSel_succ_neg {s : Nat → Prop} {n : Nat} (h : ¬s n) :
+    prodSel s (n + 1) = prodSel s n := by
+  rw [prodSel_succ, if_neg h, _root_.Nat.one_mul]
+
+/-- Remove `a` from the selection. -/
+def eraseSel (s : Nat → Prop) (a : Nat) : Nat → Prop := fun x => s x ∧ x ≠ a
+
+theorem eraseSel_iff (s : Nat → Prop) (a x : Nat) : eraseSel s a x ↔ s x ∧ x ≠ a
+    unfolding eraseSel := Iff.rfl
+
+/-- A selected `a < n` factors out of the product. -/
+theorem prodSel_erase {s : Nat → Prop} {a : Nat} (ha : s a) :
+    {n : Nat} → a < n → prodSel s n = a * prodSel (eraseSel s a) n
+  | 0, h => absurd h (by omega)
+  | n + 1, h => by
+    rw [prodSel_succ, prodSel_succ]
+    by_cases hlt : a < n
+    · rw [prodSel_erase ha hlt]
+      have e : eraseSel s a n ↔ s n := by
+        rw [eraseSel_iff]
+        exact ⟨fun h => h.left, fun h => ⟨h, by omega⟩⟩
+      by_cases hsn : s n
+      · rw [if_pos hsn, if_pos (e.mpr hsn)]
+        ring
+      · rw [if_neg hsn, if_neg (fun h => hsn (e.mp h))]
+        ring
+    · have han : a = n := by omega
+      rw [← han, if_pos ha, if_neg (fun h => ((eraseSel_iff s a a).mp h).right rfl)]
+      have hz : prodSel (eraseSel s a) a = prodSel s a := by
+        apply prodSel_congr
+        intro k hk
+        rw [eraseSel_iff]
+        exact ⟨fun h => h.left, fun h => ⟨h, by omega⟩⟩
+      rw [hz]
+      ring
+
+/-- **Pairing**: a selection inside `[0, N)` closed under an involution `inv` without fixed
+points, with `x · inv x ≡ 1`, multiplies to `1 (mod p)`. -/
+theorem prodSel_pairing {p : Nat} (hp : 2 ≤ p) (inv : Nat → Nat) :
+    (N : Nat) → (s : Nat → Prop) → (∀ x, s x → x < N) →
+    (∀ x, s x → s (inv x) ∧ inv x ≠ x ∧ inv (inv x) = x ∧ x * inv x % p = 1) →
+    prodSel s N % p = 1
+  | 0, _, _, _ => by
+    rw [prodSel_zero]
+    exact _root_.Nat.mod_eq_of_lt 1 p (by omega)
+  | N + 1, s, hN, hinv => by
+    by_cases hsN : s N
+    · obtain ⟨hb, hbN, hbb, hNb⟩ := hinv N hsN
+      have hbN' : inv N < N := by
+        have := hN _ hb
+        omega
+      have hs'N : ∀ x, eraseSel (eraseSel s N) (inv N) x → x < N := fun x hx => by
+        have h1 := (eraseSel_iff _ _ _).mp hx
+        have h2 := (eraseSel_iff _ _ _).mp h1.left
+        have := hN x h2.left
+        omega
+      have hs'inv : ∀ x, eraseSel (eraseSel s N) (inv N) x →
+          eraseSel (eraseSel s N) (inv N) (inv x) ∧ inv x ≠ x ∧ inv (inv x) = x ∧
+            x * inv x % p = 1 := by
+        intro x hx
+        have h1 := (eraseSel_iff _ _ _).mp hx
+        have h2 := (eraseSel_iff _ _ _).mp h1.left
+        obtain ⟨g1, g2, g3, g4⟩ := hinv x h2.left
+        refine ⟨?_, g2, g3, g4⟩
+        apply (eraseSel_iff _ _ _).mpr
+        refine ⟨(eraseSel_iff _ _ _).mpr ⟨g1, fun h => h1.right ?_⟩, fun h => h2.right ?_⟩
+        · rw [← g3, h]
+        · rw [← g3, h, hbb]
+      have hrec := prodSel_pairing hp inv N (eraseSel (eraseSel s N) (inv N)) hs'N hs'inv
+      have hbs : eraseSel s N (inv N) := (eraseSel_iff _ _ _).mpr ⟨hb, hbN⟩
+      have e1 : prodSel s (N + 1) = N * (inv N * prodSel (eraseSel (eraseSel s N) (inv N)) (N + 1)) := by
+        have r1 : prodSel s (N + 1) = N * prodSel (eraseSel s N) (N + 1) :=
+          prodSel_erase hsN (by omega)
+        have r2 : prodSel (eraseSel s N) (N + 1)
+            = inv N * prodSel (eraseSel (eraseSel s N) (inv N)) (N + 1) :=
+          prodSel_erase hbs (by omega)
+        rw [r1, r2]
+      have e2 : prodSel (eraseSel (eraseSel s N) (inv N)) (N + 1)
+          = prodSel (eraseSel (eraseSel s N) (inv N)) N := by
+        rw [prodSel_succ]
+        have hn : ¬eraseSel (eraseSel s N) (inv N) N := fun h =>
+          ((eraseSel_iff _ _ _).mp ((eraseSel_iff _ _ _).mp h).left).right rfl
+        rw [if_neg hn, _root_.Nat.one_mul]
+      rw [e1, e2, ← _root_.Nat.mul_assoc, mul_mod, hNb, hrec]
+      exact _root_.Nat.mod_eq_of_lt 1 p (by omega)
+    · have hlt : ∀ x, s x → x < N := fun x hx => by
+        have := hN x hx
+        by_cases e : x = N
+        · rw [e] at hx
+          exact absurd hx hsN
+        · omega
+      rw [prodSel_succ, if_neg hsN, _root_.Nat.one_mul]
+      exact prodSel_pairing hp inv N s hlt hinv
+
+/-! ## Wilson's theorem -/
+
+/-- The inverse mod `p` (by Fermat): `x⁻¹ = x^(p−2) mod p`. -/
+def invMod (p x : Nat) : Nat := x ^ (p - 2) % p
+
+theorem invMod_eq (p x : Nat) : invMod p x = x ^ (p - 2) % p unfolding invMod := rfl
+
+theorem invMod_lt {p : Nat} (hp : 0 < p) (x : Nat) : invMod p x < p := by
+  rw [invMod_eq]
+  exact _root_.Nat.mod_lt _ p hp
+
+/-- `1 ≤ x < p` ⇒ `x · x⁻¹ ≡ 1 (mod p)`. -/
+theorem mul_invMod {p : Nat} (hp : Prime p) {x : Nat} (hx1 : 1 ≤ x) (hxp : x < p) :
+    x * invMod p x % p = 1 := by
+  have hp2 := hp.two_le
+  have hnd : ¬p ∣ x := fun h => by
+    have := le_of_dvd (by omega) h
+    omega
+  rw [invMod_eq, mul_mod_right]
+  have e : x * x ^ (p - 2) = x ^ (p - 1) := by
+    have e1 : p - 1 = (p - 2) + 1 := by omega
+    rw [e1, _root_.Nat.pow_succ, _root_.Nat.mul_comm]
+  rw [e]
+  exact fermat_mod hp hnd
+
+/-- `2 ≤ x ≤ p − 2` ⇒ the inverse is in `[2, p − 2]`, differs from `x`, and inverts back. -/
+theorem invMod_spec {p : Nat} (hp : Prime p) {x : Nat} (hx2 : 2 ≤ x) (hxp : x ≤ p - 2) :
+    (2 ≤ invMod p x ∧ invMod p x ≤ p - 2) ∧ invMod p x ≠ x ∧ invMod p (invMod p x) = x := by
+  have hp2 := hp.two_le
+  have hxy := mul_invMod hp (show 1 ≤ x by omega) (show x < p by omega)
+  have hyp : invMod p x < p := invMod_lt (by omega) x
+  have hy0 : invMod p x ≠ 0 := fun h => by
+    rw [h, _root_.Nat.mul_zero, _root_.Nat.mod_eq_of_lt 0 p (by omega)] at hxy
+    omega
+  have hy1 : invMod p x ≠ 1 := fun h => by
+    rw [h, _root_.Nat.mul_one, _root_.Nat.mod_eq_of_lt x p (by omega)] at hxy
+    omega
+  have hyp1 : invMod p x ≠ p - 1 := fun h => by
+    -- `x(p − 1) + x = xp ≡ 0`, but the left side is `≡ 1 + x`
+    rw [h] at hxy
+    have e : x * (p - 1) + x = p * x := by
+      have e1 : p = (p - 1) + 1 := by omega
+      have e2 : x * (p - 1) + x = (p - 1 + 1) * x := by ring
+      rw [e2, ← e1]
+    have h1 : (x * (p - 1) + x) % p = (1 + x) % p := by
+      rw [add_mod, hxy, _root_.Nat.mod_eq_of_lt x p (by omega)]
+    rw [e, mul_mod_left_self, _root_.Nat.mod_eq_of_lt (1 + x) p (by omega)] at h1
+    omega
+  have hyx : invMod p x ≠ x := fun h => by
+    rw [h] at hxy
+    have e : (x - 1) * (x + 1) + 1 = x * x := by
+      have e1 : x = (x - 1) + 1 := by omega
+      rw [e1]
+      have e2 : x - 1 + 1 - 1 = x - 1 := by omega
+      rw [e2]
+      ring
+    have hd : p ∣ (x - 1) * (x + 1) := by
+      have h3 := _root_.Nat.div_add_mod (x * x) p
+      rw [hxy] at h3
+      apply dvd_intro (x * x / p)
+      omega
+    cases euclid_lemma hp hd with
+    | inl h1 =>
+      have := le_of_dvd (by omega) h1
+      omega
+    | inr h1 =>
+      have := le_of_dvd (by omega) h1
+      omega
+  refine ⟨⟨by omega, by omega⟩, hyx, ?_⟩
+  have hyz := mul_invMod hp (show 1 ≤ invMod p x by omega) hyp
+  have hzp : invMod p (invMod p x) < p := invMod_lt (by omega) _
+  -- `xyz` two ways: `(xy)z ≡ z`, `x(yz) ≡ x`
+  have h1 : x * invMod p x * invMod p (invMod p x) % p = invMod p (invMod p x) := by
+    rw [← mul_mod_left, hxy, _root_.Nat.one_mul, _root_.Nat.mod_eq_of_lt _ p hzp]
+  have h2 : x * invMod p x * invMod p (invMod p x) % p = x := by
+    rw [_root_.Nat.mul_assoc, ← mul_mod_right, hyz, _root_.Nat.mul_one,
+      _root_.Nat.mod_eq_of_lt x p (by omega)]
+  rw [← h1, h2]
+
+/-- `n! = ∏_{1 ≤ k ≤ n} k`. -/
+theorem fact_eq_prodSel (n : Nat) : fact n = prodSel (fun k => 1 ≤ k) (n + 1) := by
+  induction n with
+  | zero =>
+    have h : prodSel (fun k => 1 ≤ k) (0 + 1) = prodSel (fun k => 1 ≤ k) 0 :=
+      prodSel_succ_neg (show ¬(1 ≤ 0) by omega)
+    rw [fact_zero, h, prodSel_zero]
+  | succ n ih =>
+    have h : prodSel (fun k => 1 ≤ k) (n + 1 + 1) = (n + 1) * prodSel (fun k => 1 ≤ k) (n + 1) :=
+      prodSel_succ_pos (show 1 ≤ n + 1 by omega)
+    rw [fact_succ, ih, h]
+
+/-- **Wilson's theorem**: `p` prime ⇒ `p ∣ (p − 1)! + 1`. -/
+theorem wilson {p : Nat} (hp : Prime p) : (fact (p - 1) + 1) % p = 0 := by
+  have hp2 := hp.two_le
+  by_cases h3 : p < 3
+  · have e : p = 2 := by omega
+    rw [e]
+    decide
+  have hX : prodSel (fun k => 2 ≤ k ∧ k ≤ p - 2) p % p = 1 := by
+    apply prodSel_pairing hp2 (invMod p) p
+    · intro x hx
+      omega
+    · intro x hx
+      obtain ⟨hr, hne, hinv⟩ := invMod_spec hp hx.left hx.right
+      exact ⟨hr, hne, hinv, mul_invMod hp (by omega) (by omega)⟩
+  have e1 : fact (p - 1) = (p - 1) * (1 * prodSel (fun k => 2 ≤ k ∧ k ≤ p - 2) p) := by
+    have ep : p - 1 + 1 = p := by omega
+    rw [fact_eq_prodSel, ep]
+    have s1 : (fun k => 1 ≤ k) (p - 1) := show 1 ≤ p - 1 by omega
+    have r1 : prodSel (fun k => 1 ≤ k) p = (p - 1) * prodSel (eraseSel (fun k => 1 ≤ k) (p - 1)) p :=
+      prodSel_erase s1 (show p - 1 < p by omega)
+    rw [r1]
+    have s2 : eraseSel (fun k => 1 ≤ k) (p - 1) 1 :=
+      (eraseSel_iff _ _ _).mpr ⟨show 1 ≤ 1 by omega, by omega⟩
+    have r2 : prodSel (eraseSel (fun k => 1 ≤ k) (p - 1)) p
+        = 1 * prodSel (eraseSel (eraseSel (fun k => 1 ≤ k) (p - 1)) 1) p :=
+      prodSel_erase s2 (show 1 < p by omega)
+    rw [r2]
+    have hc : prodSel (eraseSel (eraseSel (fun k => 1 ≤ k) (p - 1)) 1) p
+        = prodSel (fun k => 2 ≤ k ∧ k ≤ p - 2) p := by
+      apply prodSel_congr
+      intro k hk
+      rw [eraseSel_iff, eraseSel_iff]
+      constructor
+      · intro h
+        have h1 : 1 ≤ k := h.left.left
+        have h2 := h.left.right
+        have h3 := h.right
+        exact ⟨by omega, by omega⟩
+      · intro h
+        have h1 := h.left
+        have h2 := h.right
+        exact ⟨⟨show 1 ≤ k by omega, by omega⟩, by omega⟩
+    rw [hc]
+  rw [e1, _root_.Nat.one_mul, add_mod, mul_mod, hX, _root_.Nat.mul_one,
+    _root_.Nat.mod_eq_of_lt (p - 1) p (by omega), _root_.Nat.mod_eq_of_lt 1 p (by omega)]
+  have e3 : (p - 1) % p = p - 1 := _root_.Nat.mod_eq_of_lt (p - 1) p (by omega)
+  have e2 : p - 1 + 1 = p := by omega
+  rw [e3, e2, _root_.Nat.mod_self]
+
+end NumberTheory
+
+end Leemath
