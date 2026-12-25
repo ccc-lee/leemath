@@ -1,0 +1,352 @@
+/-! # Leemath.GroupOrder
+
+**Orders of elements** in finite groups (counting uses classical decidability). Depends on
+`FiniteGroup` and `Finite`.
+
+- **Some positive `k` has `aᵏ = 1`** (`exists_pow_eq_one`): `a⁰, …, aⁿ` are `n + 1` values among
+  `n` elements (pigeonhole).
+- **The order** `d`: the least such `k`; `{aᵏ | k < d}` is a subgroup (`isSubgroup_powers`) with
+  exactly `d` elements (`card_powers`).
+- **`a^|G| = 1`** (`pow_card_eq_one`): `d ∣ |G|` by Lagrange.
+- **Groups of prime order are cyclic** (`cyclic_of_prime`): the powers of any `a ≠ 1` are the
+  whole group.
+-/
+import Leemath.FiniteGroup
+import Leemath.Finite
+
+namespace Leemath
+
+namespace FiniteGroup
+
+open Leemath.Group Leemath.Monoid Leemath.GroupHom Leemath.ListPerm Classical
+
+/-! ## List helpers -/
+
+section Lists
+
+variable {α : Type}
+
+/-- The position of the first `x` in `l` (`l.length` if absent). -/
+noncomputable def idx : List α → α → Nat
+  | [], _ => 0
+  | b :: l, x => if b = x then 0 else idx l x + 1
+
+theorem idx_cons (b x : α) (l : List α) : idx (b :: l) x = if b = x then 0 else idx l x + 1
+    unfolding idx := rfl
+
+theorem idx_lt {x : α} : {l : List α} → x ∈ l → idx l x < l.length
+  | [], h => absurd h (List.not_mem_nil x)
+  | b :: l, h => by
+    rw [idx_cons, length_cons']
+    by_cases e : b = x
+    · rw [if_pos e]
+      omega
+    · rw [if_neg e]
+      cases List.mem_cons.mp h with
+      | inl e2 => exact absurd e2.symm e
+      | inr hm =>
+        have := idx_lt hm
+        omega
+
+theorem idx_inj {x y : α} : {l : List α} → x ∈ l → y ∈ l → idx l x = idx l y → x = y
+  | [], hx, _, _ => absurd hx (List.not_mem_nil x)
+  | b :: l, hx, hy, h => by
+    rw [idx_cons, idx_cons] at h
+    by_cases ex : b = x
+    · by_cases ey : b = y
+      · rw [← ex, ← ey]
+      · rw [if_pos ex, if_neg ey] at h
+        omega
+    · by_cases ey : b = y
+      · rw [if_neg ex, if_pos ey] at h
+        omega
+      · rw [if_neg ex, if_neg ey] at h
+        have hx' : x ∈ l := by
+          cases List.mem_cons.mp hx with
+          | inl e2 => exact absurd e2.symm ex
+          | inr hm => exact hm
+        have hy' : y ∈ l := by
+          cases List.mem_cons.mp hy with
+          | inl e2 => exact absurd e2.symm ey
+          | inr hm => exact hm
+        exact idx_inj hx' hy' (by omega)
+
+/-- `[n − 1, …, 1, 0]`. -/
+def rangeL : Nat → List Nat
+  | 0 => []
+  | n + 1 => n :: rangeL n
+
+theorem rangeL_zero : rangeL 0 = [] unfolding rangeL := rfl
+
+theorem rangeL_succ (n : Nat) : rangeL (n + 1) = n :: rangeL n unfolding rangeL := rfl
+
+theorem mem_rangeL (k : Nat) : (n : Nat) → (k ∈ rangeL n ↔ k < n)
+  | 0 => by
+    rw [rangeL_zero]
+    constructor
+    · intro h
+      exact absurd h (List.not_mem_nil k)
+    · intro h
+      omega
+  | n + 1 => by
+    rw [rangeL_succ]
+    have ih := mem_rangeL k n
+    constructor
+    · intro h
+      cases List.mem_cons.mp h with
+      | inl e => omega
+      | inr hm =>
+        have := ih.mp hm
+        omega
+    · intro h
+      by_cases e : k = n
+      · rw [e]
+        exact List.mem_cons_self n _
+      · exact List.mem_cons_of_mem n (ih.mpr (by omega))
+
+theorem nodup_rangeL : (n : Nat) → Nodup (rangeL n)
+  | 0 => by
+    rw [rangeL_zero]
+    exact nodup_nil
+  | n + 1 => by
+    rw [rangeL_succ]
+    apply nodup_cons.mpr
+    constructor
+    · intro h
+      have := (mem_rangeL n n).mp h
+      omega
+    · exact nodup_rangeL n
+
+theorem length_rangeL : (n : Nat) → (rangeL n).length = n
+  | 0 => by rw [rangeL_zero, length_nil']
+  | n + 1 => by rw [rangeL_succ, length_cons', length_rangeL n]
+
+theorem card_le_length (P : Set α) : (l : List α) → card l P ≤ l.length
+  | [] => by rw [card_nil, length_nil']; omega
+  | x :: l => by
+    have ih := card_le_length P l
+    rw [length_cons']
+    by_cases h : P x
+    · rw [card_cons_pos l h]
+      omega
+    · rw [card_cons_neg l h]
+      omega
+
+/-- If every entry is counted, every entry satisfies `P`. -/
+theorem of_card_eq_length {P : Set α} : (l : List α) → card l P = l.length → ∀ x, x ∈ l → P x
+  | [], _, x, hx => absurd hx (List.not_mem_nil x)
+  | b :: l, h, x, hx => by
+    rw [length_cons'] at h
+    have hle := card_le_length P l
+    by_cases hb : P b
+    · rw [card_cons_pos l hb] at h
+      cases List.mem_cons.mp hx with
+      | inl e =>
+        rw [e]
+        exact hb
+      | inr hm => exact of_card_eq_length l (by omega) x hm
+    · rw [card_cons_neg l hb] at h
+      omega
+
+theorem card_eq_count (y : α) : (l : List α) → card l (fun z => z = y) = count y l
+  | [] => by rw [card_nil, count_nil]
+  | b :: l => by
+    rw [count_cons, ← card_eq_count y l]
+    by_cases e : b = y
+    · rw [card_cons_pos (P := fun z => z = y) l e, ite01_pos e]
+    · rw [card_cons_neg (P := fun z => z = y) l e, ite01_neg e, _root_.Nat.zero_add]
+
+theorem card_eq_zero {P : Set α} (h : ∀ x, ¬P x) : (l : List α) → card l P = 0
+  | [] => card_nil P
+  | x :: l => by rw [card_cons_neg l (h x), card_eq_zero h l]
+
+/-- Counting the members of a duplicate-free sublist `m` of a duplicate-free `l`. -/
+theorem card_mem {l : List α} (hl : Nodup l) : {m : List α} → Nodup m → (∀ x, x ∈ m → x ∈ l) →
+    card l (fun x => x ∈ m) = m.length
+  | [], _, _ => by
+    rw [length_nil']
+    exact card_eq_zero (fun x h => List.not_mem_nil x h) l
+  | y :: m, hm, hsub => by
+    obtain ⟨hy, hm'⟩ := nodup_cons.mp hm
+    have ih := card_mem hl hm' (fun x hx => hsub x (List.mem_cons_of_mem y hx))
+    have hsplit := card_split (fun x => x ∈ y :: m) (fun x => x = y) l
+    have h1 : card l (fun x => x ∈ y :: m ∧ x = y) = 1 := by
+      have e : card l (fun x => x ∈ y :: m ∧ x = y) = card l (fun x => x = y) := by
+        apply card_congr
+        intro x _
+        constructor
+        · intro h
+          exact h.right
+        · intro h
+          refine ⟨?_, h⟩
+          rw [h]
+          exact List.mem_cons_self y m
+      rw [e, card_eq_count]
+      have c1 := count_le_one_of_nodup y hl
+      have c2 := count_pos_of_mem (hsub y (List.mem_cons_self y m))
+      omega
+    have h2 : card l (fun x => x ∈ y :: m ∧ ¬x = y) = card l (fun x => x ∈ m) := by
+      apply card_congr
+      intro x _
+      constructor
+      · intro h
+        cases List.mem_cons.mp h.left with
+        | inl e => exact absurd e h.right
+        | inr hx => exact hx
+      · intro hx
+        refine ⟨List.mem_cons_of_mem y hx, ?_⟩
+        intro e
+        apply hy
+        rw [← e]
+        exact hx
+    rw [hsplit, h1, h2, ih, length_cons']
+    omega
+
+end Lists
+
+/-! ## Orders -/
+
+variable {G : Type} [Group G]
+
+theorem one_npow' : (c : Nat) → npow (Monoid.one : G) c = Monoid.one
+  | 0 => by rw [npow_zero]
+  | c + 1 => by rw [npow_succ, one_npow' c, Monoid.mul_one]
+
+theorem pow_mul' (a : G) (d : Nat) : (c : Nat) → npow a (d * c) = npow (npow a d) c
+  | 0 => by rw [_root_.Nat.mul_zero, npow_zero, npow_zero]
+  | c + 1 => by
+    rw [_root_.Nat.mul_succ, pow_add, pow_mul' a d c, npow_succ (npow a d) c]
+
+/-- Least elements in `Nat`: `P n` ⇒ some least `d` has `P d`. -/
+theorem exists_least {P : Nat → Prop} : ∀ n, P n → ∃ d, P d ∧ ∀ k, k < d → ¬P k := by
+  apply Leemath.Nat.strong_induction (P := fun n => P n → ∃ d, P d ∧ ∀ k, k < d → ¬P k)
+  intro n ih hn
+  by_cases h : ∃ k, k < n ∧ P k
+  · obtain ⟨k, hk, hpk⟩ := h
+    exact ih k hk hpk
+  · exact ⟨n, hn, fun k hk hpk => h ⟨k, hk, hpk⟩⟩
+
+/-- `aⁱ = aʲ` (`i < j`) ⇒ `a^(j − i) = 1`. -/
+theorem pow_sub_eq_one {a : G} {i j : Nat} (hij : i < j) (h : npow a i = npow a j) :
+    npow a (j - i) = Monoid.one := by
+  have e : npow a j = npow a i * npow a (j - i) := by
+    rw [← pow_add]
+    have e2 : i + (j - i) = j := by omega
+    rw [e2]
+  rw [e] at h
+  apply mul_left_cancel (npow a i)
+  rw [← h, Monoid.mul_one]
+
+/-- **Some positive `k` has `aᵏ = 1`** (pigeonhole). -/
+theorem exists_pow_eq_one {elems : List G} (he : IsEnum elems) (a : G) :
+    ∃ k, 0 < k ∧ npow a k = Monoid.one := by
+  have hpair : ∃ i j, i < elems.length + 1 ∧ j < elems.length + 1 ∧
+      idx elems (npow a i) = idx elems (npow a j) ∧ i ≠ j := by
+    apply by_contra
+    intro hno
+    have := pigeonhole_nat elems.length (elems.length + 1) (fun i => idx elems (npow a i))
+      (fun i _ => idx_lt (he.right _))
+      (fun i j hi hj h => by_contra (fun hne => hno ⟨i, j, hi, hj, h, hne⟩))
+    omega
+  obtain ⟨i, j, _, _, hfij, hne⟩ := hpair
+  have heq := idx_inj (he.right _) (he.right _) hfij
+  cases _root_.Nat.lt_or_ge i j with
+  | inl h => exact ⟨j - i, by omega, pow_sub_eq_one h heq⟩
+  | inr h =>
+    have h' : j < i := by omega
+    exact ⟨i - j, by omega, pow_sub_eq_one h' heq.symm⟩
+
+/-- **The order**: the least positive `d` with `aᵈ = 1`. -/
+theorem exists_order {elems : List G} (he : IsEnum elems) (a : G) :
+    ∃ d, 0 < d ∧ npow a d = Monoid.one ∧ ∀ k, 0 < k → k < d → npow a k ≠ Monoid.one := by
+  obtain ⟨k, hk, hak⟩ := exists_pow_eq_one he a
+  obtain ⟨d, hd, hmin⟩ := exists_least (P := fun k => 0 < k ∧ npow a k = Monoid.one) k ⟨hk, hak⟩
+  exact ⟨d, hd.left, hd.right, fun k h1 h2 h3 => hmin k h2 ⟨h1, h3⟩⟩
+
+theorem pow_mod {a : G} {d : Nat} (had : npow a d = Monoid.one) (k : Nat) :
+    npow a k = npow a (k % d) := by
+  have e := _root_.Nat.div_add_mod k d
+  have e2 : npow a k = npow a (d * (k / d) + k % d) := by rw [e]
+  rw [e2, pow_add, pow_mul', had, one_npow', Monoid.one_mul]
+
+/-- `{aᵏ | k < d}`. -/
+abbrev powers (a : G) (d : Nat) : Set G := fun x => ∃ k, k < d ∧ x = npow a k
+
+/-- If `aᵈ = 1` (`d > 0`), `{aᵏ | k < d}` is a subgroup. -/
+theorem isSubgroup_powers {a : G} {d : Nat} (hd : 0 < d) (had : npow a d = Monoid.one) :
+    IsSubgroup (powers a d) := by
+  refine ⟨⟨0, hd, (npow_zero a).symm⟩, ?_, ?_⟩
+  · intro x y hx hy
+    obtain ⟨i, _, hx⟩ := (hx : ∃ k, k < d ∧ x = npow a k)
+    obtain ⟨j, _, hy⟩ := (hy : ∃ k, k < d ∧ y = npow a k)
+    show ∃ k, k < d ∧ x * y = npow a k
+    refine ⟨(i + j) % d, _root_.Nat.mod_lt _ d hd, ?_⟩
+    rw [hx, hy, ← pow_add, ← pow_mod had]
+  · intro x hx
+    obtain ⟨i, hi, hx⟩ := (hx : ∃ k, k < d ∧ x = npow a k)
+    show ∃ k, k < d ∧ inv x = npow a k
+    refine ⟨(d - i) % d, _root_.Nat.mod_lt _ d hd, ?_⟩
+    rw [hx, ← pow_mod had]
+    apply inv_unique (mul_left_inv (npow a i))
+    rw [← pow_add]
+    have e : i + (d - i) = d := by omega
+    rw [e, had]
+
+/-- If `d` is the order, `a⁰, …, a^(d−1)` are distinct, so the subgroup has exactly `d`
+elements. -/
+theorem card_powers {elems : List G} (he : IsEnum elems) {a : G} {d : Nat}
+    (hmin : ∀ k, 0 < k → k < d → npow a k ≠ Monoid.one) : card elems (powers a d) = d := by
+  have hdist : ∀ i j, i < d → j < d → npow a i = npow a j → i = j := by
+    intro i j hi hj h
+    apply by_contra
+    intro hne
+    cases _root_.Nat.lt_or_ge i j with
+    | inl hl => exact hmin (j - i) (by omega) (by omega) (pow_sub_eq_one hl h)
+    | inr hl =>
+      have hl' : j < i := by omega
+      exact hmin (i - j) (by omega) (by omega) (pow_sub_eq_one hl' h.symm)
+  have hnd : Nodup ((rangeL d).map (fun k => npow a k)) := by
+    apply nodup_map (nodup_rangeL d)
+    intro x y hx hy h
+    exact hdist x y ((mem_rangeL x d).mp hx) ((mem_rangeL y d).mp hy) h
+  have e : card elems (powers a d) = card elems (fun x => x ∈ (rangeL d).map (fun k => npow a k)) := by
+    apply card_congr
+    intro x _
+    constructor
+    · intro hx
+      obtain ⟨k, hk, hxk⟩ := (hx : ∃ k, k < d ∧ x = npow a k)
+      exact List.mem_map.mpr ⟨k, (mem_rangeL k d).mpr hk, hxk.symm⟩
+    · intro hx
+      obtain ⟨k, hk, hxk⟩ := List.mem_map.mp hx
+      exact ⟨k, (mem_rangeL k d).mp hk, hxk.symm⟩
+  rw [e, card_mem he.left hnd (fun x _ => he.right x), List.length_map, length_rangeL]
+
+/-- **`a^|G| = 1`**: the order `d` divides `|G|` (Lagrange). -/
+theorem pow_card_eq_one {elems : List G} (he : IsEnum elems) (a : G) :
+    npow a elems.length = Monoid.one := by
+  obtain ⟨d, hd, had, hmin⟩ := exists_order he a
+  have hdvd := lagrange he (isSubgroup_powers hd had)
+  rw [card_powers he hmin] at hdvd
+  obtain ⟨c, hc⟩ := Leemath.Nat.dvd_iff.mp hdvd
+  rw [hc, pow_mul', had, one_npow']
+
+/-- **Groups of prime order are cyclic**: for `a ≠ 1` every element is a power of `a`. -/
+theorem cyclic_of_prime {elems : List G} (he : IsEnum elems)
+    (hp : NumberTheory.Prime elems.length) {a : G} (ha : a ≠ Monoid.one) :
+    ∀ g, ∃ k, g = npow a k := by
+  obtain ⟨d, hd, had, hmin⟩ := exists_order he a
+  have hcard := card_powers he hmin
+  cases subgroup_of_prime he (isSubgroup_powers hd had) hp with
+  | inl h =>
+    -- `d = 1` ⇒ `a = a¹ = 1`
+    rw [hcard] at h
+    rw [h, npow_one] at had
+    exact absurd had ha
+  | inr h =>
+    intro g
+    obtain ⟨k, _, hk⟩ := (of_card_eq_length elems h g (he.right g) : ∃ k, k < d ∧ g = npow a k)
+    exact ⟨k, hk⟩
+
+end FiniteGroup
+
+end Leemath
