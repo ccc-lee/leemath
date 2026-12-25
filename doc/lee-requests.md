@@ -26,3 +26,19 @@ is not … over `Rat`").
 theory, combinatorics). For `Real` itself, order lemmas proved by hand from the class fields.
 
 **Status.** requested 2026-12-25.
+
+## 2. `ring`: internal error on `0`/`1` of a `CommRing` given by `Zero`/`One`
+
+**Request.** In a `CommRing R` whose `0` and `1` come from `Zero R`/`One R` (as in every
+algebraic class of leemath: `Leemath.CommRing` extends `Zero`, `One`, …, and is bridged to
+`Std.CommRing` by `CommRing.toStd`), `ring` fails with "internal: the tactic's term does not fit
+its goal" on `a * 1 + 0 = a`: it reads the numerals as `((0 : Int) : R)`, `((1 : Int) : R)`,
+which are equal to them only propositionally. Wanted: `ring` either treats them as atoms or,
+better, takes the equations `((0 : Int) : R) = 0` and `((1 : Int) : R) = 1` (and for `OfNat R n`
+in general) from the class (e.g. optional fields or a `CommRing.ofNat_eq` lemma found by name).
+
+**Reproducer.** `doc/repro/r2_ring_zero_one.lee`.
+
+**Workaround.** `rw [← CommRing.intCast_one, ← CommRing.intCast_zero]` before `ring`.
+
+**Status.** requested 2026-12-25.
