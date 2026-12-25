@@ -1,0 +1,300 @@
+/-! # Leemath.Set
+
+Sets as predicates: `Set α := α → Prop`. Every operation is a definition and every identity a
+theorem; the ones marked "classical" use `em`.
+
+Notation (global): `a ∈ s`, `s ⊆ t`, `s ∪ t`, `s ∩ t`, `s \ t`; the empty set is `Set.empty`
+(Lee has no `∅` notation for a class).
+-/
+import Leemath.Logic
+
+namespace Leemath
+
+/-- A set is a predicate. -/
+abbrev Set (α : Type u) := α → Prop
+
+namespace Set
+
+instance {α : Type u} : Membership α (Set α) := ⟨fun s a => s a⟩
+
+/-- Subset. -/
+abbrev Subset {α : Type u} (s t : Set α) : Prop := ∀ a, a ∈ s → a ∈ t
+
+def empty {α : Type u} : Set α := fun _ => False
+def univ {α : Type u} : Set α := fun _ => True
+def union {α : Type u} (s t : Set α) : Set α := fun a => a ∈ s ∨ a ∈ t
+def inter {α : Type u} (s t : Set α) : Set α := fun a => a ∈ s ∧ a ∈ t
+def compl {α : Type u} (s : Set α) : Set α := fun a => ¬a ∈ s
+def diff {α : Type u} (s t : Set α) : Set α := fun a => a ∈ s ∧ ¬a ∈ t
+def singleton {α : Type u} (a : α) : Set α := fun x => x = a
+def image {α : Type u} {β : Type v} (f : α → β) (s : Set α) : Set β :=
+  fun b => ∃ a, a ∈ s ∧ f a = b
+def preimage {α : Type u} {β : Type v} (f : α → β) (t : Set β) : Set α := fun a => f a ∈ t
+
+end Set
+
+infix:50 " ⊆ " => Set.Subset
+infixl:65 " ∪ " => Set.union
+infixl:70 " ∩ " => Set.inter
+infixl:70 " \\ " => Set.diff
+
+namespace Set
+
+variable {α : Type u} {β : Type v}
+
+theorem mem_def {s : Set α} {a : α} : a ∈ s ↔ s a := Iff.rfl
+
+theorem subset_def {s t : Set α} : s ⊆ t ↔ ∀ a, a ∈ s → a ∈ t := Iff.rfl
+
+/-- Extensionality. -/
+theorem ext {s t : Set α} (h : ∀ a, a ∈ s ↔ a ∈ t) : s = t := by
+  apply funext
+  intro a
+  exact propext (h a)
+
+theorem mem_union {s t : Set α} {a : α} : a ∈ s ∪ t ↔ a ∈ s ∨ a ∈ t unfolding union := Iff.rfl
+theorem mem_inter {s t : Set α} {a : α} : a ∈ s ∩ t ↔ a ∈ s ∧ a ∈ t unfolding inter := Iff.rfl
+theorem mem_compl {s : Set α} {a : α} : a ∈ compl s ↔ ¬a ∈ s unfolding compl := Iff.rfl
+theorem mem_diff {s t : Set α} {a : α} : a ∈ s \ t ↔ a ∈ s ∧ ¬a ∈ t unfolding diff := Iff.rfl
+theorem mem_singleton {a b : α} : b ∈ singleton a ↔ b = a unfolding singleton := Iff.rfl
+theorem mem_image {f : α → β} {s : Set α} {b : β} :
+    b ∈ image f s ↔ ∃ a, a ∈ s ∧ f a = b unfolding image := Iff.rfl
+theorem mem_preimage {f : α → β} {t : Set β} {a : α} :
+    a ∈ preimage f t ↔ f a ∈ t unfolding preimage := Iff.rfl
+theorem not_mem_empty (a : α) : ¬a ∈ (empty : Set α) unfolding empty := fun h => h
+theorem mem_univ (a : α) : a ∈ (univ : Set α) unfolding univ := trivial
+
+theorem diff_subset (s t : Set α) : s \ t ⊆ s := fun _ h => (mem_diff.mp h).left
+
+theorem image_mono {f : α → β} {s t : Set α} (h : s ⊆ t) : image f s ⊆ image f t := by
+  intro b hb
+  obtain ⟨a, ha, hfa⟩ := mem_image.mp hb
+  exact mem_image.mpr ⟨a, h a ha, hfa⟩
+
+/-! ## Subsets -/
+
+theorem subset_refl (s : Set α) : s ⊆ s := fun _ h => h
+
+theorem subset_trans {s t u : Set α} (h1 : s ⊆ t) (h2 : t ⊆ u) : s ⊆ u :=
+  fun a h => h2 a (h1 a h)
+
+theorem subset_antisymm {s t : Set α} (h1 : s ⊆ t) (h2 : t ⊆ s) : s = t :=
+  ext (fun a => ⟨fun h => h1 a h, fun h => h2 a h⟩)
+
+theorem subset_union_left (s t : Set α) : s ⊆ s ∪ t := fun _ h => mem_union.mpr (Or.inl h)
+theorem subset_union_right (s t : Set α) : t ⊆ s ∪ t := fun _ h => mem_union.mpr (Or.inr h)
+theorem inter_subset_left (s t : Set α) : s ∩ t ⊆ s := fun _ h => (mem_inter.mp h).left
+theorem inter_subset_right (s t : Set α) : s ∩ t ⊆ t := fun _ h => (mem_inter.mp h).right
+
+/-! ## Idempotence, units, absorption -/
+
+theorem inter_self (s : Set α) : s ∩ s = s :=
+  ext (fun _ => ⟨fun h => (mem_inter.mp h).left, fun h => mem_inter.mpr ⟨h, h⟩⟩)
+
+theorem union_self (s : Set α) : s ∪ s = s := by
+  apply ext
+  intro a
+  rw [mem_union]
+  exact ⟨fun h => h.elim (fun x => x) (fun x => x), fun h => Or.inl h⟩
+
+theorem inter_univ (s : Set α) : s ∩ univ = s :=
+  ext (fun a => ⟨fun h => (mem_inter.mp h).left, fun h => mem_inter.mpr ⟨h, mem_univ a⟩⟩)
+
+theorem inter_empty (s : Set α) : s ∩ empty = empty :=
+  ext (fun a => ⟨fun h => absurd (mem_inter.mp h).right (not_mem_empty a),
+    fun h => absurd h (not_mem_empty a)⟩)
+
+theorem union_empty (s : Set α) : s ∪ empty = s := by
+  apply ext
+  intro a
+  rw [mem_union]
+  exact ⟨fun h => h.elim (fun x => x) (fun h => absurd h (not_mem_empty a)), fun h => Or.inl h⟩
+
+theorem diff_self (s : Set α) : s \ s = empty := by
+  apply ext
+  intro a
+  rw [mem_diff]
+  exact ⟨fun h => absurd h.left h.right, fun h => absurd h (not_mem_empty a)⟩
+
+theorem union_inter_self (s t : Set α) : s ∪ (s ∩ t) = s := by
+  apply ext
+  intro a
+  rw [mem_union, mem_inter]
+  exact ⟨fun h => h.elim (fun x => x) (fun hst => hst.left), fun h => Or.inl h⟩
+
+theorem inter_union_self (s t : Set α) : s ∩ (s ∪ t) = s := by
+  apply ext
+  intro a
+  rw [mem_inter, mem_union]
+  exact ⟨fun h => h.left, fun h => ⟨h, Or.inl h⟩⟩
+
+/-! ## Commutativity and associativity -/
+
+theorem inter_comm (s t : Set α) : s ∩ t = t ∩ s := by
+  apply ext
+  intro a
+  rw [mem_inter, mem_inter]
+  exact Leemath.and_comm
+
+theorem union_comm (s t : Set α) : s ∪ t = t ∪ s := by
+  apply ext
+  intro a
+  rw [mem_union, mem_union]
+  exact Leemath.or_comm
+
+theorem inter_assoc (s t u : Set α) : (s ∩ t) ∩ u = s ∩ (t ∩ u) := by
+  apply ext
+  intro a
+  rw [mem_inter, mem_inter, mem_inter, mem_inter]
+  exact Leemath.and_assoc
+
+theorem union_assoc (s t u : Set α) : (s ∪ t) ∪ u = s ∪ (t ∪ u) := by
+  apply ext
+  intro a
+  rw [mem_union, mem_union, mem_union, mem_union]
+  exact Leemath.or_assoc
+
+/-! ## Distributivity -/
+
+theorem inter_distrib_left (s t u : Set α) : s ∩ (t ∪ u) = (s ∩ t) ∪ (s ∩ u) := by
+  apply ext
+  intro a
+  rw [mem_inter, mem_union, mem_union, mem_inter, mem_inter]
+  exact and_or_distrib_left
+
+theorem union_distrib_left (s t u : Set α) : s ∪ (t ∩ u) = (s ∪ t) ∩ (s ∪ u) := by
+  apply ext
+  intro a
+  rw [mem_union, mem_inter, mem_inter, mem_union, mem_union]
+  exact or_and_distrib_left
+
+theorem inter_distrib_right (s t u : Set α) : (t ∪ u) ∩ s = (t ∩ s) ∪ (u ∩ s) := by
+  rw [inter_comm (t ∪ u) s, inter_distrib_left s t u, inter_comm s t, inter_comm s u]
+
+theorem union_distrib_right (s t u : Set α) : (t ∩ u) ∪ s = (t ∪ s) ∩ (u ∪ s) := by
+  rw [union_comm (t ∩ u) s, union_distrib_left s t u, union_comm s t, union_comm s u]
+
+/-! ## Complements and De Morgan -/
+
+theorem compl_inter (s t : Set α) : compl (s ∩ t) = compl s ∪ compl t := by
+  apply ext
+  intro a
+  rw [mem_compl, mem_inter, mem_union, mem_compl, mem_compl]
+  exact demorgan_and
+
+theorem compl_union (s t : Set α) : compl (s ∪ t) = compl s ∩ compl t := by
+  apply ext
+  intro a
+  rw [mem_compl, mem_inter, mem_union, mem_compl, mem_compl]
+  exact demorgan_or
+
+/-- Excluded middle for sets: `s ∪ sᶜ = univ` (classical). -/
+theorem union_compl (s : Set α) : s ∪ compl s = univ := by
+  apply ext
+  intro a
+  rw [mem_union, mem_compl]
+  exact ⟨fun _ => mem_univ a, fun _ => em (a ∈ s)⟩
+
+/-- `s ⊆ t` splits `t` into `s` and `t \ s` (classical). -/
+theorem eq_union_diff {s t : Set α} (h : s ⊆ t) : t = s ∪ (t \ s) := by
+  apply ext
+  intro a
+  rw [mem_union, mem_diff]
+  constructor
+  · intro ha
+    cases em (a ∈ s) with
+    | inl hs => exact Or.inl hs
+    | inr hns => exact Or.inr ⟨ha, hns⟩
+  · intro hst
+    cases hst with
+    | inl hs => exact h a hs
+    | inr hd => exact hd.left
+
+theorem union_diff_self (s t : Set α) : s ∪ (t \ s) = s ∪ t := by
+  apply ext
+  intro a
+  rw [mem_union, mem_union, mem_diff]
+  constructor
+  · intro h
+    cases h with
+    | inl hs => exact Or.inl hs
+    | inr hd => exact Or.inr hd.left
+  · intro h
+    cases em (a ∈ s) with
+    | inl hs => exact Or.inl hs
+    | inr hns =>
+      cases h with
+      | inl hs => exact absurd hs hns
+      | inr ht => exact Or.inr ⟨ht, hns⟩
+
+theorem inter_compl_self (s : Set α) : s ∩ compl s = empty := by
+  apply ext
+  intro a
+  rw [mem_inter, mem_compl]
+  exact ⟨fun h => absurd h.left h.right, fun h => absurd h (not_mem_empty a)⟩
+
+theorem compl_compl (s : Set α) : compl (compl s) = s := by
+  apply ext
+  intro a
+  rw [mem_compl, mem_compl]
+  exact Leemath.not_not
+
+theorem compl_empty : compl (empty : Set α) = univ := by
+  apply ext
+  intro a
+  rw [mem_compl]
+  exact ⟨fun _ => mem_univ a, fun _ h => not_mem_empty a h⟩
+
+theorem compl_univ : compl (univ : Set α) = empty := by
+  apply ext
+  intro a
+  rw [mem_compl]
+  exact ⟨fun h => absurd (mem_univ a) h, fun h => absurd h (not_mem_empty a)⟩
+
+/-! ## Images and preimages -/
+
+theorem image_union (f : α → β) (s t : Set α) :
+    image f (s ∪ t) = image f s ∪ image f t := by
+  apply ext
+  intro b
+  rw [mem_union, mem_image, mem_image, mem_image]
+  constructor
+  · intro h
+    obtain ⟨a, ha, hfa⟩ := h
+    cases mem_union.mp ha with
+    | inl hs => exact Or.inl ⟨a, hs, hfa⟩
+    | inr ht => exact Or.inr ⟨a, ht, hfa⟩
+  · intro h
+    cases h with
+    | inl hx =>
+      obtain ⟨a, ha, hfa⟩ := hx
+      exact ⟨a, mem_union.mpr (Or.inl ha), hfa⟩
+    | inr hx =>
+      obtain ⟨a, ha, hfa⟩ := hx
+      exact ⟨a, mem_union.mpr (Or.inr ha), hfa⟩
+
+theorem preimage_union (f : α → β) (s t : Set β) :
+    preimage f (s ∪ t) = preimage f s ∪ preimage f t := by
+  apply ext
+  intro a
+  rw [mem_preimage, mem_union, mem_union, mem_preimage, mem_preimage]
+
+theorem preimage_inter (f : α → β) (s t : Set β) :
+    preimage f (s ∩ t) = preimage f s ∩ preimage f t := by
+  apply ext
+  intro a
+  rw [mem_preimage, mem_inter, mem_inter, mem_preimage, mem_preimage]
+
+theorem preimage_compl (f : α → β) (t : Set β) :
+    preimage f (compl t) = compl (preimage f t) := by
+  apply ext
+  intro a
+  rw [mem_preimage, mem_compl, mem_compl, mem_preimage]
+
+theorem preimage_mono {f : α → β} {s t : Set β} (h : s ⊆ t) :
+    preimage f s ⊆ preimage f t :=
+  fun a ha => mem_preimage.mpr (h (f a) (mem_preimage.mp ha))
+
+end Set
+
+end Leemath

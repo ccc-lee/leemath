@@ -1,0 +1,118 @@
+/-! # Leemath.Finite
+
+Counting on finite sets: the **pigeonhole principle**.
+
+- `pigeonhole_nat`: an injection from `[0, n)` into `[0, m)` gives `n ≤ m`.
+- `Fin.le_of_injective`: `Fin n → Fin m` injective ⇒ `n ≤ m`; no injection `Fin (n + 1) → Fin n`.
+- `pigeonhole`: for `m < n`, every `Fin n → Fin m` sends two different points to one.
+
+Lee's core has no `Fin`, so `Leemath.Fin` is defined here.
+-/
+import Leemath.Function
+
+namespace Leemath
+
+/-- `{i // i < n}`. -/
+structure Fin (n : Nat) where
+  val : Nat
+  isLt : val < n
+
+theorem Fin.ext {n : Nat} {a b : Fin n} (h : a.val = b.val) : a = b := by
+  cases a with
+  | mk av ah =>
+    cases b with
+    | mk bv bh =>
+      subst h
+      rfl
+
+/-- Removing cage `c`: cages above it move down one. -/
+def pigeonShift (f : Nat → Nat) (c : Nat) (i : Nat) : Nat := if f i < c then f i else f i - 1
+
+theorem pigeonShift_spec (f : Nat → Nat) (c i : Nat) :
+    (f i < c ∧ pigeonShift f c i = f i) ∨ (¬f i < c ∧ pigeonShift f c i = f i - 1) := by
+  unfold pigeonShift
+  by_cases h : f i < c
+  · rw [if_pos h]
+    exact Or.inl ⟨h, rfl⟩
+  · rw [if_neg h]
+    exact Or.inr ⟨h, rfl⟩
+
+/-- **Pigeonhole** (`Nat` form): `f` injective from `[0, n)` into `[0, m)` gives `n ≤ m`. -/
+theorem pigeonhole_nat : (m n : Nat) → (f : Nat → Nat) → (∀ i, i < n → f i < m) →
+    (∀ i j, i < n → j < n → f i = f j → i = j) → n ≤ m
+  | 0, 0, _, _, _ => Nat.le_refl 0
+  | 0, _ + 1, f, hf, _ => by
+    have h := hf 0 (by omega)
+    omega
+  | _ + 1, 0, _, _, _ => by omega
+  | m + 1, k + 1, f, hf, hinj => by
+    have hne : ∀ i, i < k → f i ≠ f k := fun i hi h => by
+      have := hinj i k (by omega) (by omega) h
+      omega
+    have hc : f k < m + 1 := hf k (by omega)
+    have hg : ∀ i, i < k → pigeonShift f (f k) i < m := by
+      intro i hi
+      have h1 := hf i (by omega)
+      have h2 := hne i hi
+      cases pigeonShift_spec f (f k) i with
+      | inl h => omega
+      | inr h => omega
+    have hginj : ∀ i j, i < k → j < k → pigeonShift f (f k) i = pigeonShift f (f k) j → i = j := by
+      intro i j hi hj h
+      have hi' := hne i hi
+      have hj' := hne j hj
+      apply hinj i j (by omega) (by omega)
+      cases pigeonShift_spec f (f k) i with
+      | inl h1 =>
+        cases pigeonShift_spec f (f k) j with
+        | inl h2 => omega
+        | inr h2 => omega
+      | inr h1 =>
+        cases pigeonShift_spec f (f k) j with
+        | inl h2 => omega
+        | inr h2 => omega
+    have := pigeonhole_nat m k (pigeonShift f (f k)) hg hginj
+    omega
+
+/-- `f` read on `Nat`, `0` outside `[0, n)`. -/
+def finExtend {n m : Nat} (f : Fin n → Fin m) (i : Nat) : Nat :=
+  if h : i < n then (f ⟨i, h⟩).val else 0
+
+theorem finExtend_of_lt {n m : Nat} (f : Fin n → Fin m) {i : Nat} (h : i < n) :
+    finExtend f i = (f ⟨i, h⟩).val := by
+  unfold finExtend
+  rw [dif_pos h]
+
+/-- **Pigeonhole** (`Fin` form). -/
+theorem Fin.le_of_injective {n m : Nat} (f : Fin n → Fin m) (hf : Function.Injective f) :
+    n ≤ m := by
+  apply pigeonhole_nat m n (finExtend f)
+  · intro i hi
+    rw [finExtend_of_lt f hi]
+    exact (f ⟨i, hi⟩).isLt
+  · intro i j hi hj h
+    rw [finExtend_of_lt f hi, finExtend_of_lt f hj] at h
+    have e := hf ⟨i, hi⟩ ⟨j, hj⟩ (Fin.ext h)
+    have e2 : (Fin.mk i hi : Fin n).val = (Fin.mk j hj : Fin n).val := by rw [e]
+    exact e2
+
+/-- No injection `Fin (n + 1) → Fin n`. -/
+theorem Fin.not_injective_succ (n : Nat) (f : Fin (n + 1) → Fin n) : ¬Function.Injective f :=
+  fun hf => by
+    have := Fin.le_of_injective f hf
+    omega
+
+/-- **Pigeonhole** (collision form). -/
+theorem pigeonhole {n m : Nat} (f : Fin n → Fin m) (h : m < n) :
+    ∃ i j, i ≠ j ∧ f i = f j := by
+  apply by_contra
+  intro hn
+  have hinj : Function.Injective f := by
+    intro i j hij
+    apply by_contra
+    intro hne
+    exact hn ⟨i, j, hne, hij⟩
+  have := Fin.le_of_injective f hinj
+  omega
+
+end Leemath

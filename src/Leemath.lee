@@ -5,3 +5,6 @@ each `Leemath.X` can also be imported alone.
 -/
 import Leemath.Logic
 import Leemath.Algebra
+import Leemath.Set
+import Leemath.Function
+import Leemath.Finite

@@ -1,0 +1,159 @@
+/-! # Leemath.Function
+
+Injections, surjections, bijections, composition, inverses, and **Cantor's theorem**.
+Lee's core has no `Function.Injective`, so it is defined here (with Lean's meaning).
+-/
+import Leemath.Set
+
+namespace Leemath
+
+namespace Function
+
+/-- `f` is injective. -/
+abbrev Injective {α : Sort u} {β : Sort v} (f : α → β) : Prop := ∀ a b, f a = f b → a = b
+/-- `f` is surjective. -/
+abbrev Surjective {α : Sort u} {β : Sort v} (f : α → β) : Prop := ∀ b, ∃ a, f a = b
+/-- `g` is a left inverse of `f`: `g (f x) = x`. -/
+abbrev LeftInverse {α : Sort u} {β : Sort v} (g : β → α) (f : α → β) : Prop := ∀ x, g (f x) = x
+/-- `g` is a right inverse of `f`: `f (g y) = y`. -/
+abbrev RightInverse {α : Sort u} {β : Sort v} (g : β → α) (f : α → β) : Prop :=
+  LeftInverse f g
+
+end Function
+
+namespace Fn
+
+open Leemath.Set Leemath.Function
+
+variable {α : Type u} {β : Type v} {γ : Type w}
+
+/-- Bijective: injective and surjective. -/
+def Bijective (f : α → β) : Prop := Injective f ∧ Surjective f
+
+theorem bijective_def (f : α → β) : Bijective f ↔ Injective f ∧ Surjective f
+    unfolding Bijective := Iff.rfl
+
+theorem injective_id : Injective (fun x : α => x) := fun _ _ h => h
+theorem surjective_id : Surjective (fun x : α => x) := fun b => ⟨b, rfl⟩
+theorem bijective_id : Bijective (fun x : α => x) :=
+  (bijective_def _).mpr ⟨injective_id, surjective_id⟩
+
+theorem injective_comp {g : β → γ} {f : α → β} (hg : Injective g) (hf : Injective f) :
+    Injective (fun x => g (f x)) :=
+  fun a b h => hf a b (hg (f a) (f b) h)
+
+theorem surjective_comp {g : β → γ} {f : α → β} (hg : Surjective g) (hf : Surjective f) :
+    Surjective (fun x => g (f x)) := by
+  intro c
+  obtain ⟨b, hb⟩ := hg c
+  obtain ⟨a, ha⟩ := hf b
+  exact ⟨a, by rw [ha, hb]⟩
+
+theorem bijective_comp {g : β → γ} {f : α → β} (hg : Bijective g) (hf : Bijective f) :
+    Bijective (fun x => g (f x)) := by
+  rw [bijective_def] at hg hf
+  exact (bijective_def _).mpr
+    ⟨injective_comp hg.left hf.left, surjective_comp hg.right hf.right⟩
+
+/-- `g ∘ f` injective ⇒ `f` injective. -/
+theorem injective_of_comp {g : β → γ} {f : α → β}
+    (h : Injective (fun x => g (f x))) : Injective f :=
+  fun a b hab => h a b (by rw [hab])
+
+/-- `g ∘ f` surjective ⇒ `g` surjective. -/
+theorem surjective_of_comp {g : β → γ} {f : α → β}
+    (h : Surjective (fun x => g (f x))) : Surjective g := by
+  intro c
+  obtain ⟨a, ha⟩ := h c
+  exact ⟨f a, ha⟩
+
+theorem injective_of_leftInverse {f : α → β} {g : β → α} (h : LeftInverse g f) :
+    Injective f := fun a b hab => by rw [← h a, ← h b, hab]
+
+theorem surjective_of_rightInverse {f : α → β} {g : β → α} (h : RightInverse g f) :
+    Surjective f := fun b => ⟨g b, h b⟩
+
+/-- **Bijective ⇔ has a two-sided inverse** (`⇒` by choice). -/
+theorem bijective_iff_has_inverse {f : α → β} :
+    Bijective f ↔ ∃ g : β → α, LeftInverse g f ∧ RightInverse g f := by
+  rw [bijective_def]
+  constructor
+  · intro h
+    obtain ⟨hinj, hsurj⟩ := h
+    have hg : ∀ b, f (Classical.choose (hsurj b)) = b := fun b => Classical.choose_spec (hsurj b)
+    exact ⟨fun b => Classical.choose (hsurj b), fun a => hinj _ _ (hg (f a)), hg⟩
+  · intro h
+    obtain ⟨g, hl, hr⟩ := h
+    exact ⟨injective_of_leftInverse hl, surjective_of_rightInverse hr⟩
+
+/-- Two-sided inverses are unique. -/
+theorem inverse_unique {f : α → β} {g h : β → α} (hg : RightInverse g f)
+    (hh : LeftInverse h f) : ∀ b, g b = h b := fun b => by
+  rw [← hh (g b), hg b]
+
+theorem preimage_image_of_injective {f : α → β} (hf : Injective f) (s : Set α) :
+    preimage f (image f s) = s := by
+  apply Set.ext
+  intro a
+  rw [mem_preimage, mem_image]
+  constructor
+  · intro h
+    obtain ⟨x, hx, hfx⟩ := h
+    rw [← hf x a hfx]
+    exact hx
+  · intro ha
+    exact ⟨a, ha, rfl⟩
+
+theorem image_preimage_of_surjective {f : α → β} (hf : Surjective f) (t : Set β) :
+    image f (preimage f t) = t := by
+  apply Set.ext
+  intro b
+  rw [mem_image]
+  constructor
+  · intro h
+    obtain ⟨a, ha, hab⟩ := h
+    rw [← hab]
+    exact mem_preimage.mp ha
+  · intro hb
+    obtain ⟨a, ha⟩ := hf b
+    refine ⟨a, ?_, ha⟩
+    rw [mem_preimage, ha]
+    exact hb
+
+theorem image_inter_of_injective {f : α → β} (hf : Injective f) (s t : Set α) :
+    image f (s ∩ t) = image f s ∩ image f t := by
+  apply Set.ext
+  intro b
+  rw [mem_inter, mem_image, mem_image, mem_image]
+  constructor
+  · intro h
+    obtain ⟨a, ha, hab⟩ := h
+    have h2 := mem_inter.mp ha
+    exact ⟨⟨a, h2.left, hab⟩, ⟨a, h2.right, hab⟩⟩
+  · intro h
+    obtain ⟨⟨a, has, hab⟩, ⟨a', hat, hab'⟩⟩ := h
+    have he : a = a' := hf a a' (by rw [hab, hab'])
+    refine ⟨a, mem_inter.mpr ⟨has, ?_⟩, hab⟩
+    rw [he]
+    exact hat
+
+/-- **Cantor's theorem**: no `α → Set α` is surjective. -/
+theorem cantor (f : α → Set α) : ¬Surjective f := by
+  intro hsurj
+  obtain ⟨a, ha⟩ := hsurj (fun x => ¬x ∈ f x)
+  have h : a ∈ f a ↔ ¬a ∈ f a := by
+    constructor
+    · intro hm
+      have h2 := hm
+      rw [ha] at h2
+      exact h2
+    · intro hn
+      rw [ha]
+      exact hn
+  cases em (a ∈ f a) with
+  | inl hin => exact (h.mp hin) hin
+  | inr hout => exact hout (h.mpr hout)
+
+end Fn
+
+end Leemath
