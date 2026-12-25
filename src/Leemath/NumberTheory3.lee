@@ -6,7 +6,7 @@ The rest of lean-minilib's `NumberTheory`:
 - **Wilson's theorem** (`wilson`): `(p − 1)! + 1 ≡ 0 (mod p)`. Inverses mod `p` are
   `x^(p−2) mod p`; the numbers `2 … p − 2` pair off with their inverses (`prodSel_pairing`).
 - **Euler's theorem** (`euler`): `gcd(a, n) = 1` ⇒ `n ∣ a^φ(n) − 1`, where `φ(n)` counts the
-  `k < n` coprime to `n`; `k ↦ a·k mod n` permutes them (`perm_coprimeList`).
+  `k < n` coprime to `n`; `k ↦ a·k mod n` permutes them (`perm_coprimeL`).
   `totient_prime`: `φ(p) = p − 1`, so Fermat is a special case (`fermat_of_euler`).
 
 Lee's `Int` has no powers, so `euler` and `fermat_of_euler` are stated on `Nat` (`a^φ ≥ 1`
@@ -304,6 +304,284 @@ theorem wilson {p : Nat} (hp : Prime p) : (fact (p - 1) + 1) % p = 0 := by
   have e3 : (p - 1) % p = p - 1 := _root_.Nat.mod_eq_of_lt (p - 1) p (by omega)
   have e2 : p - 1 + 1 = p := by omega
   rw [e3, e2, _root_.Nat.mod_self]
+
+/-! ## Euler's theorem -/
+
+theorem le_mul_of_one_le (t k : Nat) (hk : 1 ≤ k) : t ≤ t * k := by
+  have e : t * k = t * (k - 1) + t := by
+    rw [← _root_.Nat.mul_succ]
+    have : k - 1 + 1 = k := by omega
+    rw [this]
+  omega
+
+/-- Inverse mod `n` (Bézout): `gcd(a, n) = 1`, `n ≥ 2` ⇒ `a·b ≡ 1 (mod n)` for some `b`. -/
+theorem exists_inv_mod {a n : Nat} (hn : 2 ≤ n) (h : _root_.Nat.gcd a n = 1) :
+    ∃ b, a * b % n = 1 := by
+  have ha : 1 ≤ a := by
+    cases _root_.Nat.eq_zero_or_pos a with
+    | inl h0 =>
+      rw [h0, gcd_zero_left] at h
+      omega
+    | inr hp => exact hp
+  obtain ⟨x, y, hxy⟩ := bezout a n
+  rw [h] at hxy
+  have hex : ∃ t : Nat, -x ≤ (t : Int) ∧ y ≤ (t : Int) := by
+    refine ⟨Int.toNat (-x) + Int.toNat y, ?_, ?_⟩
+    · have h1 := Int.self_le_toNat (-x)
+      have h2 := Int.natCast_nonneg (Int.toNat y)
+      rw [Int.natCast_add]
+      linarith
+    · have h1 := Int.self_le_toNat y
+      have h2 := Int.natCast_nonneg (Int.toNat (-x))
+      rw [Int.natCast_add]
+      linarith
+  obtain ⟨t, ht1, ht2⟩ := hex
+  have htn : (t : Int) ≤ (t : Int) * (n : Int) := by
+    rw [← Int.natCast_mul]
+    exact Int.natCast_le.mpr (le_mul_of_one_le t n (by omega))
+  have hta : (t : Int) ≤ (t : Int) * (a : Int) := by
+    rw [← Int.natCast_mul]
+    exact Int.natCast_le.mpr (le_mul_of_one_le t a ha)
+  have hX : 0 ≤ x + (t : Int) * (n : Int) := by linarith
+  have hY : 0 ≤ (t : Int) * (a : Int) - y := by linarith
+  have eB := Int.eq_natAbs_of_nonneg hX
+  have eC := Int.eq_natAbs_of_nonneg hY
+  have key : ((Int.natAbs (x + (t : Int) * (n : Int)) * a : Nat) : Int)
+      = ((n * Int.natAbs ((t : Int) * (a : Int) - y) + 1 : Nat) : Int) := by
+    rw [Int.natCast_mul, Int.natCast_add, Int.natCast_mul, ← eB, ← eC]
+    have r : (x + (t : Int) * (n : Int)) * (a : Int)
+        = (n : Int) * ((t : Int) * (a : Int) - y) + (x * (a : Int) + y * (n : Int)) := by ring
+    rw [r, hxy]
+  refine ⟨Int.natAbs (x + (t : Int) * (n : Int)), ?_⟩
+  rw [_root_.Nat.mul_comm a, Int.natCast_inj key, mul_add_mod,
+    _root_.Nat.mod_eq_of_lt 1 n (by omega)]
+
+/-- The `k < m` coprime to `n`, largest first. -/
+def coprimeL (n : Nat) : Nat → List Nat
+  | 0 => []
+  | m + 1 => if _root_.Nat.gcd m n = 1 then m :: coprimeL n m else coprimeL n m
+
+theorem coprimeL_zero (n : Nat) : coprimeL n 0 = [] unfolding coprimeL := rfl
+
+theorem coprimeL_succ (n m : Nat) :
+    coprimeL n (m + 1) = if _root_.Nat.gcd m n = 1 then m :: coprimeL n m else coprimeL n m
+    unfolding coprimeL := rfl
+
+theorem mem_coprimeL (n k : Nat) : (m : Nat) → (k ∈ coprimeL n m ↔ k < m ∧ _root_.Nat.gcd k n = 1)
+  | 0 => by
+    rw [coprimeL_zero]
+    constructor
+    · intro hm
+      exact absurd hm (List.not_mem_nil k)
+    · intro hk
+      have := hk.left
+      omega
+  | m + 1 => by
+    have ih := mem_coprimeL n k m
+    rw [coprimeL_succ]
+    by_cases hg : _root_.Nat.gcd m n = 1
+    · rw [if_pos hg]
+      constructor
+      · intro hm
+        cases List.mem_cons.mp hm with
+        | inl e =>
+          rw [e]
+          exact ⟨by omega, hg⟩
+        | inr hm =>
+          have h1 := ih.mp hm
+          have h2 := h1.left
+          exact ⟨by omega, h1.right⟩
+      · intro hk
+        have h1 := hk.left
+        by_cases e : k = m
+        · rw [e]
+          exact List.mem_cons_self m _
+        · exact List.mem_cons_of_mem m (ih.mpr ⟨by omega, hk.right⟩)
+    · rw [if_neg hg]
+      constructor
+      · intro hm
+        have h1 := ih.mp hm
+        have h2 := h1.left
+        exact ⟨by omega, h1.right⟩
+      · intro hk
+        have h1 := hk.left
+        have e : k ≠ m := fun e => hg (by rw [← e]; exact hk.right)
+        exact ih.mpr ⟨by omega, hk.right⟩
+
+theorem nodup_coprimeL (n : Nat) : (m : Nat) → Nodup (coprimeL n m)
+  | 0 => by
+    rw [coprimeL_zero]
+    exact nodup_nil
+  | m + 1 => by
+    rw [coprimeL_succ]
+    by_cases hg : _root_.Nat.gcd m n = 1
+    · rw [if_pos hg]
+      apply nodup_cons.mpr
+      constructor
+      · intro hm
+        have h1 := ((mem_coprimeL n m m).mp hm).left
+        omega
+      · exact nodup_coprimeL n m
+    · rw [if_neg hg]
+      exact nodup_coprimeL n m
+
+/-- **Euler's φ**: `φ(n) = #{k < n | gcd(k, n) = 1}`. -/
+def totient (n : Nat) : Nat := (coprimeL n n).length
+
+theorem totient_eq (n : Nat) : totient n = (coprimeL n n).length unfolding totient := rfl
+
+/-- A product of numbers coprime to `n` is coprime to `n`. -/
+theorem coprime_prodL {n : Nat} : (l : List Nat) → (∀ k, k ∈ l → _root_.Nat.gcd k n = 1) →
+    _root_.Nat.gcd (prodL l) n = 1
+  | [], _ => by
+    rw [prodL_nil]
+    exact gcd_one_left n
+  | k :: l, h => by
+    rw [prodL_cons]
+    exact coprime_mul (h k (List.mem_cons_self k l))
+      (coprime_prodL l (fun j hj => h j (List.mem_cons_of_mem k hj)))
+
+/-- Multiplying every entry by `a` mod `n`: `∏ (a·k mod n) ≡ a^|l| ∏ k (mod n)`. -/
+theorem prodL_map_mul_mod (a n : Nat) : (l : List Nat) →
+    prodL (l.map (fun k => a * k % n)) % n = a ^ l.length * prodL l % n
+  | [] => by
+    rw [List.map_nil, prodL_nil]
+    rw [length_nil', _root_.Nat.pow_zero, _root_.Nat.one_mul]
+  | k :: l => by
+    have ih := prodL_map_mul_mod a n l
+    rw [List.map_cons, prodL_cons, prodL_cons, length_cons']
+    show a * k % n * prodL (l.map (fun k => a * k % n)) % n = a ^ (l.length + 1) * (k * prodL l) % n
+    have h1 : a * k % n * prodL (l.map (fun k => a * k % n)) % n
+        = a * k * (prodL (l.map (fun k => a * k % n)) % n) % n := by
+      rw [mul_mod_left, mul_mod_right]
+    rw [h1, ih, mul_mod_right]
+    have e : a * k * (a ^ l.length * prodL l) = a ^ (l.length + 1) * (k * prodL l) := by
+      rw [_root_.Nat.pow_succ]
+      ring
+    rw [e]
+
+theorem gcd_mul_mod {c k n : Nat} (hc : _root_.Nat.gcd c n = 1) (hk : _root_.Nat.gcd k n = 1) :
+    _root_.Nat.gcd (c * k % n) n = 1 := by
+  have hd := _root_.Nat.div_add_mod (c * k) n
+  have e : _root_.Nat.gcd (c * k % n) n = _root_.Nat.gcd (c * k / n * n + c * k % n) n := by
+    rw [gcd_mul_add_left]
+  rw [e, _root_.Nat.mul_comm (c * k / n) n, hd, gcd_mul_right_of_coprime hk, hc]
+
+/-- `k ↦ a·k mod n` permutes the residues coprime to `n` when `gcd(a, n) = 1`. -/
+theorem perm_coprimeL {a n : Nat} (hn : 2 ≤ n) (h : _root_.Nat.gcd a n = 1) :
+    Perm ((coprimeL n n).map (fun k => a * k % n)) (coprimeL n n) := by
+  obtain ⟨b, hb⟩ := exists_inv_mod hn h
+  have hbn : _root_.Nat.gcd b n = 1 := by
+    apply dvd_one
+    have hd := _root_.Nat.div_add_mod (a * b) n
+    rw [hb] at hd
+    have h1 : _root_.Nat.gcd b n ∣ n * (a * b / n) + 1 := by
+      rw [hd]
+      exact dvd_mul_of_dvd_right (gcd_dvd_left b n) a
+    exact dvd_add_right h1 (dvd_mul_of_dvd (gcd_dvd_right b n) _)
+  have inv : ∀ c d x, c * d % n = 1 → x < n → c * (d * x % n) % n = x := by
+    intro c d x hcd hx
+    rw [mul_mod_right]
+    have e : c * (d * x) = c * d * x := by ring
+    rw [e, ← mul_mod_left, hcd, _root_.Nat.one_mul, _root_.Nat.mod_eq_of_lt x n hx]
+  have hba : ∀ x, x < n → b * (a * x % n) % n = x := by
+    intro x hx
+    apply inv b a x _ hx
+    rw [_root_.Nat.mul_comm]
+    exact hb
+  have hab : ∀ y, y < n → a * (b * y % n) % n = y := fun y hy => inv a b y hb hy
+  apply perm_of_nodup
+  · apply nodup_map (nodup_coprimeL n n)
+    intro x y hx hy he
+    rw [← hba x ((mem_coprimeL n x n).mp hx).left, ← hba y ((mem_coprimeL n y n).mp hy).left]
+    show b * (a * x % n) % n = b * (a * y % n) % n
+    rw [he]
+  · exact nodup_coprimeL n n
+  · intro y
+    constructor
+    · intro hy
+      obtain ⟨k, hk, e⟩ := List.mem_map.mp hy
+      rw [← e]
+      have hk' := (mem_coprimeL n k n).mp hk
+      exact (mem_coprimeL n _ n).mpr
+        ⟨_root_.Nat.mod_lt _ n (by omega), gcd_mul_mod h hk'.right⟩
+    · intro hy
+      have hy' := (mem_coprimeL n y n).mp hy
+      apply List.mem_map.mpr
+      refine ⟨b * y % n, ?_, hab y hy'.left⟩
+      exact (mem_coprimeL n _ n).mpr
+        ⟨_root_.Nat.mod_lt _ n (by omega), gcd_mul_mod hbn hy'.right⟩
+
+/-- **Euler's theorem**, remainder form: `n ≥ 2`, `gcd(a, n) = 1` ⇒ `a^φ(n) mod n = 1`. -/
+theorem euler_mod {a n : Nat} (hn : 2 ≤ n) (h : _root_.Nat.gcd a n = 1) :
+    a ^ totient n % n = 1 := by
+  have hmod : a ^ totient n * prodL (coprimeL n n) % n = prodL (coprimeL n n) % n := by
+    rw [totient_eq, ← prodL_map_mul_mod, prodL_perm (perm_coprimeL hn h)]
+  obtain ⟨c, hc⟩ := exists_inv_mod hn (coprime_prodL (coprimeL n n)
+    (fun k hk => ((mem_coprimeL n k n).mp hk).right))
+  have e1 : a ^ totient n * prodL (coprimeL n n) * c % n = a ^ totient n % n := by
+    have r : a ^ totient n * prodL (coprimeL n n) * c = a ^ totient n * (prodL (coprimeL n n) * c) := by
+      ring
+    rw [r, ← mul_mod_right, hc, _root_.Nat.mul_one]
+  have e2 : a ^ totient n * prodL (coprimeL n n) * c % n = 1 := by
+    rw [← mul_mod_left, hmod, mul_mod_left, hc]
+  rw [← e1, e2]
+
+/-- **Euler's theorem**: `gcd(a, n) = 1` ⇒ `n ∣ a^φ(n) − 1`. -/
+theorem euler {a n : Nat} (h : _root_.Nat.gcd a n = 1) : n ∣ a ^ totient n - 1 := by
+  cases _root_.Nat.lt_or_ge n 2 with
+  | inl hn =>
+    cases _root_.Nat.lt_or_ge n 1 with
+    | inl h0 =>
+      have e : n = 0 := by omega
+      rw [e, gcd_zero_right] at h
+      rw [h, Nat.one_pow, e]
+      exact dvd_zero 0
+    | inr h1 =>
+      have e : n = 1 := by omega
+      rw [e]
+      exact one_dvd _
+  | inr hn =>
+    apply dvd_sub_of_mod_eq
+    rw [euler_mod hn h, _root_.Nat.mod_eq_of_lt 1 n (by omega)]
+
+/-- **`φ(p) = p − 1`** for a prime `p`. -/
+theorem totient_prime {p : Nat} (hp : Prime p) : totient p = p - 1 := by
+  have hp2 := hp.two_le
+  have hall : ∀ m, m ≤ p → (coprimeL p m).length = m - 1 := by
+    intro m
+    induction m with
+    | zero =>
+      intro _
+      rw [coprimeL_zero, length_nil']
+    | succ m ih =>
+      intro hm
+      have ih' := ih (by omega)
+      rw [coprimeL_succ]
+      by_cases hm0 : m = 0
+      · have hg : ¬_root_.Nat.gcd m p = 1 := by
+          rw [hm0, gcd_zero_left]
+          omega
+        rw [if_neg hg, ih']
+        omega
+      · have hg : _root_.Nat.gcd m p = 1 := by
+          cases hp.eq_one_or_self (gcd_dvd_right m p) with
+          | inl h1 => exact h1
+          | inr h1 =>
+            have hd := gcd_dvd_left m p
+            rw [h1] at hd
+            have := le_of_dvd (by omega) hd
+            omega
+        rw [if_pos hg, length_cons', ih']
+        omega
+  rw [totient_eq]
+  exact hall p (by omega)
+
+/-- Fermat as a special case of Euler: `gcd(a, p) = 1` ⇒ `p ∣ a^(p−1) − 1`. -/
+theorem fermat_of_euler {p a : Nat} (hp : Prime p) (h : _root_.Nat.gcd a p = 1) :
+    p ∣ a ^ (p - 1) - 1 := by
+  rw [← totient_prime hp]
+  exact euler h
 
 end NumberTheory
 

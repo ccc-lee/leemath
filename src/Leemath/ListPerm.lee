@@ -151,6 +151,11 @@ theorem Perm.nil_eq {l : List α} (h : Perm [] l) : l = [] := by
     rw [count_nil, count_cons_self] at h1
     omega
 
+theorem length_nil' : ([] : List α).length = 0 unfolding List.length := rfl
+
+theorem length_cons' (a : α) (l : List α) : (a :: l).length = l.length + 1
+    unfolding List.length := rfl
+
 /-! ## Lists without duplicates -/
 
 /-- No element occurs twice. -/
