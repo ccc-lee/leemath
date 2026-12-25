@@ -1,0 +1,139 @@
+/-! # Leemath.Mersenne
+
+**Necessary conditions for Mersenne and Fermat primes**. Depends on `NumberTheory`.
+
+- `sub_one_dvd_pow_sub_one`: `x − 1 ∣ xᵏ − 1` (`x ≥ 1`).
+- **`prime_of_mersenne`**: `2ⁿ − 1` prime ⇒ `n` prime (`n = de` ⇒ `2ᵈ − 1 ∣ 2ⁿ − 1`).
+- `add_one_dvd_pow_odd_int`: `x + 1 ∣ x^(2j+1) + 1` over `Int` (Lee's `Int` has no `^`, so the
+  power is `npow`); `add_one_dvd_pow_odd`: the same over `Nat`, proved directly in `Nat` (from
+  `x²(x^(2j+1) + 1) + (x + 1) = (x^(2j+3) + 1) + (x + 1)x`) instead of by casting back from `Int`.
+- **`fermat_prime_odd_factor`**: `n ≥ 1`, `2ⁿ + 1` prime ⇒ the only odd divisor of `n` is 1
+  (so `n` is a power of 2).
+-/
+import Leemath.NumberTheory
+import Leemath.ModArith
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+theorem sub_one_dvd_pow_sub_one {x : Nat} (hx : 1 ≤ x) : ∀ k, x - 1 ∣ x ^ k - 1 := by
+  intro k
+  induction k with
+  | zero => rw [_root_.Nat.pow_zero]; exact dvd_zero (x - 1)
+  | succ k ih =>
+    have hP : 0 < x ^ k := _root_.Nat.pos_pow (by omega) k
+    have hQ' : ∃ Q, x ^ k = Q + 1 := ⟨x ^ k - 1, by omega⟩
+    have hz' : ∃ z, x = z + 1 := ⟨x - 1, by omega⟩
+    obtain ⟨Q, hQ⟩ := hQ'
+    obtain ⟨z, hz⟩ := hz'
+    have e : x ^ (k + 1) - 1 = x * (x ^ k - 1) + (x - 1) := by
+      rw [_root_.Nat.pow_succ, hQ, hz, _root_.Nat.add_sub_cancel, _root_.Nat.add_sub_cancel]
+      have e2 : (Q + 1) * (z + 1) = (z + 1) * Q + z + 1 := by ring
+      rw [e2]
+    rw [e]
+    exact dvd_add (dvd_mul_of_dvd_right ih x) (dvd_refl (x - 1))
+
+theorem two_pow_pos (n : Nat) : 0 < 2 ^ n := _root_.Nat.pos_pow (by omega) n
+
+/-- **`2ⁿ − 1` prime ⇒ `n` prime**. -/
+theorem prime_of_mersenne {n : Nat} (hp : Prime (2 ^ n - 1)) : Prime n := by
+  have h2 := hp.two_le
+  have hn : 2 ≤ n := by
+    cases _root_.Nat.lt_or_ge n 2 with
+    | inr e => exact e
+    | inl e =>
+      have e' : n = 0 ∨ n = 1 := by omega
+      cases e' with
+      | inl e0 =>
+        rw [e0] at h2
+        exact absurd h2 (by decide)
+      | inr e1 =>
+        rw [e1] at h2
+        exact absurd h2 (by decide)
+  apply prime_def.mpr
+  refine ⟨hn, ?_⟩
+  intro d hd
+  obtain ⟨e, he⟩ := dvd_iff.mp hd
+  have hdvd : 2 ^ d - 1 ∣ 2 ^ n - 1 := by
+    rw [he, Nat.pow_mul]
+    exact sub_one_dvd_pow_sub_one (two_pow_pos d) e
+  have hd0 := two_pow_pos d
+  have hn0 := two_pow_pos n
+  cases hp.eq_one_or_self hdvd with
+  | inl h1 =>
+    left
+    have h21 : (2 : Nat) ^ 1 = 2 := by decide
+    have : 2 ^ d = 2 ^ 1 := by omega
+    exact Nat.pow_right_inj (by omega) this
+  | inr h1 =>
+    right
+    have : 2 ^ d = 2 ^ n := by omega
+    exact Nat.pow_right_inj (by omega) this
+
+/-- `x + 1 ∣ x^(2j+1) + 1` over `Int` (`npow` for the power). -/
+theorem add_one_dvd_pow_odd_int (x : Int) : ∀ j : Nat, x + 1 ∣ npow x (2 * j + 1) + 1 := by
+  intro j
+  induction j with
+  | zero =>
+    show x + 1 ∣ npow x (0 + 1) + 1
+    rw [npow_succ, npow_zero]
+    apply Int.dvd_intro 1
+    show (1 : Int) * x + 1 = (x + 1) * 1
+    ring
+  | succ j ih =>
+    have e : npow x (2 * (j + 1) + 1) + 1
+        = (npow x (2 * j + 1) + 1) * (x * x) - (x + 1) * (x - 1) := by
+      have e1 : 2 * (j + 1) + 1 = (2 * j + 1) + 1 + 1 := by omega
+      rw [e1, npow_succ, npow_succ]
+      ring
+    rw [e]
+    exact Int.dvd_sub (Int.dvd_mul_of_dvd ih (x * x)) (Int.dvd_mul_right (x + 1) (x - 1))
+
+/-- `x + 1 ∣ x^(2j+1) + 1` over `Nat`. -/
+theorem add_one_dvd_pow_odd (x j : Nat) : x + 1 ∣ x ^ (2 * j + 1) + 1 := by
+  induction j with
+  | zero =>
+    have e : x ^ (2 * 0 + 1) = x := by rw [_root_.Nat.pow_succ, _root_.Nat.pow_zero]; omega
+    rw [e]
+    exact dvd_refl (x + 1)
+  | succ j ih =>
+    have e1 : 2 * (j + 1) + 1 = (2 * j + 1) + 1 + 1 := by omega
+    have e : x * x * (x ^ (2 * j + 1) + 1) + (x + 1) = (x ^ (2 * (j + 1) + 1) + 1) + (x + 1) * x := by
+      rw [e1, _root_.Nat.pow_succ x (2 * j + 1 + 1), _root_.Nat.pow_succ x (2 * j + 1)]
+      ring
+    have h1 : x + 1 ∣ (x ^ (2 * (j + 1) + 1) + 1) + (x + 1) * x := by
+      rw [← e]
+      exact dvd_add (dvd_mul_of_dvd_right ih (x * x)) (dvd_refl (x + 1))
+    exact dvd_add_left' h1 (dvd_mul_right (x + 1) x)
+
+/-- **`n ≥ 1`, `2ⁿ + 1` prime ⇒ `n` has no odd divisor other than 1** (`n` is a power of 2). -/
+theorem fermat_prime_odd_factor {n m : Nat} (hn : 0 < n) (hp : Prime (2 ^ n + 1)) (hm : m % 2 = 1)
+    (hd : m ∣ n) : m = 1 := by
+  obtain ⟨e, he⟩ := dvd_iff.mp hd
+  have hj : m = 2 * (m / 2) + 1 := by omega
+  have hn' : n = e * (2 * (m / 2) + 1) := by rw [he, ← hj, _root_.Nat.mul_comm]
+  have hdvd : 2 ^ e + 1 ∣ 2 ^ n + 1 := by
+    rw [hn', Nat.pow_mul]
+    exact add_one_dvd_pow_odd (2 ^ e) (m / 2)
+  have he0 := two_pow_pos e
+  cases hp.eq_one_or_self hdvd with
+  | inl h1 => omega
+  | inr h1 =>
+    have h2 : 2 ^ e = 2 ^ n := by omega
+    have h3 := Nat.pow_right_inj (by omega) h2
+    have hepos : 0 < e := by
+      cases _root_.Nat.eq_zero_or_pos e with
+      | inl h0 => rw [h0] at hn'; omega
+      | inr h0 => exact h0
+    cases _root_.Nat.lt_or_ge (m / 2) 1 with
+    | inl hl => omega
+    | inr hl =>
+      have h4 : e * 3 ≤ e * (2 * (m / 2) + 1) := _root_.Nat.mul_le_mul_left e (by omega)
+      omega
+
+end NumberTheory
+
+end Leemath

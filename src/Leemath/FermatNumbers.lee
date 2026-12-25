@@ -1,0 +1,82 @@
+/-! # Leemath.FermatNumbers
+
+**Fermat numbers are pairwise coprime**. Depends on `NumberTheory`.
+
+- `fermat n = 2^(2ⁿ) + 1`; `prodF n = F₀F₁⋯Fₙ₋₁`.
+- `prodF_add_two`: **`F₀F₁⋯Fₙ₋₁ = Fₙ − 2`** (with `x = 2^(2ⁿ)`: `(x − 1)(x + 1) + 2 = x² + 1`).
+- **`fermat_coprime`**: `m < n` ⇒ `gcd(Fₘ, Fₙ) = 1` (a common divisor divides
+  `Fₙ − prodF n = 2`, and `Fₘ` is odd).
+-/
+import Leemath.NumberTheory
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- The Fermat number `2^(2ⁿ) + 1`. -/
+def fermat (n : Nat) : Nat := 2 ^ (2 ^ n) + 1
+
+theorem fermat_eq (n : Nat) : fermat n = 2 ^ (2 ^ n) + 1 unfolding fermat := rfl
+
+/-- `F₀F₁⋯Fₙ₋₁`. -/
+def prodF : Nat → Nat
+  | 0 => 1
+  | n + 1 => prodF n * fermat n
+
+theorem prodF_zero : prodF 0 = 1 unfolding prodF := rfl
+theorem prodF_succ (n : Nat) : prodF (n + 1) = prodF n * fermat n unfolding prodF := rfl
+
+/-- **`F₀⋯Fₙ₋₁ + 2 = Fₙ`**. -/
+theorem prodF_add_two (n : Nat) : prodF n + 2 = fermat n := by
+  induction n with
+  | zero => rw [prodF_zero, fermat_eq]
+  | succ n ih =>
+    rw [fermat_eq] at ih
+    rw [prodF_succ, fermat_eq, fermat_eq, _root_.Nat.pow_succ, Nat.pow_mul]
+    have hx : 2 ^ 2 ^ n = prodF n + 1 := by omega
+    rw [hx]
+    ring
+
+theorem fermat_dvd_prodF {m : Nat} : ∀ n, m < n → fermat m ∣ prodF n := by
+  intro n
+  induction n with
+  | zero => intro h; omega
+  | succ n ih =>
+    intro h
+    rw [prodF_succ]
+    cases _root_.Nat.lt_or_ge m n with
+    | inl h' => exact dvd_mul_of_dvd (ih h') (fermat n)
+    | inr h' =>
+      have e : m = n := by omega
+      rw [e]
+      exact dvd_mul_left (fermat n) (prodF n)
+
+theorem fermat_odd (m : Nat) : fermat m % 2 = 1 := by
+  have hpos : 0 < 2 ^ m := _root_.Nat.pos_pow (by omega) m
+  have e : 2 ^ m = (2 ^ m - 1) + 1 := by omega
+  rw [fermat_eq, e, _root_.Nat.pow_succ]
+  omega
+
+/-- **Fermat numbers are pairwise coprime**. -/
+theorem fermat_coprime {m n : Nat} (h : m < n) : _root_.Nat.gcd (fermat m) (fermat n) = 1 := by
+  have h1 : _root_.Nat.gcd (fermat m) (fermat n) ∣ prodF n :=
+    dvd_trans (gcd_dvd_left _ _) (fermat_dvd_prodF n h)
+  have h3 : _root_.Nat.gcd (fermat m) (fermat n) ∣ prodF n + 2 := by
+    rw [prodF_add_two]
+    exact gcd_dvd_right _ _
+  have h2 : _root_.Nat.gcd (fermat m) (fermat n) ∣ 2 := dvd_add_right h3 h1
+  have hodd := fermat_odd m
+  have hle := le_of_dvd (by omega) h2
+  have hpos := pos_of_dvd_of_pos h2 (by omega)
+  have hdm : _root_.Nat.gcd (fermat m) (fermat n) ∣ fermat m := gcd_dvd_left _ _
+  by_cases e2 : _root_.Nat.gcd (fermat m) (fermat n) = 2
+  · rw [e2] at hdm
+    have := mod_eq_zero_of_dvd hdm
+    omega
+  · omega
+
+end NumberTheory
+
+end Leemath

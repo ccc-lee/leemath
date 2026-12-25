@@ -100,3 +100,26 @@ Update: casts are not needed. Any `=` goal over `Int` fails the same way:
 **Workaround.** `rw [← h2]; ring`.
 
 **Status.** requested 2026-12-25.
+
+## 7. Typed `obtain ⟨…⟩ : T := e` is not parsed
+
+**Request.** Lean's `obtain ⟨z, hz⟩ : ∃ z, x = z + 1 := ⟨x - 1, by omega⟩` (a pattern with a
+type ascription) is used throughout lean-minilib; Lee reports "expected `:=`, found `:`".
+
+**Reproducer.** `doc/repro/r7_typed_obtain.lee`.
+
+**Workaround.** `have h' : ∃ z, x = z + 1 := …` then `obtain ⟨z, hz⟩ := h'`.
+
+**Status.** requested 2026-12-25.
+
+## 8. `ring` over `Int` hits the step limit inside a longer proof
+
+**Observation (not reduced).** In `Fibonacci.cassini` (succ case, after several `rw`s, with the
+induction hypothesis in context), `ring` on a degree-2 identity in two `Int` atoms failed with
+"the elaborator's step limit was met (deterministic timeout)". The same goal as a standalone
+theorem is proved by `ring` at once, so the budget seems shared with the rest of the proof.
+To reproduce: replace `exact cassini_step _ _` in `src/Leemath/Fibonacci.lee` with `ring`.
+
+**Workaround.** A separate lemma over plain `Int` variables (`Fibonacci.cassini_step`).
+
+**Status.** requested 2026-12-25.

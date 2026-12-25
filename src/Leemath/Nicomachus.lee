@@ -1,0 +1,56 @@
+/-! # Leemath.Nicomachus
+
+**Nicomachus's theorem** `1³ + 2³ + ⋯ + n³ = (1 + 2 + ⋯ + n)²`. Depends on `NumberTheory`.
+
+- `two_mul_triSum`: `2·(1 + ⋯ + n) = n(n + 1)`.
+- `four_mul_cubeSum`: `4·(1³ + ⋯ + n³) = (n(n + 1))²`.
+- **`nicomachus`**: the two together (`4a = 4b²` ⇒ `a = b²`).
+-/
+import Leemath.NumberTheory
+
+namespace Leemath
+
+namespace NumberTheory
+
+/-- `1 + 2 + ⋯ + n`. -/
+def triSum : Nat → Nat
+  | 0 => 0
+  | n + 1 => triSum n + (n + 1)
+
+/-- `1³ + 2³ + ⋯ + n³`. -/
+def cubeSum : Nat → Nat
+  | 0 => 0
+  | n + 1 => cubeSum n + (n + 1) * (n + 1) * (n + 1)
+
+theorem triSum_zero : triSum 0 = 0 unfolding triSum := rfl
+theorem triSum_succ (n : Nat) : triSum (n + 1) = triSum n + (n + 1) unfolding triSum := rfl
+theorem cubeSum_zero : cubeSum 0 = 0 unfolding cubeSum := rfl
+theorem cubeSum_succ (n : Nat) : cubeSum (n + 1) = cubeSum n + (n + 1) * (n + 1) * (n + 1)
+    unfolding cubeSum := rfl
+
+theorem two_mul_triSum (n : Nat) : 2 * triSum n = n * (n + 1) := by
+  induction n with
+  | zero => rw [triSum_zero]
+  | succ n ih =>
+    rw [triSum_succ, _root_.Nat.mul_add, ih]
+    ring
+
+theorem four_mul_cubeSum (n : Nat) : 4 * cubeSum n = (n * (n + 1)) * (n * (n + 1)) := by
+  induction n with
+  | zero => rw [cubeSum_zero]
+  | succ n ih =>
+    rw [cubeSum_succ, _root_.Nat.mul_add, ih]
+    ring
+
+/-- **Nicomachus's theorem** `Σ k³ = (Σ k)²`. -/
+theorem nicomachus (n : Nat) : cubeSum n = triSum n * triSum n := by
+  have h1 := two_mul_triSum n
+  have h2 := four_mul_cubeSum n
+  rw [← h1] at h2
+  have e : (2 * triSum n) * (2 * triSum n) = 4 * (triSum n * triSum n) := by ring
+  rw [e] at h2
+  omega
+
+end NumberTheory
+
+end Leemath

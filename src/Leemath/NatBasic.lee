@@ -59,4 +59,36 @@ theorem mod_self (n : Nat) : n % n = 0 := by
     exact h
 theorem mod_two_eq (n : Nat) : n % 2 = 0 ∨ n % 2 = 1 := by omega
 
+/-- `a ≥ 2`, `m < n` ⇒ `aᵐ < aⁿ`. -/
+theorem pow_lt_pow_right {a : Nat} (ha : 2 ≤ a) {m : Nat} : ∀ n, m < n → a ^ m < a ^ n := by
+  intro n
+  induction n with
+  | zero => intro h; omega
+  | succ n ih =>
+    intro h
+    have hp : 0 < a ^ n := Nat.pos_pow (by omega) n
+    have h2 : a ^ n * 2 ≤ a ^ n * a := Nat.mul_le_mul_left (a ^ n) ha
+    rw [Nat.pow_succ]
+    cases Nat.lt_or_ge m n with
+    | inl h' =>
+      have := ih h'
+      omega
+    | inr h' =>
+      have e : m = n := by omega
+      rw [e]
+      omega
+
+/-- `a ≥ 2`, `aᵐ = aⁿ` ⇒ `m = n`. -/
+theorem pow_right_inj {a m n : Nat} (ha : 2 ≤ a) (h : a ^ m = a ^ n) : m = n := by
+  cases Nat.lt_or_ge m n with
+  | inl h1 =>
+    have := pow_lt_pow_right ha n h1
+    omega
+  | inr h1 =>
+    cases Nat.lt_or_ge n m with
+    | inl h2 =>
+      have := pow_lt_pow_right ha m h2
+      omega
+    | inr h2 => omega
+
 end Nat

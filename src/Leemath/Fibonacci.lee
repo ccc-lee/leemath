@@ -1,0 +1,83 @@
+/-! # Leemath.Fibonacci
+
+**Fibonacci numbers**. Depends on `NumberTheory`.
+
+- `fib 0 = 0`, `fib 1 = 1`, `fib (n + 2) = fib n + fib (n + 1)`.
+- **Cassini's identity** (`cassini`): `F(n)F(n+2) − F(n+1)² = (−1)ⁿ⁺¹` (over `Int`; Lee's `Int`
+  has no `^`, so the right side is `npow (-1) (n + 1)`).
+- **Consecutive terms are coprime** (`fib_coprime`): `gcd(F(n), F(n+1)) = 1`.
+- `fib_add`: the **addition formula** `F(m + n + 1) = F(m + 1)F(n + 1) + F(m)F(n)`.
+-/
+import Leemath.NumberTheory
+import Leemath.ModArith
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- The Fibonacci numbers. -/
+def fib : Nat → Nat
+  | 0 => 0
+  | 1 => 1
+  | n + 2 => fib n + fib (n + 1)
+
+theorem fib_zero : fib 0 = 0 unfolding fib := rfl
+theorem fib_one : fib 1 = 1 unfolding fib := rfl
+theorem fib_two : fib 2 = 1 unfolding fib := rfl
+theorem fib_add_two (n : Nat) : fib (n + 2) = fib n + fib (n + 1) unfolding fib := rfl
+
+theorem cassini_step (a b : Int) :
+    b * (b + (a + b)) - (a + b) * (a + b) = (a * (a + b) - b * b) * -1 := by
+  ring
+
+/-- **Cassini's identity** `F(n)F(n+2) − F(n+1)² = (−1)ⁿ⁺¹` (the power is `npow`). -/
+theorem cassini (n : Nat) :
+    (fib n : Int) * (fib (n + 2) : Int) - (fib (n + 1) : Int) * (fib (n + 1) : Int)
+      = npow (-1 : Int) (n + 1) := by
+  induction n with
+  | zero =>
+    rw [fib_add_two, fib_zero, fib_one, npow_succ, npow_zero]
+    decide
+  | succ n ih =>
+    rw [fib_add_two (n + 1), npow_succ, ← ih, fib_add_two n, fib_add_two n,
+      _root_.Int.natCast_add, _root_.Int.natCast_add]
+    exact cassini_step _ _
+
+/-- **Consecutive Fibonacci numbers are coprime**. -/
+theorem fib_coprime (n : Nat) : _root_.Nat.gcd (fib n) (fib (n + 1)) = 1 := by
+  induction n with
+  | zero => rw [fib_zero, fib_one, gcd_zero_left]
+  | succ n ih =>
+    rw [fib_add_two, gcd_add_self_right, gcd_comm]
+    exact ih
+
+/-- **Addition formula** `F(m + n + 1) = F(m + 1)F(n + 1) + F(m)F(n)`. -/
+theorem fib_add (m : Nat) : ∀ n, fib (m + n + 1) = fib (m + 1) * fib (n + 1) + fib m * fib n
+  | 0 => by rw [fib_zero, fib_one]; ring
+  | 1 => by
+    show fib (m + 1 + 1) = fib (m + 1) * fib 2 + fib m * fib 1
+    have e : m + 1 + 1 = m + 2 := by omega
+    rw [e, fib_add_two m, fib_two, fib_one]
+    ring
+  | n + 2 => by
+    show fib (m + (n + 2) + 1) = fib (m + 1) * fib (n + 2 + 1) + fib m * fib (n + 2)
+    have h1 := fib_add m n
+    have h2 := fib_add m (n + 1)
+    have h3 : fib (m + (n + 2) + 1) = fib (m + n + 1) + fib (m + (n + 1) + 1) := by
+      have e1 : m + (n + 2) + 1 = (m + n + 1) + 2 := by omega
+      have e2 : m + (n + 1) + 1 = (m + n + 1) + 1 := by omega
+      rw [e1, e2, fib_add_two]
+    have h4 : fib (n + 2) = fib n + fib (n + 1) := fib_add_two n
+    have h5 : fib (n + 2 + 1) = fib (n + 1) + fib (n + 2) := by
+      have e : n + 2 + 1 = (n + 1) + 2 := by omega
+      rw [e, fib_add_two]
+    have e3 : n + 1 + 1 = n + 2 := by omega
+    rw [e3] at h2
+    rw [h3, h1, h2, h5, h4]
+    ring
+
+end NumberTheory
+
+end Leemath

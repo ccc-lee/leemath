@@ -1,0 +1,110 @@
+/-! # Leemath.GroupHom
+
+Group homomorphisms, subgroups, kernels and images. Depends only on `Algebra`, `Set` and
+`Function`.
+
+- A homomorphism keeps the identity (`hom_one`) and inverses (`hom_inv`); composites are
+  homomorphisms.
+- Subgroups `IsSubgroup`; the **kernel** (`ker_isSubgroup`) and the **image**
+  (`range_isSubgroup`) are subgroups.
+- **A homomorphism is injective ⇔ its kernel is trivial** (`injective_iff_ker`).
+-/
+import Leemath.Algebra
+import Leemath.Set
+import Leemath.Function
+
+namespace Leemath
+
+namespace GroupHom
+
+open Leemath.Group Leemath.Monoid Leemath.Set
+
+variable {G H K : Type} [Group G] [Group H] [Group K]
+
+/-- A group homomorphism: `f(ab) = f(a)f(b)`. -/
+abbrev IsHom (f : G → H) : Prop := ∀ a b, f (a * b) = f a * f b
+
+/-- **Homomorphisms keep the identity**: `f(1) = 1`. -/
+theorem hom_one {f : G → H} (hf : IsHom f) : f Monoid.one = Monoid.one := by
+  have h : f Monoid.one * f Monoid.one = f Monoid.one * Monoid.one := by
+    rw [← hf, Monoid.one_mul, Monoid.mul_one]
+  exact Group.mul_left_cancel _ _ _ h
+
+/-- **Homomorphisms keep inverses**: `f(a⁻¹) = f(a)⁻¹`. -/
+theorem hom_inv {f : G → H} (hf : IsHom f) (a : G) : f (inv a) = inv (f a) := by
+  have h : f (inv a) * f a = Monoid.one := by rw [← hf, mul_left_inv, hom_one hf]
+  exact inv_unique h (mul_right_inv (f a))
+
+/-- A composite of homomorphisms is a homomorphism. -/
+theorem isHom_comp {g : H → K} {f : G → H} (hg : IsHom g) (hf : IsHom f) :
+    IsHom (fun x => g (f x)) := fun a b => by
+  show g (f (a * b)) = g (f a) * g (f b)
+  rw [hf, hg]
+
+/-! ## Subgroups, kernels and images -/
+
+/-- A subgroup: contains the identity, closed under products and inverses. -/
+abbrev IsSubgroup (S : Set G) : Prop :=
+  Monoid.one ∈ S ∧ (∀ a b, a ∈ S → b ∈ S → a * b ∈ S) ∧ (∀ a, a ∈ S → inv a ∈ S)
+
+/-- The kernel: the elements sent to the identity. -/
+abbrev ker (f : G → H) : Set G := fun a => f a = Monoid.one
+
+/-- The image. -/
+abbrev range (f : G → H) : Set H := fun b => ∃ a, f a = b
+
+/-- **The kernel is a subgroup.** -/
+theorem ker_isSubgroup {f : G → H} (hf : IsHom f) : IsSubgroup (ker f) := by
+  refine ⟨hom_one hf, ?_, ?_⟩
+  · intro a b ha hb
+    have ha' : f a = Monoid.one := ha
+    have hb' : f b = Monoid.one := hb
+    show f (a * b) = Monoid.one
+    rw [hf, ha', hb', Monoid.one_mul]
+  · intro a ha
+    have ha' : f a = Monoid.one := ha
+    show f (inv a) = Monoid.one
+    rw [hom_inv hf, ha', one_inv]
+
+/-- **The image is a subgroup.** -/
+theorem range_isSubgroup {f : G → H} (hf : IsHom f) : IsSubgroup (range f) := by
+  refine ⟨⟨Monoid.one, hom_one hf⟩, ?_, ?_⟩
+  · intro a b ha hb
+    obtain ⟨x, hx⟩ := (ha : ∃ x, f x = a)
+    obtain ⟨y, hy⟩ := (hb : ∃ y, f y = b)
+    show ∃ z, f z = a * b
+    exact ⟨x * y, by rw [hf, hx, hy]⟩
+  · intro a ha
+    obtain ⟨x, hx⟩ := (ha : ∃ x, f x = a)
+    show ∃ z, f z = inv a
+    exact ⟨inv x, by rw [hom_inv hf, hx]⟩
+
+/-- **A homomorphism is injective ⇔ its kernel is trivial.** -/
+theorem injective_iff_ker {f : G → H} (hf : IsHom f) :
+    Leemath.Function.Injective f ↔ ∀ a, f a = Monoid.one → a = Monoid.one := by
+  constructor
+  · intro hinj a ha
+    apply hinj
+    rw [ha, hom_one hf]
+  · intro hker a b hab
+    -- `f(a b⁻¹) = f(a) f(b)⁻¹ = 1` ⇒ `a b⁻¹ = 1` ⇒ `a = b`
+    have h1 : f (a * inv b) = Monoid.one := by rw [hf, hom_inv hf, hab, mul_right_inv]
+    have h2 : a * inv b * b = Monoid.one * b := by rw [hker _ h1]
+    rw [Monoid.mul_assoc, mul_left_inv, Monoid.mul_one, Monoid.one_mul] at h2
+    exact h2
+
+/-- **An intersection of subgroups is a subgroup.** -/
+theorem isSubgroup_inter {S T : Set G} (hS : IsSubgroup S) (hT : IsSubgroup T) :
+    IsSubgroup (S ∩ T) := by
+  refine ⟨mem_inter.mpr ⟨hS.left, hT.left⟩, ?_, ?_⟩
+  · intro a b ha hb
+    have ha' := mem_inter.mp ha
+    have hb' := mem_inter.mp hb
+    exact mem_inter.mpr ⟨hS.right.left a b ha'.left hb'.left, hT.right.left a b ha'.right hb'.right⟩
+  · intro a ha
+    have ha' := mem_inter.mp ha
+    exact mem_inter.mpr ⟨hS.right.right a ha'.left, hT.right.right a ha'.right⟩
+
+end GroupHom
+
+end Leemath

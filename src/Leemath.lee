@@ -18,6 +18,13 @@ import Leemath.ModArith
 import Leemath.NumberTheory3
 import Leemath.WilsonIff
 import Leemath.RationalRoot
+import Leemath.Fibonacci
+import Leemath.FibGcd
+import Leemath.FibSums
+import Leemath.Nicomachus
+import Leemath.FermatNumbers
+import Leemath.Mersenne
+import Leemath.GroupHom
 import Leemath.ChooseIdent
 import Leemath.Vandermonde
 import Leemath.CentralBinom

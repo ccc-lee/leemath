@@ -1,0 +1,35 @@
+import Leemath.FibGcd
+import Leemath.FibSums
+import Leemath.Nicomachus
+import Leemath.FermatNumbers
+import Leemath.Mersenne
+
+open Leemath.NumberTheory Leemath.Binomial
+
+-- gcd(F 12, F 18) = F 6
+example : Nat.gcd (fib 12) (fib 18) = fib (Nat.gcd 12 18) := fib_gcd 12 18
+
+example (n : Nat) : sumN fib n + 1 = fib (n + 1) := sum_fib n
+
+example (n : Nat) : fib (2 * n + 1) = fib n * fib n + fib (n + 1) * fib (n + 1) := fib_odd n
+
+example : cubeSum 10 = triSum 10 * triSum 10 := nicomachus 10
+
+example : Nat.gcd (fermat 1) (fermat 3) = 1 := fermat_coprime (by decide)
+
+example (n : Nat) (hp : Prime (2 ^ n - 1)) : Prime n := prime_of_mersenne hp
+
+example : 2 ^ 3 + 1 ∣ 2 ^ 9 + 1 := add_one_dvd_pow_odd (2 ^ 3) 1
+
+#eval (List.range 12).map fib
+-- expect: [0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]
+#eval Nat.gcd (fib 12) (fib 18)
+-- expect: 8
+#eval sumN (fun k => fib k * fib k) 8
+-- expect: 273
+#eval (cubeSum 10, triSum 10 * triSum 10)
+-- expect: (3025, 3025)
+#eval (List.range 5).map fermat
+-- expect: [3, 5, 17, 257, 65537]
+#eval prodF 4 + 2
+-- expect: 65537

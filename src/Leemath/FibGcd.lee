@@ -1,0 +1,58 @@
+/-! # Leemath.FibGcd
+
+**`gcd(Fₘ, Fₙ) = F_{gcd(m, n)}`**. Depends on `Fibonacci`.
+
+- `gcd_fib_add`: `gcd(Fₖ₊ₙ, Fₙ) = gcd(Fₖ, Fₙ)`, from the addition formula
+  `Fₖ₊ₙ₊₁ = Fₖ₊₁Fₙ₊₁ + FₖFₙ` and `gcd(Fₙ, Fₙ₊₁) = 1`.
+- `gcd_fib_mod`: `gcd(Fₘ, Fₙ) = gcd(F_{m mod n}, Fₙ)` (subtract `n` repeatedly).
+- **`fib_gcd`**: induction along Euclid's algorithm (strong induction on `m`, since Lee has no
+  `Nat.gcd.induction`).
+-/
+import Leemath.Fibonacci
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- `gcd(Fₖ₊ₙ, Fₙ) = gcd(Fₖ, Fₙ)`. -/
+theorem gcd_fib_add (k n : Nat) :
+    _root_.Nat.gcd (fib (k + n)) (fib n) = _root_.Nat.gcd (fib k) (fib n) := by
+  cases n with
+  | zero => rw [_root_.Nat.add_zero]
+  | succ n =>
+    have e : k + (n + 1) = k + n + 1 := by omega
+    show _root_.Nat.gcd (fib (k + (n + 1))) (fib (n + 1)) = _root_.Nat.gcd (fib k) (fib (n + 1))
+    rw [e, fib_add k n, gcd_mul_add_left]
+    exact gcd_mul_right_of_coprime (fib_coprime n)
+
+/-- `gcd(Fₙ, Fₘ) = gcd(F_{n mod m}, Fₘ)`. -/
+theorem gcd_fib_mod (n m : Nat) :
+    _root_.Nat.gcd (fib n) (fib m) = _root_.Nat.gcd (fib (n % m)) (fib m) := by
+  have key : ∀ q r, _root_.Nat.gcd (fib (r + m * q)) (fib m) = _root_.Nat.gcd (fib r) (fib m) := by
+    intro q r
+    induction q with
+    | zero => rw [_root_.Nat.mul_zero, _root_.Nat.add_zero]
+    | succ q ih =>
+      have e : r + m * (q + 1) = (r + m * q) + m := by rw [_root_.Nat.mul_succ]; omega
+      rw [e, gcd_fib_add, ih]
+  have h := key (n / m) (n % m)
+  have e : n % m + m * (n / m) = n := by have := _root_.Nat.div_add_mod n m; omega
+  rw [e] at h
+  exact h
+
+/-- **`gcd(Fₘ, Fₙ) = F_{gcd(m, n)}`**. -/
+theorem fib_gcd (m n : Nat) : _root_.Nat.gcd (fib m) (fib n) = fib (_root_.Nat.gcd m n) := by
+  have h : ∀ m, ∀ n, _root_.Nat.gcd (fib m) (fib n) = fib (_root_.Nat.gcd m n) := by
+    apply Nat.strong_induction
+    intro m ih n
+    cases _root_.Nat.eq_zero_or_pos m with
+    | inl h0 => rw [h0, fib_zero, gcd_zero_left, gcd_zero_left]
+    | inr hm =>
+      rw [gcd_comm, gcd_fib_mod, ih (n % m) (_root_.Nat.mod_lt n m hm) m, ← gcd_rec]
+  exact h m n
+
+end NumberTheory
+
+end Leemath

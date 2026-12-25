@@ -1,0 +1,4 @@
+import Std.Arith
+theorem t (x : Nat) (h : 1 ≤ x) : True := by
+  obtain ⟨z, hz⟩ : ∃ z, x = z + 1 := ⟨x - 1, by omega⟩
+  trivial
