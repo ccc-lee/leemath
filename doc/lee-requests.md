@@ -42,3 +42,35 @@ in general) from the class (e.g. optional fields or a `CommRing.ofNat_eq` lemma 
 **Workaround.** `rw [← CommRing.intCast_one, ← CommRing.intCast_zero]` before `ring`.
 
 **Status.** requested 2026-12-25.
+
+## 3. Core library gaps: `Fin`, `Function.Injective`, `Dvd`/`∣`, `List.Perm`, common `Nat` names
+
+**Request.** Lean-core names that lean-minilib uses everywhere are missing in Lee:
+`Fin n`; `Function.Injective`/`Surjective`/`LeftInverse`/`RightInverse`; a `Dvd` class with
+`a ∣ b` notation and `Int` divisibility (Std.Gcd has `Nat.dvd` as a plain def, no notation);
+`Nat.strongRecOn`-style strong induction; `List.Perm` (with `perm_cons_erase`, `Perm.trans`, …),
+`List.Nodup`, `List.range`/`filter` membership lemmas; `Nat.sub_zero`, `Nat.pow_succ`,
+`Nat.pow_zero`, `Nat.le_total`, `Nat.lt_or_ge`, `Nat.mul_left_comm`, `Nat.mod_self`,
+`Nat.gcd_comm`, `Nat.gcd_rec`, `Nat.gcd_zero_right`, `Int` `ediv`/`emod` lemmas.
+
+**Reproducer.** `doc/repro/r3_core_gaps.lee`.
+
+**Workaround.** leemath defines its own: `Leemath.Fin`, `Leemath.Function.*` (src/Leemath/
+Function.lee, Finite.lee), `Leemath.Dvd` + global `∣`, `Leemath.Int.dvd`,
+`Leemath.Nat.strong_induction`, gcd lemmas (src/Leemath/Divides.lee), `Nat.*` names
+(src/Leemath/NatBasic.lee). If Lee adds them, leemath switches to Lee's and drops its copies
+(note: leemath's global `∣` operator would clash with a core one).
+
+**Status.** requested 2026-12-25.
+
+## 4. `omega` fails on products of literal subterms
+
+**Request.** `omega` does not normalize `(0 + 1) * (0 + 1 - 1) = 0` or `(0 + 1) * c`, which
+appear after `induction`/pattern matching (`Nat.zero + 1`). Wanted: fold literal subterms
+(and `Nat.zero`/`Nat.succ n`) before linearizing.
+
+**Reproducer.** `doc/repro/r4_omega_literal_mul.lee`.
+
+**Workaround.** `decide`, or `rw [Nat.zero_add, Nat.one_mul, Nat.mul_one] at *` first.
+
+**Status.** requested 2026-12-25.

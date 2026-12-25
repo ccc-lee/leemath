@@ -1,0 +1,4 @@
+-- lee-requests #4: omega fails on products of literal subterms.
+import Std.Arith
+example : (0 + 1) * (0 + 1 - 1) = 0 := by omega   -- fails (decide works)
+example (c n : Nat) (h : (0 + 1) * c = (n + 1) * 1) : c = n + 1 := by omega   -- fails

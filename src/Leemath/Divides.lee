@@ -1,0 +1,245 @@
+/-! # Leemath.Divides
+
+Divisibility on `Nat` and `Int` with the notation `a ∣ b` (a class `Leemath.Dvd`, as in Lean),
+strong induction, and the gcd facts lean-minilib takes from Lean core. Nat divisibility is
+`Std.Gcd`'s `Nat.dvd`; its lemmas are reused.
+-/
+import Leemath.NatBasic
+import Std.Int
+import Std.CommRing
+
+namespace Leemath
+
+/-- `a ∣ b`. -/
+class Dvd (α : Type) where
+  dvd : α → α → Prop
+
+instance : Dvd Nat := ⟨Nat.dvd⟩
+
+/-- `a ∣ b` on `Int`: `b = a * c` for some `c`. -/
+def Int.dvd (a b : Int) : Prop := ∃ c, b = a * c
+
+instance : Dvd Int := ⟨Int.dvd⟩
+
+end Leemath
+
+infix:50 " ∣ " => Leemath.Dvd.dvd
+
+namespace Leemath
+
+/-! ## Strong induction -/
+
+theorem Nat.strong_induction {P : Nat → Prop} (h : ∀ n, (∀ m, m < n → P m) → P n) :
+    ∀ n, P n := by
+  have aux : ∀ n, ∀ m, m < n → P m := by
+    intro n
+    induction n with
+    | zero => intro m hm; omega
+    | succ n ih =>
+      intro m hm
+      apply h m
+      intro k hk
+      exact ih k (by omega)
+  intro n
+  exact aux (n + 1) n (by omega)
+
+/-! ## `Nat` divisibility -/
+
+namespace Nat
+
+theorem dvd_iff {a b : Nat} : a ∣ b ↔ ∃ c, b = a * c unfolding _root_.Nat.dvd := Iff.rfl
+
+theorem dvd_intro {a b : Nat} (c : Nat) (h : b = a * c) : a ∣ b := dvd_iff.mpr ⟨c, h⟩
+
+theorem dvd_refl (a : Nat) : a ∣ a := _root_.Nat.dvd_refl a
+theorem dvd_zero (a : Nat) : a ∣ 0 := _root_.Nat.dvd_zero a
+theorem one_dvd (a : Nat) : 1 ∣ a := dvd_intro a (by rw [_root_.Nat.one_mul])
+theorem dvd_mul_right (a b : Nat) : a ∣ a * b := _root_.Nat.dvd_mul_right a b
+theorem dvd_mul_left (a b : Nat) : a ∣ b * a := _root_.Nat.dvd_mul_left a b
+theorem dvd_trans {a b c : Nat} (h1 : a ∣ b) (h2 : b ∣ c) : a ∣ c := _root_.Nat.dvd_trans h1 h2
+theorem dvd_add {k a b : Nat} (h1 : k ∣ a) (h2 : k ∣ b) : k ∣ a + b := _root_.Nat.dvd_add h1 h2
+theorem dvd_add_right {k a b : Nat} (h1 : k ∣ a + b) (h2 : k ∣ a) : k ∣ b :=
+  _root_.Nat.dvd_add_right h1 h2
+theorem dvd_mul_of_dvd {k a : Nat} (h : k ∣ a) (b : Nat) : k ∣ a * b := _root_.Nat.dvd_mul_of_dvd h b
+theorem dvd_mul_of_dvd_right {k b : Nat} (h : k ∣ b) (a : Nat) : k ∣ a * b := by
+  rw [_root_.Nat.mul_comm]
+  exact dvd_mul_of_dvd h a
+theorem dvd_mod {k a b : Nat} (h1 : k ∣ a) (h2 : k ∣ b) : k ∣ a % b := _root_.Nat.dvd_mod h1 h2
+theorem le_of_dvd {a b : Nat} (hb : 0 < b) (h : a ∣ b) : a ≤ b := _root_.Nat.le_of_dvd hb h
+theorem dvd_antisymm {a b : Nat} (h1 : a ∣ b) (h2 : b ∣ a) : a = b := _root_.Nat.dvd_antisymm h1 h2
+
+theorem pos_of_dvd_of_pos {a b : Nat} (h : a ∣ b) (hb : 0 < b) : 0 < a := by
+  obtain ⟨c, hc⟩ := dvd_iff.mp h
+  cases _root_.Nat.eq_zero_or_pos a with
+  | inl h0 => rw [h0, _root_.Nat.zero_mul] at hc; omega
+  | inr hp => exact hp
+
+theorem dvd_one {a : Nat} (h : a ∣ 1) : a = 1 := by
+  have h1 := le_of_dvd (by omega) h
+  have h2 := pos_of_dvd_of_pos h (by omega)
+  omega
+
+theorem eq_zero_of_zero_dvd {a : Nat} (h : 0 ∣ a) : a = 0 := by
+  obtain ⟨c, hc⟩ := dvd_iff.mp h
+  rw [hc, _root_.Nat.zero_mul]
+
+theorem dvd_sub {k a b : Nat} (h1 : k ∣ a) (h2 : k ∣ b) : k ∣ a - b := by
+  obtain ⟨c, hc⟩ := dvd_iff.mp h1
+  obtain ⟨d, hd⟩ := dvd_iff.mp h2
+  apply dvd_intro (c - d)
+  rw [hc, hd, _root_.Nat.mul_sub]
+
+theorem dvd_mul_mul {a b c d : Nat} (h1 : a ∣ b) (h2 : c ∣ d) : a * c ∣ b * d := by
+  obtain ⟨x, hx⟩ := dvd_iff.mp h1
+  obtain ⟨y, hy⟩ := dvd_iff.mp h2
+  apply dvd_intro (x * y)
+  rw [hx, hy]
+  ring
+
+/-- `k ∣ n` iff `n % k = 0`. -/
+theorem dvd_iff_mod_eq_zero {k n : Nat} (hk : 0 < k) : k ∣ n ↔ n % k = 0 := by
+  constructor
+  · intro h
+    obtain ⟨c, hc⟩ := dvd_iff.mp h
+    rw [hc]
+    exact _root_.Nat.mul_mod_self c k hk
+  · intro h
+    have e := _root_.Nat.div_add_mod n k
+    apply dvd_intro (n / k)
+    omega
+
+theorem mod_eq_zero_of_dvd {k n : Nat} (h : k ∣ n) : n % k = 0 := by
+  cases _root_.Nat.eq_zero_or_pos k with
+  | inl h0 =>
+    rw [h0] at h
+    rw [eq_zero_of_zero_dvd h, h0, _root_.Nat.mod_eq_sub]
+  | inr hk => exact (dvd_iff_mod_eq_zero hk).mp h
+
+theorem dvd_of_mod_eq_zero {k n : Nat} (h : n % k = 0) : k ∣ n := by
+  have e := _root_.Nat.div_add_mod n k
+  apply dvd_intro (n / k)
+  omega
+
+theorem dvd_mod_iff {k a n : Nat} (h : k ∣ n) : k ∣ a % n ↔ k ∣ a := by
+  have e := _root_.Nat.div_add_mod a n
+  constructor
+  · intro hm
+    have h2 : k ∣ n * (a / n) + a % n := dvd_add (dvd_mul_of_dvd h _) hm
+    rw [e] at h2
+    exact h2
+  · intro ha
+    exact dvd_mod ha h
+
+theorem dvd_pow {a b : Nat} (h : a ∣ b) {n : Nat} (hn : 0 < n) : a ∣ b ^ n := by
+  cases n with
+  | zero => omega
+  | succ k =>
+    rw [_root_.Nat.pow_succ]
+    exact dvd_mul_of_dvd_right h _
+
+theorem pow_dvd_pow (a : Nat) {m n : Nat} (h : m ≤ n) : a ^ m ∣ a ^ n := by
+  apply dvd_intro (a ^ (n - m))
+  rw [← _root_.Nat.pow_add]
+  have e : m + (n - m) = n := by omega
+  rw [e]
+
+/-! ## gcd -/
+
+theorem gcd_dvd_left (a b : Nat) : _root_.Nat.gcd a b ∣ a := _root_.Nat.gcd_dvd_left a b
+theorem gcd_dvd_right (a b : Nat) : _root_.Nat.gcd a b ∣ b := _root_.Nat.gcd_dvd_right a b
+theorem dvd_gcd {k a b : Nat} (h1 : k ∣ a) (h2 : k ∣ b) : k ∣ _root_.Nat.gcd a b :=
+  _root_.Nat.dvd_gcd a b h1 h2
+
+theorem gcd_zero_left (b : Nat) : _root_.Nat.gcd 0 b = b := _root_.Nat.gcd_zero_left b
+
+theorem gcd_comm (a b : Nat) : _root_.Nat.gcd a b = _root_.Nat.gcd b a :=
+  dvd_antisymm (dvd_gcd (gcd_dvd_right a b) (gcd_dvd_left a b))
+    (dvd_gcd (gcd_dvd_right b a) (gcd_dvd_left b a))
+
+theorem gcd_zero_right (a : Nat) : _root_.Nat.gcd a 0 = a := by
+  rw [gcd_comm, gcd_zero_left]
+
+/-- `gcd a b = gcd (b % a) a`. -/
+theorem gcd_rec (a b : Nat) : _root_.Nat.gcd a b = _root_.Nat.gcd (b % a) a := by
+  cases a with
+  | zero => rw [_root_.Nat.mod_eq_sub, gcd_zero_left, gcd_zero_right]; omega
+  | succ k => exact _root_.Nat.gcd_succ k b
+
+theorem gcd_one_left (a : Nat) : _root_.Nat.gcd 1 a = 1 := dvd_one (gcd_dvd_left 1 a)
+theorem gcd_one_right (a : Nat) : _root_.Nat.gcd a 1 = 1 := dvd_one (gcd_dvd_right a 1)
+
+/-- Euclid's step for coprimality: `gcd a d = 1`, `d ∣ a b` ⇒ `d ∣ b`. -/
+theorem dvd_of_dvd_mul_coprime {a b d : Nat} (hc : _root_.Nat.gcd a d = 1) (h : d ∣ a * b) : d ∣ b :=
+  _root_.Nat.dvd_of_dvd_mul_coprime hc h
+
+theorem coprime_dvd_of_dvd_mul_left {k m n : Nat} (hc : _root_.Nat.gcd k n = 1) (h : k ∣ m * n) :
+    k ∣ m := by
+  rw [gcd_comm] at hc
+  rw [_root_.Nat.mul_comm] at h
+  exact dvd_of_dvd_mul_coprime hc h
+
+/-- A product of numbers coprime to `n` is coprime to `n`. -/
+theorem coprime_mul {a b n : Nat} (ha : _root_.Nat.gcd a n = 1) (hb : _root_.Nat.gcd b n = 1) :
+    _root_.Nat.gcd (a * b) n = 1 := by
+  have hg1 : _root_.Nat.gcd (_root_.Nat.gcd (a * b) n) a = 1 := by
+    apply dvd_one
+    have h := dvd_gcd (gcd_dvd_right (_root_.Nat.gcd (a * b) n) a)
+      (gcd_dvd_right (a * b) n |> dvd_trans (gcd_dvd_left (_root_.Nat.gcd (a * b) n) a))
+    rw [ha] at h
+    exact h
+  have h2 : _root_.Nat.gcd (a * b) n ∣ b :=
+    dvd_of_dvd_mul_coprime (by rw [gcd_comm]; exact hg1) (gcd_dvd_left (a * b) n)
+  have h3 := dvd_gcd h2 (gcd_dvd_right (a * b) n)
+  rw [hb] at h3
+  exact dvd_one h3
+
+end Nat
+
+/-! ## `Int` divisibility -/
+
+namespace Int
+
+theorem dvd_iff {a b : Int} : a ∣ b ↔ ∃ c, b = a * c unfolding Int.dvd := Iff.rfl
+
+theorem dvd_intro {a b : Int} (c : Int) (h : b = a * c) : a ∣ b := dvd_iff.mpr ⟨c, h⟩
+
+theorem dvd_refl (a : Int) : a ∣ a := dvd_intro 1 (by ring)
+theorem dvd_zero (a : Int) : a ∣ 0 := dvd_intro 0 (by ring)
+theorem one_dvd (a : Int) : (1 : Int) ∣ a := dvd_intro a (by ring)
+
+theorem dvd_add {k a b : Int} (h1 : k ∣ a) (h2 : k ∣ b) : k ∣ a + b := by
+  obtain ⟨c, hc⟩ := dvd_iff.mp h1
+  obtain ⟨d, hd⟩ := dvd_iff.mp h2
+  apply dvd_intro (c + d)
+  rw [hc, hd]
+  ring
+
+theorem dvd_sub {k a b : Int} (h1 : k ∣ a) (h2 : k ∣ b) : k ∣ a - b := by
+  obtain ⟨c, hc⟩ := dvd_iff.mp h1
+  obtain ⟨d, hd⟩ := dvd_iff.mp h2
+  apply dvd_intro (c - d)
+  rw [hc, hd]
+  ring
+
+theorem dvd_mul_right (a b : Int) : a ∣ a * b := dvd_intro b rfl
+theorem dvd_mul_left (a b : Int) : a ∣ b * a := dvd_intro b (by ring)
+
+theorem dvd_trans {a b c : Int} (h1 : a ∣ b) (h2 : b ∣ c) : a ∣ c := by
+  obtain ⟨x, hx⟩ := dvd_iff.mp h1
+  obtain ⟨y, hy⟩ := dvd_iff.mp h2
+  apply dvd_intro (x * y)
+  rw [hy, hx]
+  ring
+
+theorem dvd_mul_of_dvd {k a : Int} (h : k ∣ a) (b : Int) : k ∣ a * b :=
+  dvd_trans h (dvd_mul_right a b)
+
+/-- `Nat` divisibility carries over to the casts. -/
+theorem natCast_dvd {a b : Nat} (h : a ∣ b) : (a : Int) ∣ (b : Int) := by
+  obtain ⟨c, hc⟩ := Nat.dvd_iff.mp h
+  apply dvd_intro (c : Int)
+  rw [hc, _root_.Int.natCast_mul]
+
+end Int
+
+end Leemath

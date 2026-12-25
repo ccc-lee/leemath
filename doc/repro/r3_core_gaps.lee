@@ -1,0 +1,7 @@
+-- lee-requests #3: core names lean-minilib relies on that Lee lacks.
+import Std.Arith
+import Std.Gcd
+example (x : Fin 3) : x.val < 3 := x.isLt                  -- unknown identifier `Fin`
+example (f : Nat → Nat) : Function.Injective f → True := fun _ => trivial  -- unknown
+example (a b : Nat) (h : a ∣ b) : True := trivial          -- no `∣` notation / Dvd class
+example (n : Nat) : n - 0 = n := Nat.sub_zero n            -- missing name

@@ -10,3 +10,4 @@ import Leemath.Function
 import Leemath.Finite
 import Leemath.NatBasic
 import Leemath.Binomial
+import Leemath.Divides
