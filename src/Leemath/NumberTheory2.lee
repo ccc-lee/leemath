@@ -1,0 +1,172 @@
+/-! # Leemath.NumberTheory2
+
+The second half of lean-minilib's `NumberTheory` (split off because it needs `ListPerm`):
+
+- **Fundamental theorem of arithmetic**: every `n ≥ 1` is a product of primes
+  (`exists_prime_factorization`), unique up to order (`prime_factorization_unique`; `Perm` is
+  `Leemath.ListPerm.Perm`).
+- **Bézout** (`bezout`) and the **Chinese remainder theorem** (`crt`, two coprime moduli).
+- **Wilson** (`wilson`) and **Euler** (`euler`) follow in `Leemath.NumberTheory3`.
+-/
+import Leemath.NumberTheory
+import Leemath.ListPerm
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat Leemath.ListPerm
+
+/-! ## The fundamental theorem of arithmetic -/
+
+/-- The product of a list. -/
+def prodL : List Nat → Nat
+  | [] => 1
+  | a :: l => a * prodL l
+
+theorem prodL_nil : prodL [] = 1 unfolding prodL := rfl
+theorem prodL_cons (a : Nat) (l : List Nat) : prodL (a :: l) = a * prodL l unfolding prodL := rfl
+
+theorem prodL_eraseL {x : Nat} : {l : List Nat} → x ∈ l → prodL l = x * prodL (eraseL l x)
+  | [], h => absurd h (List.not_mem_nil x)
+  | b :: l, h => by
+    rw [eraseL_cons]
+    by_cases e : b = x
+    · rw [if_pos e, prodL_cons, e]
+    · rw [if_neg e, prodL_cons, prodL_cons]
+      cases List.mem_cons.mp h with
+      | inl e2 => exact absurd e2.symm e
+      | inr hm =>
+        rw [prodL_eraseL hm]
+        ring
+
+/-- Permuting a list keeps its product. -/
+theorem prodL_perm : {l₁ l₂ : List Nat} → Perm l₁ l₂ → prodL l₁ = prodL l₂
+  | [], l₂, h => by rw [Perm.nil_eq h]
+  | x :: l₁, l₂, h => by
+    have hx : x ∈ l₂ := h.mem_iff.mp (List.mem_cons_self x l₁)
+    have h2 : Perm l₁ (eraseL l₂ x) := (h.trans (perm_cons_erase hx)).cons_inv
+    rw [prodL_cons, prodL_eraseL hx, prodL_perm h2]
+
+/-- **Existence**: every `n ≥ 1` is a product of primes. -/
+theorem exists_prime_factorization :
+    ∀ n, 1 ≤ n → ∃ l : List Nat, (∀ p, p ∈ l → Prime p) ∧ prodL l = n := by
+  apply Nat.strong_induction
+  intro n ih hn
+  by_cases h1 : n < 2
+  · have e : n = 1 := by omega
+    exact ⟨[], fun p hp => absurd hp (List.not_mem_nil p), by rw [e, prodL_nil]⟩
+  · obtain ⟨p, hp, hpn⟩ := exists_prime_dvd n (by omega)
+    obtain ⟨m, hm⟩ := dvd_iff.mp hpn
+    have hp2 := hp.two_le
+    have hm1 : 1 ≤ m := by
+      cases _root_.Nat.eq_zero_or_pos m with
+      | inl h0 =>
+        rw [h0, _root_.Nat.mul_zero] at hm
+        omega
+      | inr hpos => exact hpos
+    have hmn : m < n := by
+      rw [hm]
+      have := _root_.Nat.mul_le_mul_right m hp2
+      omega
+    obtain ⟨l, hl, hprod⟩ := ih m hmn hm1
+    refine ⟨p :: l, fun q hq => ?_, ?_⟩
+    · cases List.mem_cons.mp hq with
+      | inl h => rw [h]; exact hp
+      | inr h => exact hl q h
+    · rw [prodL_cons, hprod, hm]
+
+/-- A prime dividing a product of primes occurs in the list. -/
+theorem prime_mem_of_dvd_prodL {p : Nat} (hp : Prime p) :
+    {l : List Nat} → (∀ q, q ∈ l → Prime q) → p ∣ prodL l → p ∈ l
+  | [], _, h => by
+    rw [prodL_nil] at h
+    have := dvd_one h
+    have := hp.two_le
+    omega
+  | q :: l, hl, h => by
+    rw [prodL_cons] at h
+    cases euclid_lemma hp h with
+    | inl hq =>
+      cases (hl q (List.mem_cons_self q l)).eq_one_or_self hq with
+      | inl h1 =>
+        have := hp.two_le
+        omega
+      | inr h2 =>
+        rw [h2]
+        exact List.mem_cons_self q l
+    | inr hrest =>
+      exact List.mem_cons_of_mem q
+        (prime_mem_of_dvd_prodL hp (fun r hr => hl r (List.mem_cons_of_mem q hr)) hrest)
+
+/-- **Uniqueness**: two lists of primes with the same product are permutations. -/
+theorem prime_factorization_unique :
+    {l₁ l₂ : List Nat} → (∀ p, p ∈ l₁ → Prime p) → (∀ p, p ∈ l₂ → Prime p) →
+      prodL l₁ = prodL l₂ → Perm l₁ l₂
+  | [], l₂, _, h₂, h => by
+    cases l₂ with
+    | nil => exact Perm.refl []
+    | cons q l =>
+      have hq := (h₂ q (List.mem_cons_self q l)).two_le
+      rw [prodL_nil, prodL_cons] at h
+      have hpos : 0 < prodL l := by
+        cases _root_.Nat.eq_zero_or_pos (prodL l) with
+        | inl h0 =>
+          rw [h0, _root_.Nat.mul_zero] at h
+          omega
+        | inr hp => exact hp
+      have h2 := _root_.Nat.mul_le_mul_right (prodL l) hq
+      omega
+  | p :: l₁, l₂, h₁, h₂, h => by
+    have hp := h₁ p (List.mem_cons_self p l₁)
+    have hmem : p ∈ l₂ := prime_mem_of_dvd_prodL hp h₂ (dvd_intro (prodL l₁) (by rw [← h, prodL_cons]))
+    have hprod : prodL l₁ = prodL (eraseL l₂ p) := by
+      have e : p * prodL l₁ = p * prodL (eraseL l₂ p) := by
+        rw [← prodL_cons, h, ← prodL_eraseL hmem]
+      apply _root_.Nat.eq_of_mul_eq_mul hp.pos
+      rw [_root_.Nat.mul_comm (prodL l₁), _root_.Nat.mul_comm (prodL (eraseL l₂ p)), e]
+    have herase : ∀ q, q ∈ eraseL l₂ p → Prime q := fun q hq => h₂ q (mem_of_mem_eraseL hq)
+    have ih := prime_factorization_unique (fun q hq => h₁ q (List.mem_cons_of_mem p hq)) herase hprod
+    exact (Perm.cons p ih).trans (perm_cons_erase hmem).symm
+
+/-! ## Bézout and the Chinese remainder theorem -/
+
+/-- **Bézout's identity**: `x·a + y·b = gcd(a, b)` for some integers `x, y`. -/
+theorem bezout : ∀ a b : Nat, ∃ x y : Int, x * a + y * b = (_root_.Nat.gcd a b : Int) := by
+  apply Nat.strong_induction (P := fun a => ∀ b : Nat, ∃ x y : Int, x * a + y * b = (_root_.Nat.gcd a b : Int))
+  intro a ih b
+  cases _root_.Nat.eq_zero_or_pos a with
+  | inl h0 =>
+    refine ⟨0, 1, ?_⟩
+    rw [h0, gcd_zero_left]
+    ring
+  | inr hpos =>
+    obtain ⟨x', y', h'⟩ := ih (b % a) (_root_.Nat.mod_lt b a hpos) a
+    rw [← gcd_rec] at h'
+    have hdm := _root_.Nat.div_add_mod b a
+    have hc : (a : Int) * ((b / a : Nat) : Int) + ((b % a : Nat) : Int) = (b : Int) := by
+      rw [← _root_.Int.natCast_mul, ← _root_.Int.natCast_add, hdm]
+    refine ⟨y' - x' * ((b / a : Nat) : Int), x', ?_⟩
+    rw [← h', ← hc]
+    ring
+
+/-- **Chinese remainder theorem** (two moduli): `gcd(m, n) = 1` ⇒ some `x` has
+`m ∣ x − a` and `n ∣ x − b`. -/
+theorem crt {m n : Nat} (h : _root_.Nat.gcd m n = 1) (a b : Int) :
+    ∃ x : Int, (m : Int) ∣ x - a ∧ (n : Int) ∣ x - b := by
+  obtain ⟨u, v, huv⟩ := bezout m n
+  rw [h] at huv
+  have h1 : u * (m : Int) + v * (n : Int) = 1 := huv
+  refine ⟨a * v * n + b * u * m, Int.dvd_intro (b * u - a * u) ?_, Int.dvd_intro (a * v - b * v) ?_⟩
+  · have e : a * v * n + b * u * m - a = (m : Int) * (b * u - a * u) + a * (u * m + v * n - 1) := by
+      ring
+    rw [e, h1]
+    ring
+  · have e : a * v * n + b * u * m - b = (n : Int) * (a * v - b * v) + b * (u * m + v * n - 1) := by
+      ring
+    rw [e, h1]
+    ring
+
+end NumberTheory
+
+end Leemath

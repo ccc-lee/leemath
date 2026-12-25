@@ -1,0 +1,240 @@
+/-! # Leemath.ListPerm
+
+Permutations of lists, defined by counting: `Perm l₁ l₂` iff every element occurs equally often.
+Lee's core has no `List.Perm`; for types with decidable equality the counting definition is
+equivalent to Lean's inductive one and easier to work with here.
+
+- `count`, `eraseL` (remove the first occurrence), `Nodup`.
+- `Perm` is an equivalence; `perm_cons_erase`; `Perm.cons`;
+  `perm_of_nodup` (two duplicate-free lists with the same members are permutations).
+-/
+import Leemath.NatBasic
+import Std.Classical
+import Std.List
+
+namespace Leemath
+
+namespace ListPerm
+
+variable {α : Type} [DecidableEq α]
+
+/-- How often `a` occurs in `l`. -/
+def count (a : α) : List α → Nat
+  | [] => 0
+  | b :: l => (if b = a then 1 else 0) + count a l
+
+theorem count_nil (a : α) : count a [] = 0 unfolding count := rfl
+
+theorem count_cons (a b : α) (l : List α) :
+    count a (b :: l) = (if b = a then 1 else 0) + count a l unfolding count := rfl
+
+theorem count_cons_self (a : α) (l : List α) : count a (a :: l) = count a l + 1 := by
+  rw [count_cons, if_pos rfl]
+  omega
+
+theorem count_cons_ne {a b : α} (h : b ≠ a) (l : List α) : count a (b :: l) = count a l := by
+  rw [count_cons, if_neg h]
+  omega
+
+theorem count_pos_of_mem {a : α} : {l : List α} → a ∈ l → 0 < count a l
+  | [], h => absurd h (List.not_mem_nil a)
+  | b :: l, h => by
+    rw [count_cons]
+    cases List.mem_cons.mp h with
+    | inl e =>
+      rw [if_pos e.symm]
+      omega
+    | inr hm =>
+      have := count_pos_of_mem hm
+      omega
+
+theorem mem_of_count_pos {a : α} : {l : List α} → 0 < count a l → a ∈ l
+  | [], h => by
+    rw [count_nil] at h
+    omega
+  | b :: l, h => by
+    rw [count_cons] at h
+    by_cases e : b = a
+    · rw [e]
+      exact List.mem_cons_self a l
+    · rw [if_neg e] at h
+      exact List.mem_cons_of_mem b (mem_of_count_pos (by omega))
+
+theorem mem_iff_count_pos {a : α} {l : List α} : a ∈ l ↔ 0 < count a l :=
+  ⟨count_pos_of_mem, mem_of_count_pos⟩
+
+/-- Remove the first occurrence of `a`. -/
+def eraseL : List α → α → List α
+  | [], _ => []
+  | b :: l, a => if b = a then l else b :: eraseL l a
+
+theorem eraseL_nil (a : α) : eraseL [] a = [] unfolding eraseL := rfl
+
+theorem eraseL_cons (a b : α) (l : List α) :
+    eraseL (b :: l) a = if b = a then l else b :: eraseL l a unfolding eraseL := rfl
+
+theorem count_eraseL_self (a : α) : (l : List α) → count a (eraseL l a) = count a l - 1
+  | [] => by rw [eraseL_nil, count_nil]
+  | b :: l => by
+    rw [eraseL_cons]
+    by_cases e : b = a
+    · rw [if_pos e, e, count_cons_self]
+    · rw [if_neg e, count_cons_ne e, count_cons_ne e, count_eraseL_self a l]
+
+
+theorem count_eraseL_ne {a b : α} (h : a ≠ b) : (l : List α) → count b (eraseL l a) = count b l
+  | [] => by rw [eraseL_nil]
+  | c :: l => by
+    rw [eraseL_cons]
+    by_cases e : c = a
+    · rw [if_pos e, count_cons, e, if_neg h]
+      omega
+    · rw [if_neg e, count_cons, count_cons, count_eraseL_ne h l]
+
+theorem mem_of_mem_eraseL {a b : α} {l : List α} (h : b ∈ eraseL l a) : b ∈ l := by
+  apply mem_of_count_pos
+  have h1 := count_pos_of_mem h
+  by_cases e : a = b
+  · rw [← e] at h1 ⊢
+    rw [count_eraseL_self] at h1
+    omega
+  · rw [count_eraseL_ne e] at h1
+    exact h1
+
+/-! ## Permutations -/
+
+/-- `l₂` is a rearrangement of `l₁`. -/
+def Perm (l₁ l₂ : List α) : Prop := ∀ a, count a l₁ = count a l₂
+
+theorem perm_def {l₁ l₂ : List α} : Perm l₁ l₂ ↔ ∀ a, count a l₁ = count a l₂ unfolding Perm :=
+  Iff.rfl
+
+theorem Perm.refl (l : List α) : Perm l l := perm_def.mpr (fun _ => rfl)
+
+theorem Perm.symm {l₁ l₂ : List α} (h : Perm l₁ l₂) : Perm l₂ l₁ :=
+  perm_def.mpr (fun a => (perm_def.mp h a).symm)
+
+theorem Perm.trans {l₁ l₂ l₃ : List α} (h1 : Perm l₁ l₂) (h2 : Perm l₂ l₃) : Perm l₁ l₃ :=
+  perm_def.mpr (fun a => (perm_def.mp h1 a).trans (perm_def.mp h2 a))
+
+theorem Perm.cons (x : α) {l₁ l₂ : List α} (h : Perm l₁ l₂) : Perm (x :: l₁) (x :: l₂) := by
+  apply perm_def.mpr
+  intro a
+  rw [count_cons, count_cons, perm_def.mp h a]
+
+theorem Perm.mem_iff {l₁ l₂ : List α} (h : Perm l₁ l₂) {a : α} : a ∈ l₁ ↔ a ∈ l₂ := by
+  rw [mem_iff_count_pos, mem_iff_count_pos, perm_def.mp h a]
+
+/-- `x ∈ l` ⇒ `l` is `x` followed by the rest. -/
+theorem perm_cons_erase {x : α} {l : List α} (h : x ∈ l) : Perm l (x :: eraseL l x) := by
+  apply perm_def.mpr
+  intro a
+  have hp := count_pos_of_mem h
+  by_cases e : x = a
+  · rw [← e, count_cons_self, count_eraseL_self]
+    omega
+  · rw [count_cons_ne e, count_eraseL_ne e]
+
+/-- Removing a common head. -/
+theorem Perm.cons_inv {x : α} {l₁ l₂ : List α} (h : Perm (x :: l₁) (x :: l₂)) : Perm l₁ l₂ := by
+  apply perm_def.mpr
+  intro a
+  have h1 := perm_def.mp h a
+  rw [count_cons, count_cons] at h1
+  omega
+
+theorem Perm.nil_eq {l : List α} (h : Perm [] l) : l = [] := by
+  cases l with
+  | nil => rfl
+  | cons b l =>
+    have h1 := perm_def.mp h b
+    rw [count_nil, count_cons_self] at h1
+    omega
+
+/-! ## Lists without duplicates -/
+
+/-- No element occurs twice. -/
+def Nodup : List α → Prop
+  | [] => True
+  | a :: l => ¬a ∈ l ∧ Nodup l
+
+theorem nodup_nil : Nodup ([] : List α) unfolding Nodup := trivial
+
+theorem nodup_cons {a : α} {l : List α} : Nodup (a :: l) ↔ ¬a ∈ l ∧ Nodup l unfolding Nodup :=
+  Iff.rfl
+
+theorem count_le_one_of_nodup (a : α) : {l : List α} → Nodup l → count a l ≤ 1
+  | [], _ => by rw [count_nil]; omega
+  | b :: l, h => by
+    obtain ⟨hb, hl⟩ := nodup_cons.mp h
+    rw [count_cons]
+    by_cases e : b = a
+    · rw [if_pos e]
+      rw [e] at hb
+      have : count a l = 0 := by
+        apply by_contra_le_zero
+        intro hpos
+        exact hb (mem_of_count_pos hpos)
+      omega
+    · rw [if_neg e]
+      have := count_le_one_of_nodup a hl
+      omega
+where
+  by_contra_le_zero {n : Nat} (h : 0 < n → False) : n = 0 := by
+    cases n with
+    | zero => rfl
+    | succ k => exact absurd (by omega) h
+
+/-- Two duplicate-free lists with the same members are permutations of each other. -/
+theorem perm_of_nodup {l₁ l₂ : List α} (h1 : Nodup l₁) (h2 : Nodup l₂)
+    (h : ∀ a, a ∈ l₁ ↔ a ∈ l₂) : Perm l₁ l₂ := by
+  apply perm_def.mpr
+  intro a
+  have c1 := count_le_one_of_nodup a h1
+  have c2 := count_le_one_of_nodup a h2
+  by_cases hm : a ∈ l₁
+  · have p1 := count_pos_of_mem hm
+    have p2 := count_pos_of_mem ((h a).mp hm)
+    omega
+  · have hm2 : ¬a ∈ l₂ := fun h' => hm ((h a).mpr h')
+    have z1 : ¬0 < count a l₁ := fun hp => hm (mem_of_count_pos hp)
+    have z2 : ¬0 < count a l₂ := fun hp => hm2 (mem_of_count_pos hp)
+    omega
+
+theorem mem_map_inv {β : Type} {f : α → β} {b : β} : {l : List α} → b ∈ l.map f →
+    ∃ a, a ∈ l ∧ f a = b
+  | [], h => by
+    rw [List.map_nil] at h
+    exact absurd h (List.not_mem_nil b)
+  | c :: l, h => by
+    have h' : b ∈ f c :: l.map f := by
+      rw [List.map_cons] at h
+      exact h
+    cases List.mem_cons.mp h' with
+    | inl e => exact ⟨c, List.mem_cons_self c l, e.symm⟩
+    | inr hm =>
+      obtain ⟨a, ha, hfa⟩ := mem_map_inv hm
+      exact ⟨a, List.mem_cons_of_mem c ha, hfa⟩
+
+/-- A map injective on the list keeps it duplicate-free. -/
+theorem nodup_map {β : Type} [DecidableEq β] {f : α → β} : {l : List α} → Nodup l →
+    (∀ x y, x ∈ l → y ∈ l → f x = f y → x = y) → Nodup (l.map f)
+  | [], _, _ => by
+    rw [List.map_nil]
+    exact nodup_nil
+  | a :: l, h, hinj => by
+    rw [List.map_cons]
+    obtain ⟨ha, hl⟩ := nodup_cons.mp h
+    apply nodup_cons.mpr
+    constructor
+    · intro hm
+      obtain ⟨b, hb, hfb⟩ := mem_map_inv hm
+      have e := hinj b a (List.mem_cons_of_mem a hb) (List.mem_cons_self a l) hfb
+      rw [e] at hb
+      exact ha hb
+    · exact nodup_map hl (fun x y hx hy hf =>
+        hinj x y (List.mem_cons_of_mem a hx) (List.mem_cons_of_mem a hy) hf)
+
+end ListPerm
+
+end Leemath

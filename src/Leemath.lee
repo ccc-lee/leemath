@@ -12,3 +12,5 @@ import Leemath.NatBasic
 import Leemath.Binomial
 import Leemath.Divides
 import Leemath.NumberTheory
+import Leemath.ListPerm
+import Leemath.NumberTheory2
