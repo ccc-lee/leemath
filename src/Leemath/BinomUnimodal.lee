@@ -1,0 +1,86 @@
+/-! # Leemath.BinomUnimodal
+
+**Unimodality of binomial coefficients** and **`4ⁿ ≤ (2n + 1)·C(2n, n)`**. Depends on
+`CentralBinom`.
+
+- `choose_le_succ`: `2k + 1 ≤ m` ⇒ `C(m, k) ≤ C(m, k + 1)` (induction on `m`, Pascal's rule; the
+  boundary case `m = 2k + 2` uses symmetry).
+- **`choose_le_central`**: `C(2n, k) ≤ C(2n, n)` (the central coefficient is the largest).
+- **`four_pow_le_central`**: `4ⁿ = Σ_k C(2n, k) ≤ (2n + 1)·C(2n, n)`.
+-/
+import Leemath.CentralBinom
+
+namespace Leemath
+
+namespace Binomial
+
+theorem choose_le_succ : ∀ m k, 2 * k + 1 ≤ m → choose m k ≤ choose m (k + 1)
+  | 0, _, h => absurd h (by omega)
+  | m + 1, 0, _ => by
+    rw [choose_zero_right, choose_succ_succ, choose_zero_right]
+    omega
+  | m + 1, j + 1, h => by
+    rw [choose_succ_succ m j, choose_succ_succ m (j + 1)]
+    have h1 := choose_le_succ m j (by omega)
+    rcases Nat.lt_or_ge (2 * j + 3) (m + 1) with h' | h'
+    · have h2 := choose_le_succ m (j + 1) (by omega)
+      omega
+    · -- `m = 2j + 2`: `C(m + 1, j + 1) = C(m + 1, j + 2)` (symmetry)
+      have hm : m = 2 * j + 2 := by omega
+      have hs := choose_symm (m + 1) (j + 1) (by omega)
+      have e : m + 1 - (j + 1) = j + 1 + 1 := by omega
+      rw [e, choose_succ_succ m j, choose_succ_succ m (j + 1)] at hs
+      omega
+
+theorem choose_le_central_aux (n : Nat) : ∀ d, d ≤ n → choose (n + n) (n - d) ≤ choose (n + n) n
+  | 0, _ => by
+    rw [Nat.sub_zero]
+    exact Nat.le_refl _
+  | d + 1, h => by
+    have ih := choose_le_central_aux n d (by omega)
+    have h2 := choose_le_succ (n + n) (n - (d + 1)) (by omega)
+    have e : n - (d + 1) + 1 = n - d := by omega
+    rw [e] at h2
+    omega
+
+/-- **The central coefficient is the largest**: `C(2n, k) ≤ C(2n, n)`. -/
+theorem choose_le_central (n k : Nat) : choose (n + n) k ≤ choose (n + n) n := by
+  rcases Nat.lt_or_ge n k with h | h
+  · rcases Nat.lt_or_ge (n + n) k with h' | h'
+    · rw [choose_eq_zero_of_lt (n + n) k h']
+      exact Nat.zero_le _
+    · rw [choose_symm (n + n) k h']
+      have h2 := choose_le_central_aux n (k - n) (by omega)
+      have e : n - (k - n) = n + n - k := by omega
+      rw [e] at h2
+      exact h2
+  · have h2 := choose_le_central_aux n (n - k) (by omega)
+    have e : n - (n - k) = k := by omega
+    rw [e] at h2
+    exact h2
+
+theorem sumN_le_mul {f : Nat → Nat} {M : Nat} : ∀ m, (∀ j, j < m → f j ≤ M) → sumN f m ≤ m * M
+  | 0, _ => by
+    rw [sumN_at_zero]
+    exact Nat.zero_le _
+  | m + 1, h => by
+    rw [sumN_succ]
+    have h1 := sumN_le_mul m (fun j hj => h j (by omega))
+    have h2 := h m (by omega)
+    rw [Nat.succ_mul]
+    omega
+
+/-- **`4ⁿ ≤ (2n + 1)·C(2n, n)`**. -/
+theorem four_pow_le_central (n : Nat) : 4 ^ n ≤ (n + n + 1) * choose (n + n) n := by
+  have h := sumN_le_mul (f := choose (n + n)) (M := choose (n + n) n) (n + n + 1)
+    (fun j _ => choose_le_central n j)
+  rw [sum_choose_nat] at h
+  have e : (4 : Nat) ^ n = 2 ^ (n + n) := by
+    have e2 : n + n = 2 * n := by omega
+    rw [e2, Nat.pow_mul]
+  rw [e]
+  exact h
+
+end Binomial
+
+end Leemath

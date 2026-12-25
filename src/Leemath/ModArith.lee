@@ -1,0 +1,69 @@
+/-! # Leemath.ModArith
+
+Remainder arithmetic on `Nat` (Lean core's `Nat.mul_mod`, `Nat.mod_mod`, `Nat.add_mod`, …) that
+Lee's `Std.Arith` does not have.
+-/
+import Leemath.Divides
+
+namespace Leemath
+
+namespace Nat
+
+theorem mod_zero (a : Nat) : a % 0 = a := by
+  rw [_root_.Nat.mod_eq_sub]
+  omega
+
+theorem mod_mod (a n : Nat) : a % n % n = a % n := by
+  cases _root_.Nat.eq_zero_or_pos n with
+  | inl h0 => rw [h0, mod_zero, mod_zero]
+  | inr hn => exact _root_.Nat.mod_eq_of_lt _ _ (_root_.Nat.mod_lt a n hn)
+
+theorem mul_mod (a b n : Nat) : a * b % n = (a % n) * (b % n) % n := by
+  cases _root_.Nat.eq_zero_or_pos n with
+  | inl h0 =>
+    rw [h0, mod_zero, mod_zero, mod_zero, mod_zero]
+  | inr hn =>
+    have ha := _root_.Nat.div_add_mod a n
+    have hb := _root_.Nat.div_add_mod b n
+    have e1 : (n * (a / n) + a % n) * (n * (b / n) + b % n) = a * b := by rw [ha, hb]
+    have e : a * b = n * ((a / n) * (n * (b / n) + b % n) + (a % n) * (b / n))
+        + (a % n) * (b % n) := by
+      rw [← e1]
+      ring
+    rw [e, _root_.Nat.mod_add_mul_left _ _ n hn]
+
+theorem add_mod (a b n : Nat) : (a + b) % n = (a % n + b % n) % n := by
+  cases _root_.Nat.eq_zero_or_pos n with
+  | inl h0 =>
+    rw [h0, mod_zero, mod_zero, mod_zero, mod_zero]
+  | inr hn =>
+    rw [_root_.Nat.mod_add_mod a (b % n) n hn, _root_.Nat.add_comm a (b % n),
+      _root_.Nat.mod_add_mod b a n hn, _root_.Nat.add_comm b a]
+
+theorem mul_mod_left (a b n : Nat) : a % n * b % n = a * b % n := by
+  rw [mul_mod (a % n), mod_mod, ← mul_mod]
+
+theorem mul_mod_right (a b n : Nat) : a * (b % n) % n = a * b % n := by
+  rw [mul_mod a (b % n), mod_mod, ← mul_mod]
+
+theorem mul_add_mod (n q r : Nat) : (n * q + r) % n = r % n := by
+  cases _root_.Nat.eq_zero_or_pos n with
+  | inl h0 => rw [h0, _root_.Nat.zero_mul, _root_.Nat.zero_add]
+  | inr hn => exact _root_.Nat.mod_add_mul_left r q n hn
+
+theorem mul_mod_left_self (q n : Nat) : n * q % n = 0 := by
+  have h := mul_add_mod n q 0
+  rw [_root_.Nat.add_zero] at h
+  rw [h]
+
+/-- Equal remainders: the difference is divisible. -/
+theorem dvd_sub_of_mod_eq {x y n : Nat} (h : x % n = y % n) : n ∣ x - y := by
+  have hx := _root_.Nat.div_add_mod x n
+  have hy := _root_.Nat.div_add_mod y n
+  apply dvd_intro (x / n - y / n)
+  rw [_root_.Nat.mul_sub]
+  omega
+
+end Nat
+
+end Leemath

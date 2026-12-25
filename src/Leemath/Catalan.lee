@@ -1,0 +1,49 @@
+/-! # Leemath.Catalan
+
+**Catalan numbers are integers**: `Cₙ = C(2n, n) − C(2n, n + 1)` satisfies `(n + 1)·Cₙ = C(2n, n)`,
+so `(n + 1) ∣ C(2n, n)`. Depends on `BinomUnimodal` (and `Divides` for `∣`).
+
+- `succ_mul_choose_succ`: `(n + 1)·C(2n, n + 1) = n·C(2n, n)` (absorption twice plus the symmetry
+  `C(2n−1, n) = C(2n−1, n−1)`).
+- **`catalan_mul`**: `(n + 1)·Cₙ = C(2n, n)`; **`succ_dvd_central`**: `(n + 1) ∣ C(2n, n)`.
+-/
+import Leemath.BinomUnimodal
+import Leemath.Divides
+
+namespace Leemath
+
+namespace Binomial
+
+/-- `(n + 1)·C(2n, n + 1) = n·C(2n, n)`. -/
+theorem succ_mul_choose_succ : ∀ n, (n + 1) * choose (n + n) (n + 1) = n * choose (n + n) n
+  | 0 => by rw [Nat.zero_mul, Nat.add_zero, choose_eq_zero_of_lt 0 1 (by omega), Nat.mul_zero]
+  | j + 1 => by
+    have h1 := succ_mul_choose (j + j + 1) (j + 1)
+    have h2 := succ_mul_choose (j + j + 1) j
+    have hs := choose_symm (j + j + 1) j (by omega)
+    have e : j + j + 1 - j = j + 1 := by omega
+    rw [e] at hs
+    have e2 : j + 1 + (j + 1) = j + j + 1 + 1 := by omega
+    rw [e2, h1, ← hs, ← h2]
+
+/-- The Catalan number `Cₙ = C(2n, n) − C(2n, n + 1)`. -/
+def catalan (n : Nat) : Nat := choose (n + n) n - choose (n + n) (n + 1)
+
+theorem catalan_eq (n : Nat) : catalan n = choose (n + n) n - choose (n + n) (n + 1)
+    unfolding catalan := rfl
+
+/-- **`(n + 1)·Cₙ = C(2n, n)`**. -/
+theorem catalan_mul (n : Nat) : (n + 1) * catalan n = choose (n + n) n := by
+  have hle := choose_le_central n (n + 1)
+  have h := succ_mul_choose_succ n
+  rw [catalan_eq, Nat.mul_sub, h]
+  have e : (n + 1) * choose (n + n) n = n * choose (n + n) n + choose (n + n) n := by ring
+  omega
+
+/-- **`(n + 1) ∣ C(2n, n)`**. -/
+theorem succ_dvd_central (n : Nat) : n + 1 ∣ choose (n + n) n :=
+  Leemath.Nat.dvd_intro (catalan n) (catalan_mul n).symm
+
+end Binomial
+
+end Leemath

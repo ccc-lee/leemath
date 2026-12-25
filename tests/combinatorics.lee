@@ -1,0 +1,31 @@
+import Leemath.Catalan
+
+open Leemath.Binomial
+
+-- Hockey stick: C(0,1) + C(1,1) + ... + C(5,1) = C(6,2)
+example : sumN (fun i => choose i 1) 6 = choose 6 2 := hockey_stick 1 5
+
+example (n : Nat) : sumN (choose n) (n + 1) = 2 ^ n := sum_choose_nat n
+
+example (n : Nat) : sumN (fun k => choose n k * choose n k) (n + 1) = choose (n + n) n :=
+  sum_choose_sq n
+
+example (n : Nat) : 4 ^ n ≤ (n + n + 1) * choose (n + n) n := four_pow_le_central n
+
+example (n : Nat) : n + 1 ∣ choose (n + n) n := succ_dvd_central n
+
+theorem vandermonde_3_4_5 :
+    sumN (fun k => choose 3 k * choose 4 (5 - k)) 6 = choose 7 5 := vandermonde 4 3 5
+
+#eval sumN (fun i => choose i 2) 7
+-- expect: 35
+#eval choose 7 3
+-- expect: 35
+#eval sumN (choose 6) 7
+-- expect: 64
+#eval sumN (fun k => choose 3 k * choose 4 (5 - k)) 6
+-- expect: 21
+#eval choose 10 5
+-- expect: 252
+#eval (List.range 8).map catalan
+-- expect: [1, 1, 2, 5, 14, 42, 132, 429]
