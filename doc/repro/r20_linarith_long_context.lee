@@ -1,0 +1,94 @@
+-- lee-requests #20: `linarith` fails in a long context although the same final step passes
+-- as a standalone lemma (`absurd_sq` below). Copy of `GaussInt.euclidean_div`; only the last
+-- line differs (`linarith` instead of `exact absurd_sq h7 hpos2`). Run from the leemath root.
+import Leemath.GaussInt
+namespace Leemath.GaussInt
+open Leemath.Ring Leemath.CommRing Classical
+
+-- passes:
+theorem absurd_sq' {M : Int} (h7 : 4 * M ≤ 2 * M) (hpos : 0 < M) : False := by linarith
+
+-- fails at the last line: "no contradiction from the linear facts"
+theorem euclidean_div_repro (z w : GaussInt) (hw : w ≠ 0) :
+    ∃ q r, z = q * w + r ∧ (r = 0 ∨ norm r < norm w) := by
+  have hne : ∃ r, r ∈ remSet z w := ⟨z, 0, by rw [zero_eq_cast]; ring⟩
+  obtain ⟨r, hr, hmin⟩ := exists_min_norm (remSet z w) hne
+  obtain ⟨q, hrq⟩ := (hr : ∃ q, r = z - q * w)
+  refine ⟨q, r, by rw [hrq]; ring, ?_⟩
+  by_cases hr0 : r = 0
+  · exact Or.inl hr0
+  · refine Or.inr ?_
+    apply by_contra
+    intro hge'
+    have hge : norm w ≤ norm r := by omega
+    have key : ∀ t : GaussInt, normSq r ≤ normSq (z - t * w) :=
+      fun t => normSq_le_of_norm_le (hmin _ ⟨t, rfl⟩)
+    have e1 : z - (q + 1) * w = r - w := by rw [hrq, one_eq_cast]; ring
+    have e2 : z - (q - 1) * w = r + w := by rw [hrq, one_eq_cast]; ring
+    have e3 : z - (q + i) * w = r - i * w := by rw [hrq]; ring
+    have e4 : z - (q - i) * w = r + i * w := by rw [hrq]; ring
+    have hA : ∃ A, A = r.re * w.re + r.im * w.im := ⟨_, rfl⟩
+    obtain ⟨A, hA⟩ := hA
+    have hB : ∃ B, B = r.im * w.re - r.re * w.im := ⟨_, rfl⟩
+    obtain ⟨B, hB⟩ := hB
+    have h1 : normSq (r - w) = normSq r - 2 * A + normSq w := by
+      rw [normSq_eq, normSq_eq, normSq_eq, sub_re, sub_im, hA]
+      ring
+    have h2 : normSq (r + w) = normSq r + 2 * A + normSq w := by
+      rw [normSq_eq, normSq_eq, normSq_eq, add_re, add_im, hA]
+      ring
+    have h3 : normSq (r - i * w) = normSq r - 2 * B + normSq w := by
+      rw [normSq_eq, normSq_eq, normSq_eq, sub_re, sub_im, mul_re, mul_im, i_re, i_im, hB]
+      ring
+    have h4 : normSq (r + i * w) = normSq r + 2 * B + normSq w := by
+      rw [normSq_eq, normSq_eq, normSq_eq, add_re, add_im, mul_re, mul_im, i_re, i_im, hB]
+      ring
+    have k1 := key (q + 1)
+    have k2 := key (q - 1)
+    have k3 := key (q + i)
+    have k4 := key (q - i)
+    rw [e1, h1] at k1
+    rw [e2, h2] at k2
+    rw [e3, h3] at k3
+    rw [e4, h4] at k4
+    have hwpos : 0 < normSq w := by
+      have h := normSq_nonneg w
+      have hne : normSq w ≠ 0 := fun hh => hw (normSq_eq_zero.mp hh)
+      rw [normSq_eq_norm] at h hne ⊢
+      have hn : norm w ≠ 0 := fun hh => hne (by rw [hh])
+      have hn' : 1 ≤ norm w := by omega
+      have := Int.natCast_le.mpr hn'
+      linarith
+    have hrw : normSq w ≤ normSq r := normSq_le_of_norm_le hge
+    have hab : A * A + B * B = normSq r * normSq w := by
+      rw [normSq_eq, normSq_eq, hA, hB]
+      ring
+    have hsq1 : 4 * (A * A) ≤ normSq w * normSq w := by
+      have hp : 0 ≤ (normSq w - 2 * A) * (normSq w + 2 * A) :=
+        Int.mul_nonneg (by linarith) (by linarith)
+      have he : (normSq w - 2 * A) * (normSq w + 2 * A) = normSq w * normSq w - 4 * (A * A) := by
+        ring
+      rw [he] at hp
+      linarith
+    have hsq2 : 4 * (B * B) ≤ normSq w * normSq w := by
+      have hp : 0 ≤ (normSq w - 2 * B) * (normSq w + 2 * B) :=
+        Int.mul_nonneg (by linarith) (by linarith)
+      have he : (normSq w - 2 * B) * (normSq w + 2 * B) = normSq w * normSq w - 4 * (B * B) := by
+        ring
+      rw [he] at hp
+      linarith
+    have hge2 : normSq w * normSq w ≤ normSq r * normSq w := by
+      have hp : 0 ≤ (normSq r - normSq w) * normSq w :=
+        Int.mul_nonneg (by linarith) (by linarith)
+      have he : (normSq r - normSq w) * normSq w = normSq r * normSq w - normSq w * normSq w := by
+        ring
+      rw [he] at hp
+      linarith
+    have hpos2 : 0 < normSq w * normSq w := Int.mul_pos hwpos hwpos
+    have h5 : 4 * (A * A + B * B) ≤ 2 * (normSq w * normSq w) := by linarith
+    rw [hab] at h5
+    have h6 : 4 * (normSq w * normSq w) ≤ 4 * (normSq r * normSq w) := by linarith
+    have h7 : 4 * (normSq w * normSq w) ≤ 2 * (normSq w * normSq w) := Int.le_trans h6 h5
+    linarith
+
+end Leemath.GaussInt

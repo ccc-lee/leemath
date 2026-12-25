@@ -307,3 +307,51 @@ normalisation lemma.
 split equalities into `≤` by hand (`le_of_eq`).
 
 **Status.** requested 2026-12-25.
+
+## 20. `linarith` fails in a long context; the same step passes as a standalone lemma
+
+**Request.** At the end of `GaussInt.euclidean_div` (about 30 hypotheses: Nat `norm`
+inequalities, a `∀` hypothesis, Int equations with product atoms), `linarith` reports "no
+contradiction from the linear facts". The goal follows from two hypotheses:
+`h7 : 4 * M ≤ 2 * M` and `hpos2 : 0 < M`, with `M = normSq w * normSq w`. The same two facts
+in a standalone lemma (`absurd_sq'`) pass. This looks like #8 (`ring` step limit): a search
+or size limit hit by the unrelated hypotheses.
+
+**Reproducer.** `doc/repro/r20_linarith_long_context.lee` (`lee check` from the leemath root).
+
+**Workaround.** Move the last step into a small lemma (`GaussInt.absurd_sq`).
+
+**Status.** requested 2026-12-26.
+
+## 21. Named argument refused for an implicit binder bound by a pattern
+
+**Request.** For `def f : {n : Nat} → n = n → Nat | n, _ => n`, the call `f (n := 3) rfl`
+fails with "function expected: `f rfl` has type `Nat`, too many arguments". The named argument
+seems dropped, and `rfl` then counts as one argument too many. Lean accepts it.
+
+**Reproducer.** `doc/repro/r21_named_arg_pattern_implicit.lee`.
+
+**Workaround.** Use `@f 3 rfl`, or state the binder as `(n := …)` before the colon.
+
+**Status.** requested 2026-12-26 (found porting MobiusInversion).
+
+## 22. Library gaps met while porting (Cauchy, Sylow, MobiusInversion, HarmonicPythag)
+
+**Request.** Each item has a workaround in leemath, but core would remove the copies:
+- `Subtype` (`{x // p x}`), with `.val`/`.property` and `attach`/`pmap`. Cauchy and Sylow
+  use one-off structures (`Tuples`, `Subsets`) and a `pfilter` instead.
+- `NeZero n` (Cauchy has a local `Cauchy.NeZero`).
+- `List.Sublist` with `sublists` and its lemmas (SylowPrep defines `Sublist`).
+- `List.sum` over any `Add`/`Zero` type, or at least over `Int`. Today it is Nat-only, so
+  MobiusInversion adds `sumZL`, and RationalRoot adds `sumZ`.
+- `Nat.log2` with `Nat.log2_spec`-style lemmas (HarmonicPythag defines `log2`).
+- Lemmas for `List.filter`/`flatMap`: `filter_cons_of_pos/neg`, `mem_filter`, `length_filter_le`,
+  `mem_flatMap`, `flatMap_cons`. The agents re-proved these, or avoided `filter` by using
+  recursion.
+- `List.range` lemmas (`mem_range`, `length_range`). MobiusInversion uses its own `rangeN`.
+- `Decidable (m ∣ n)` for Nat (MobiusInversion adds the instance). v1.4.17's `Std.Dvd` may
+  already cover it.
+
+**Workaround.** Local definitions, as listed.
+
+**Status.** requested 2026-12-26.

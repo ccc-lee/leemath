@@ -1,0 +1,4 @@
+-- named args refused for pattern-bound implicit binders
+def f : {n : Nat} → n = n → Nat
+  | n, _ => n
+theorem t2 : f (n := 3) rfl = 3 := rfl
