@@ -35,6 +35,12 @@ import Leemath.SetTheory
 import Leemath.SigmaAlgebra
 import Leemath.Zorn
 import Leemath.Order
+import Leemath.OrderBridge
+import Leemath.TwoSquares
+import Leemath.QuadResidue
+import Leemath.SqrtOneMod
+import Leemath.PrimeThree
+import Leemath.FourSquares
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

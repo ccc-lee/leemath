@@ -1,0 +1,313 @@
+/-! # Leemath.TwoSquares
+
+**Fermat's two-squares theorem**: a prime `p ≡ 1 (mod 4)` is a sum of two squares.
+Depends on `NumberTheory3` (Wilson's theorem) and `Finite` (pigeonhole).
+
+- **`−1` is a square mod `p`** (`sq_eq_neg_one`): `p = 4m + 1`, `x = (2m)!`.
+  `(4m)! = (2m)! · Π_{i<2m} (2m + 1 + i)`, and `2m + 1 + i ≡ −(2m − i)`, so `(4m)! ≡ ((2m)!)²`;
+  Wilson's theorem gives `(4m)! ≡ −1`.
+- **Thue's lemma** (pigeonhole): with `s = ⌊√p⌋`, two of the `(s + 1)²` pairs `(u, v) ∈ [0, s]²`
+  give the same `u + y v` mod `p` (`y ≡ −x`), hence `a ≡ x b` with `|a|, |b| ≤ s`, not both 0.
+- **Two squares** (`two_squares`): `p ∣ a² + b²` and `0 < a² + b² ≤ 2s² < 2p`, so `a² + b² = p`.
+
+Changes from lean-minilib: Lee's `Int` has no `^`, so `(−1)ʲ` is `npow (-1 : Int) j`;
+the `Int` form of `dvd_sub_of_mod_eq` is called `dvd_sub_of_mod_eq_int` (leemath's
+`Leemath.Nat.dvd_sub_of_mod_eq` is the `Nat` form). The final step takes `a`, `b` as the
+distances `|u − u'|`, `|v − v'|` in `Nat` (`dist_sq`) instead of `Int.natAbs`.
+-/
+import Leemath.NumberTheory3
+import Leemath.RationalRoot
+import Leemath.Finite
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- `Π_{i<k} g i` (natural numbers). -/
+def prodN (g : Nat → Nat) : Nat → Nat
+  | 0 => 1
+  | k + 1 => prodN g k * g k
+
+theorem prodN_zero (g : Nat → Nat) : prodN g 0 = 1 unfolding prodN := rfl
+
+theorem prodN_succ (g : Nat → Nat) (k : Nat) : prodN g (k + 1) = prodN g k * g k
+    unfolding prodN := rfl
+
+/-- `(n + k)! = n! · Π_{i<k} (n + 1 + i)`. -/
+theorem fact_add (n : Nat) : (k : Nat) → fact (n + k) = fact n * prodN (fun i => n + 1 + i) k
+  | 0 => by rw [prodN_zero, _root_.Nat.add_zero, _root_.Nat.mul_one]
+  | k + 1 => by
+    have e : n + (k + 1) = (n + k) + 1 := by omega
+    rw [e, fact_succ, fact_add n k, prodN_succ]
+    have e2 : n + k + 1 = n + 1 + k := by omega
+    rw [e2]
+    ring
+
+/-- `Π_{i<j} (n − i) · (n − j)! = n!` (`j ≤ n`). -/
+theorem prodN_desc (n : Nat) : (j : Nat) → j ≤ n → prodN (fun i => n - i) j * fact (n - j) = fact n
+  | 0, _ => by rw [prodN_zero, _root_.Nat.sub_zero, _root_.Nat.one_mul]
+  | j + 1, h => by
+    have ih := prodN_desc n j (by omega)
+    have e : fact (n - j) = (n - j) * fact (n - (j + 1)) := by
+      have e1 : n - j = (n - (j + 1)) + 1 := by omega
+      rw [e1, fact_succ]
+    rw [prodN_succ, _root_.Nat.mul_assoc]
+    have e3 : (fun i => n - i) j = n - j := rfl
+    rw [e3, ← e]
+    exact ih
+
+/-- `((a − b : Nat) : Int) = a − b` when `b ≤ a`. -/
+theorem natCast_sub_of_le {a b : Nat} (h : b ≤ a) : ((a - b : Nat) : Int) = (a : Int) - (b : Int) := by
+  have hex : ∃ c, a = b + c := ⟨a - b, by omega⟩
+  obtain ⟨c, hc⟩ := hex
+  rw [hc]
+  have e : b + c - b = c := by omega
+  rw [e, Int.natCast_add]
+  ring
+
+/-- `Π_{i<j} (2m + 1 + i) ≡ (−1)ʲ Π_{i<j} (2m − i)` (mod `4m + 1`): each factor
+`2m + 1 + i ≡ −(2m − i)`. -/
+theorem prod_congr_neg (m : Nat) : (j : Nat) → j ≤ 2 * m →
+    ((4 * m + 1 : Nat) : Int) ∣ (prodN (fun i => 2 * m + 1 + i) j : Int)
+      - npow (-1 : Int) j * (prodN (fun i => 2 * m - i) j : Int)
+  | 0, _ => by
+    rw [prodN_zero, prodN_zero, npow_zero]
+    apply Leemath.Int.dvd_intro 0
+    show ((1 : Nat) : Int) - 1 * ((1 : Nat) : Int) = ((4 * m + 1 : Nat) : Int) * 0
+    ring
+  | j + 1, h => by
+    obtain ⟨c, hc⟩ := Leemath.Int.dvd_iff.mp (prod_congr_neg m j (by omega))
+    rw [prodN_succ, prodN_succ, npow_succ]
+    have e1 : (fun i => 2 * m + 1 + i) j = 2 * m + 1 + j := rfl
+    have e2 : (fun i => 2 * m - i) j = 2 * m - j := rfl
+    have hA : ((2 * m + 1 + j : Nat) : Int) = ((2 * m : Nat) : Int) + ((1 : Nat) : Int) + (j : Int) := by
+      rw [Int.natCast_add, Int.natCast_add]
+    rw [e1, e2, Int.natCast_mul, Int.natCast_mul, natCast_sub_of_le (show j ≤ 2 * m by omega), hA]
+    have hP : ((4 * m + 1 : Nat) : Int) = ((2 * m : Nat) : Int) + ((2 * m : Nat) : Int) + ((1 : Nat) : Int) := by
+      rw [← Int.natCast_add, ← Int.natCast_add]
+      have e : 4 * m + 1 = 2 * m + 2 * m + 1 := by omega
+      rw [e]
+    have eQ : (prodN (fun i => 2 * m + 1 + i) j : Int)
+        = ((4 * m + 1 : Nat) : Int) * c + npow (-1 : Int) j * (prodN (fun i => 2 * m - i) j : Int) := by
+      rw [← hc]
+      ring
+    apply Leemath.Int.dvd_intro (c * (((2 * m : Nat) : Int) + ((1 : Nat) : Int) + (j : Int))
+      + npow (-1 : Int) j * (prodN (fun i => 2 * m - i) j : Int))
+    rw [eQ, hP]
+    ring
+
+theorem neg_one_pow_even (m : Nat) : npow (-1 : Int) (2 * m) = 1 := by
+  induction m with
+  | zero => rw [_root_.Nat.mul_zero, npow_zero]
+  | succ m ih =>
+    have e : 2 * (m + 1) = 2 * m + 1 + 1 := by omega
+    rw [e, npow_succ, npow_succ, ih]
+    ring
+
+/-- **`−1` is a square mod `p`**: `p = 4m + 1` prime ⇒ `p ∣ ((2m)!)² + 1`. -/
+theorem sq_eq_neg_one {m : Nat} (hp : Prime (4 * m + 1)) :
+    ((4 * m + 1 : Nat) : Int) ∣ (fact (2 * m) : Int) * fact (2 * m) + 1 := by
+  have hw := dvd_of_mod_eq_zero (wilson hp)
+  have e : 4 * m + 1 - 1 = 2 * m + 2 * m := by omega
+  rw [e, fact_add] at hw
+  have hc := prod_congr_neg m (2 * m) (_root_.Nat.le_refl _)
+  have hQ := prodN_desc (2 * m) (2 * m) (_root_.Nat.le_refl _)
+  rw [_root_.Nat.sub_self, fact_zero, _root_.Nat.mul_one] at hQ
+  rw [hQ, neg_one_pow_even] at hc
+  have hw' := Leemath.Int.natCast_dvd hw
+  have hcast : ((fact (2 * m) * prodN (fun i => 2 * m + 1 + i) (2 * m) + 1 : Nat) : Int)
+      = (fact (2 * m) : Int) * (prodN (fun i => 2 * m + 1 + i) (2 * m) : Int) + ((1 : Nat) : Int) := by
+    rw [Int.natCast_add, Int.natCast_mul]
+  rw [hcast] at hw'
+  have eg : (fact (2 * m) : Int) * fact (2 * m) + 1
+      = ((fact (2 * m) : Int) * (prodN (fun i => 2 * m + 1 + i) (2 * m) : Int) + ((1 : Nat) : Int))
+        - ((prodN (fun i => 2 * m + 1 + i) (2 * m) : Int) - 1 * (fact (2 * m) : Int)) * (fact (2 * m) : Int) := by
+    ring
+  rw [eg]
+  exact Leemath.Int.dvd_sub hw' (Leemath.Int.dvd_mul_of_dvd hc _)
+
+/-! ## Thue's lemma and two squares -/
+
+/-- Integer square root: `s² ≤ n < (s + 1)²`. -/
+theorem exists_sqrt_nat : (n : Nat) → ∃ s, s * s ≤ n ∧ n < (s + 1) * (s + 1)
+  | 0 => ⟨0, by decide, by decide⟩
+  | n + 1 => by
+    obtain ⟨s, h1, h2⟩ := exists_sqrt_nat n
+    by_cases h : n + 1 < (s + 1) * (s + 1)
+    · exact ⟨s, by omega, h⟩
+    · have e : (s + 1 + 1) * (s + 1 + 1) = (s + 1) * (s + 1) + 2 * s + 3 := by ring
+      exact ⟨s + 1, by omega, by omega⟩
+
+/-- Equal remainders ⇒ the difference is divisible (over `Int`). -/
+theorem dvd_sub_of_mod_eq_int {a b p : Nat} (h : a % p = b % p) : (p : Int) ∣ (a : Int) - b := by
+  have ha := _root_.Nat.div_add_mod a p
+  have hb := _root_.Nat.div_add_mod b p
+  apply Leemath.Int.dvd_intro (((a / p : Nat) : Int) - ((b / p : Nat) : Int))
+  have ha' : (a : Int) = (p : Int) * ((a / p : Nat) : Int) + ((a % p : Nat) : Int) := by
+    rw [← Int.natCast_mul, ← Int.natCast_add, ha]
+  have hb' : (b : Int) = (p : Int) * ((b / p : Nat) : Int) + ((b % p : Nat) : Int) := by
+    rw [← Int.natCast_mul, ← Int.natCast_add, hb]
+  rw [ha', hb', h]
+  ring
+
+/-- `Int` divisibility of casts gives `Nat` divisibility. -/
+theorem nat_dvd_of_int_dvd {a b : Nat} (h : (a : Int) ∣ (b : Int)) : a ∣ b := by
+  have h2 := int_dvd_iff_natAbs.mp h
+  rw [Int.natAbs_natCast, Int.natAbs_natCast] at h2
+  exact h2
+
+/-- `p ∣ n`, `0 < n < 2p` ⇒ `n = p`. -/
+theorem eq_of_dvd_lt_two_mul {p n : Nat} (h : p ∣ n) (h0 : 0 < n) (h2 : n < 2 * p) : n = p := by
+  obtain ⟨k, hk⟩ := dvd_iff.mp h
+  rw [hk] at h0 h2
+  rw [hk]
+  cases k with
+  | zero => rw [_root_.Nat.mul_zero] at h0; omega
+  | succ k =>
+    cases k with
+    | zero => rw [_root_.Nat.mul_one]
+    | succ k =>
+      have : p * 2 ≤ p * (k + 1 + 1) := _root_.Nat.mul_le_mul_left p (by omega)
+      omega
+
+/-- Algebra: `A + yB ≡ 0`, `x + y ≡ 0`, `x² + 1 ≡ 0` ⇒ `A² + B² ≡ 0`. -/
+theorem two_sq_alg {P A B X Y c1 c2 c3 : Int} (h1 : A + Y * B = P * c1) (h2 : X + Y = P * c2)
+    (h3 : X * X + 1 = P * c3) : A * A + B * B = P * ((c1 - c2 * B) * (A + X * B) + c3 * B * B) := by
+  have eY : Y = P * c2 - X := by rw [← h2]; ring
+  have eA : A = P * c1 - (P * c2 - X) * B := by rw [← eY, ← h1]; ring
+  have key : A * A + B * B = P * ((c1 - c2 * B) * (A + X * B) + c3 * B * B)
+      + B * B * ((X * X + 1) - P * c3) := by
+    rw [eA]
+    ring
+  rw [key, h3]
+  ring
+
+/-- `|u − u'|` in `Nat`: its square is `(u − u')²` over `Int`. -/
+theorem dist_sq (u u' s : Nat) (hu : u ≤ s) (hu' : u' ≤ s) :
+    ∃ a : Nat, a ≤ s ∧ (a = 0 → u = u') ∧
+      ((a * a : Nat) : Int) = ((u : Int) - (u' : Int)) * ((u : Int) - (u' : Int)) := by
+  by_cases h : u' ≤ u
+  · refine ⟨u - u', by omega, fun h0 => by omega, ?_⟩
+    rw [Int.natCast_mul, natCast_sub_of_le h]
+  · refine ⟨u' - u, by omega, fun h0 => by omega, ?_⟩
+    rw [Int.natCast_mul, natCast_sub_of_le (show u ≤ u' by omega)]
+    ring
+
+theorem mul_le_mul_nat {a b c d : Nat} (h1 : a ≤ b) (h2 : c ≤ d) : a * c ≤ b * d :=
+  _root_.Nat.le_trans (_root_.Nat.mul_le_mul_right c h1) (_root_.Nat.mul_le_mul_left b h2)
+
+theorem eq_zero_of_mul_self {a : Nat} (h : a * a = 0) : a = 0 := by
+  cases a with
+  | zero => rfl
+  | succ k =>
+    have : 1 ≤ (k + 1) * (k + 1) := mul_le_mul_nat (show 1 ≤ k + 1 by omega) (show 1 ≤ k + 1 by omega)
+    omega
+
+/-- `q < s + 1` when `(s + 1) q + r < (s + 1)²`. -/
+theorem div_lt_of_lt_sq {i s : Nat} (h : i < (s + 1) * (s + 1)) : i / (s + 1) < s + 1 := by
+  have hd := _root_.Nat.div_add_mod i (s + 1)
+  by_cases hq : i / (s + 1) < s + 1
+  · exact hq
+  · have : (s + 1) * (s + 1) ≤ (s + 1) * (i / (s + 1)) := _root_.Nat.mul_le_mul_left (s + 1) (by omega)
+    omega
+
+/-- **Fermat's two-squares theorem**: a prime `p ≡ 1 (mod 4)` is `a² + b²`. -/
+theorem two_squares {p : Nat} (hp : Prime p) (h4 : p % 4 = 1) : ∃ a b : Nat, a * a + b * b = p := by
+  have hmx : ∃ m, p = 4 * m + 1 := ⟨p / 4, by omega⟩
+  obtain ⟨m, hm⟩ := hmx
+  have hp2 := hp.two_le
+  have hx0 : ((4 * m + 1 : Nat) : Int) ∣ (fact (2 * m) : Int) * fact (2 * m) + 1 := by
+    rw [hm] at hp
+    exact sq_eq_neg_one hp
+  rw [← hm] at hx0
+  have hx : (p : Int) ∣ (fact (2 * m) : Int) * fact (2 * m) + 1 := hx0
+  clear hx0
+  generalize fact (2 * m) = x at hx
+  obtain ⟨s, hs1, hs2⟩ := exists_sqrt_nat p
+  -- `s² ≠ p` (`p` is prime)
+  have hs3 : s * s < p := by
+    by_cases e : s * s = p
+    · exfalso
+      cases hp.eq_one_or_self (dvd_intro s e.symm) with
+      | inl h =>
+        rw [h] at e
+        omega
+      | inr h =>
+        rw [h] at e
+        have : p * 2 ≤ p * p := _root_.Nat.mul_le_mul_left p hp2
+        omega
+    · omega
+  -- `y ≡ −x`
+  have hxm := _root_.Nat.mod_lt x p (by omega)
+  have hxd := _root_.Nat.div_add_mod x p
+  have hxyN : p ∣ x + (p - x % p) := by
+    apply dvd_intro (x / p + 1)
+    rw [_root_.Nat.mul_succ]
+    omega
+  have hxy : (p : Int) ∣ (x : Int) + ((p - x % p : Nat) : Int) := by
+    rw [← Int.natCast_add]
+    exact Leemath.Int.natCast_dvd hxyN
+  generalize p - x % p = y at hxy
+  -- pigeonhole: `(s + 1)²` pairs `(u, v)` into `p` residues
+  have hcoll : ¬∀ i j, i < (s + 1) * (s + 1) → j < (s + 1) * (s + 1) →
+      (i / (s + 1) + y * (i % (s + 1))) % p = (j / (s + 1) + y * (j % (s + 1))) % p → i = j := by
+    intro hinj
+    have := pigeonhole_nat p ((s + 1) * (s + 1)) (fun i => (i / (s + 1) + y * (i % (s + 1))) % p)
+      (fun i _ => _root_.Nat.mod_lt _ p (by omega)) hinj
+    omega
+  have hex : ∃ i j, i < (s + 1) * (s + 1) ∧ j < (s + 1) * (s + 1) ∧
+      (i / (s + 1) + y * (i % (s + 1))) % p = (j / (s + 1) + y * (j % (s + 1))) % p ∧ i ≠ j := by
+    apply by_contra
+    intro hno
+    apply hcoll
+    intro i j hi hj hf
+    apply by_contra
+    intro hne
+    exact hno ⟨i, j, hi, hj, hf, hne⟩
+  obtain ⟨i, j, hi, hj, hf, hne⟩ := hex
+  have hu := div_lt_of_lt_sq hi
+  have hu' := div_lt_of_lt_sq hj
+  have hv := _root_.Nat.mod_lt i (s + 1) (by omega)
+  have hv' := _root_.Nat.mod_lt j (s + 1) (by omega)
+  have hdi := _root_.Nat.div_add_mod i (s + 1)
+  have hdj := _root_.Nat.div_add_mod j (s + 1)
+  have hij : i / (s + 1) = j / (s + 1) → i % (s + 1) = j % (s + 1) → i = j := by
+    intro e1 e2
+    rw [← hdi, ← hdj, e1, e2]
+  clear hdi hdj hi hj
+  generalize i / (s + 1) = u at hu hij hf
+  generalize j / (s + 1) = u' at hu' hij hf
+  generalize i % (s + 1) = v at hv hij hf
+  generalize j % (s + 1) = v' at hv' hij hf
+  -- `A = u − u'`, `B = v − v'`: `A + yB ≡ 0`, so `A² + B² ≡ 0`
+  have h2 : (p : Int) ∣ ((u : Int) - u') * ((u : Int) - u') + ((v : Int) - v') * ((v : Int) - v') := by
+    obtain ⟨c1, hc1⟩ := Leemath.Int.dvd_iff.mp (dvd_sub_of_mod_eq_int hf)
+    obtain ⟨c2, hc2⟩ := Leemath.Int.dvd_iff.mp hxy
+    obtain ⟨c3, hc3⟩ := Leemath.Int.dvd_iff.mp hx
+    rw [Int.natCast_add, Int.natCast_add, Int.natCast_mul, Int.natCast_mul] at hc1
+    have e1 : ((u : Int) - u') + (y : Int) * ((v : Int) - v') = (p : Int) * c1 := by
+      rw [← hc1]
+      ring
+    exact Leemath.Int.dvd_intro _ (two_sq_alg e1 hc2 hc3)
+  obtain ⟨a, ha, ha0, hae⟩ := dist_sq u u' s (by omega) (by omega)
+  obtain ⟨b, hb, hb0, hbe⟩ := dist_sq v v' s (by omega) (by omega)
+  refine ⟨a, b, eq_of_dvd_lt_two_mul ?_ ?_ ?_⟩
+  · rw [← hae, ← hbe, ← Int.natCast_add] at h2
+    exact nat_dvd_of_int_dvd h2
+  · -- not both 0: otherwise `i = j`
+    by_cases h0 : a * a + b * b = 0
+    · exfalso
+      apply hne
+      apply hij
+      · exact ha0 (eq_zero_of_mul_self (by omega))
+      · exact hb0 (eq_zero_of_mul_self (by omega))
+    · omega
+  · have := mul_le_mul_nat ha ha
+    have := mul_le_mul_nat hb hb
+    omega
+
+end NumberTheory
+
+end Leemath

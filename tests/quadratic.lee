@@ -1,0 +1,44 @@
+import Leemath.TwoSquares
+import Leemath.QuadResidue
+import Leemath.SqrtOneMod
+import Leemath.PrimeThree
+import Leemath.FourSquares
+
+open Leemath Leemath.NumberTheory
+
+-- 13 = 2² + 3²
+example (hp : Prime 13) : ∃ a b : Nat, a * a + b * b = 13 := two_squares hp (by decide)
+
+-- 13 ∣ (6!)² + 1
+example (hp : Prime 13) : ((4 * 3 + 1 : Nat) : Int) ∣ (fact (2 * 3) : Int) * fact (2 * 3) + 1 :=
+  sq_eq_neg_one hp
+
+example {p : Nat} (hp : Prime p) (h2 : p ≠ 2) : (∃ x, p ∣ x * x + 1) ↔ p % 4 = 1 :=
+  neg_one_sq_iff hp h2
+
+example (n : Nat) : ∃ p, n < p ∧ Prime p ∧ p % 4 = 1 := exists_prime_mod_four_one n
+
+example (n : Nat) : ∃ p, n < p ∧ Prime p ∧ p % 4 = 3 := exists_prime_mod_four_three n
+
+example {p x : Nat} (hp : Prime p) (h : x * x % p = 1) : x % p = 1 ∨ x % p = p - 1 :=
+  sq_eq_one_mod hp h
+
+example {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a) :
+    a ^ ((p - 1) / 2) % p = 1 ∨ a ^ ((p - 1) / 2) % p = p - 1 :=
+  pow_half_mod hp h2 ha
+
+example (n : Nat) : IsSumFourSquares n := four_squares n
+
+-- the witnesses: (6!)² + 1 = 518401 = 13 · 39877; 2² + 3² = 13; 7 = 2² + 1² + 1² + 1²
+#eval (fact 6 * fact 6 + 1) % 13
+-- expect: 0
+#eval 2 * 2 + 3 * 3
+-- expect: 13
+#eval (List.range 13).map (fun x => x * x % 13)
+-- expect: [0, 1, 4, 9, 3, 12, 10, 10, 12, 3, 9, 4, 1]
+#eval 3 ^ ((13 - 1) / 2) % 13
+-- expect: 1
+#eval 2 ^ ((13 - 1) / 2) % 13
+-- expect: 12
+#eval 2 * 2 + 1 * 1 + 1 * 1 + 1 * 1
+-- expect: 7

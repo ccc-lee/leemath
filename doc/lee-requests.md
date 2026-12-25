@@ -256,3 +256,54 @@ Lean proves `cycleColor_no_mono` by `decide` on `∀ x y z : Fin 5, ¬MonoTriang
 (`HallRamsey.cycleColor_no_mono_check`).
 
 **Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 18. `omega` gives up on small `%`/`/` facts over unbounded variables
+
+**Request.** These one-liners (all true, all over `Nat`, literal divisors only) fail with
+"`omega` could not prove the goal (too many case splits)":
+
+```lean
+import Std.Arith
+theorem a1 {p m : Nat} (hm : p - 1 = 2 * m) (h : m % 2 = 0) (hp : 2 ≤ p) : p % 4 = 1 := by omega
+theorem a2 {f N : Nat} (hf : 0 < f) (hN : 4 * f - 1 = N) : N % 4 = 3 := by omega
+theorem a3 {p : Nat} (h : p % 2 = 1) : (p - 1) / 2 + (p - 1) / 2 = p - 1 := by omega
+```
+
+Each needs only the division equations `x = k * (x / k) + x % k`, `0 ≤ x % k < k` for the literal
+`k`, which omega already introduces; the failure looks like the "divisibility combined with
+other facts over unbounded variables" gap of `SKILL.md` (related to lee-requests #9). In a
+longer proof, unrelated hypotheses with `x * x % p` (nonliteral `p`) also made `omega` give up
+where clearing them helped.
+
+**Reproducer.** `doc/repro/r18_omega_mod_unbounded.lee`.
+
+**Workaround.** Introduce the quotient by hand and rewrite: `have hk := Nat.div_add_mod m 2`,
+`have e : p = 4 * (m / 2) + 1 := by omega`, `rw [e, mul_add_mod]` (QuadResidue
+`mod_four_of_dvd_sq_add_one`, PrimeThree `exists_prime_mod_four_three`); a small lemma for
+`a3` (SqrtOneMod `half_add_half`); `clear` unrelated hypotheses before `omega`.
+
+**Status.** requested 2026-12-25 (found porting TwoSquares/QuadResidue).
+
+## 19. `linarith` over a non-`Rat` `Std.OrderedField`: `=` facts and the carrier's own `0`/`1`
+
+**Context.** leemath now bridges its `LinearOrderedField` to `Std.LinOrdRing`/`Std.OrderedField`
+(`src/Leemath/OrderBridge.lee`), and `linarith` proves pure inequality goals over it. This is
+most of #1.
+
+**Request.** (a) `=` hypotheses (and `=` goals) seem to be ignored:
+`a + b = 1, a − b = 1 ⊢ a ≤ 1` gives "no contradiction from the linear facts".
+(b) The class's own numerals (`0 : F` from `Zero F`, `1` from `One F`), which equal
+`((0 : Int) : F)` / `((1 : Int) : F)` only after unfolding the bridge, give
+"internal error (`ring` did not check the certificate)" (the same root cause as #2). The ideal
+fix would let `linarith`/`ring` treat `Zero.zero`/`One.one` as the numerals when
+`((0 : Int) : F) = 0` holds by `rfl` after instance unfolding, or accept a user-supplied
+normalisation lemma.
+(c) `nlinarith` over such an `F` does not prove `((0 : Int) : F) ≤ a * a`.
+
+**Reproducer.** `doc/repro/r19_linarith_ordered_field_eq.lee` (needs leemath on the path;
+`lee check` from the leemath root).
+
+**Workaround.** (b) `rw [← intCast_zero, ← intCast_one] at *` before `linarith`; (a) none yet:
+split equalities into `≤` by hand (`le_of_eq`).
+
+**Status.** requested 2026-12-25.

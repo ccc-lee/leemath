@@ -1,0 +1,68 @@
+/-! # Leemath.SqrtOneMod
+
+**Modulo a prime, `1` has only two square roots**. Depends on `QuadResidue`.
+
+- **`sq_eq_one_mod`**: `x² ≡ 1 (mod p)` ⇒ `x ≡ 1` or `x ≡ −1` (`p ∣ (x − 1)(x + 1)`, Euclid's lemma).
+- **`pow_half_mod`** (half of Euler's criterion): odd prime `p ∤ a` ⇒ `a^((p−1)/2) ≡ ±1 (mod p)`
+  (its square is `a^{p−1} ≡ 1`, Fermat).
+-/
+import Leemath.QuadResidue
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- **`x² ≡ 1 (mod p)` ⇒ `x ≡ ±1 (mod p)`**. -/
+theorem sq_eq_one_mod {p x : Nat} (hp : Prime p) (h : x * x % p = 1) : x % p = 1 ∨ x % p = p - 1 := by
+  have hp2 := hp.two_le
+  cases x with
+  | zero =>
+    rw [_root_.Nat.mul_zero, _root_.Nat.mod_eq_of_lt 0 p (by omega)] at h
+    omega
+  | succ y =>
+    show (y + 1) % p = 1 ∨ (y + 1) % p = p - 1
+    have hd0 := _root_.Nat.div_add_mod ((y + 1) * (y + 1)) p
+    rw [h] at hd0
+    have e : (y + 1) * (y + 1) = y * (y + 2) + 1 := by ring
+    have hd : p ∣ y * (y + 2) := by
+      apply dvd_intro ((y + 1) * (y + 1) / p)
+      omega
+    cases euclid_lemma hp hd with
+    | inl h1 =>
+      obtain ⟨c, hc⟩ := dvd_iff.mp h1
+      left
+      rw [hc, mul_add_mod]
+      exact _root_.Nat.mod_eq_of_lt 1 p (by omega)
+    | inr h1 =>
+      obtain ⟨c, hc⟩ := dvd_iff.mp h1
+      right
+      cases c with
+      | zero =>
+        rw [_root_.Nat.mul_zero] at hc
+        omega
+      | succ d =>
+        rw [_root_.Nat.mul_succ] at hc
+        have e2 : y + 1 = p * d + (p - 1) := by omega
+        rw [e2, mul_add_mod]
+        exact _root_.Nat.mod_eq_of_lt (p - 1) p (by omega)
+
+theorem half_add_half {p : Nat} (h : p % 2 = 1) : (p - 1) / 2 + (p - 1) / 2 = p - 1 := by
+  have hk := _root_.Nat.div_add_mod p 2
+  have e : p - 1 = 2 * (p / 2) := by omega
+  rw [e]
+  have hk2 := _root_.Nat.div_add_mod (2 * (p / 2)) 2
+  omega
+
+/-- **`a^((p−1)/2) ≡ ±1 (mod p)`** (`p` an odd prime, `p ∤ a`). -/
+theorem pow_half_mod {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a) :
+    a ^ ((p - 1) / 2) % p = 1 ∨ a ^ ((p - 1) / 2) % p = p - 1 := by
+  have hodd := odd_of_prime hp h2
+  apply sq_eq_one_mod hp
+  rw [← _root_.Nat.pow_add, half_add_half hodd]
+  exact fermat_mod hp ha
+
+end NumberTheory
+
+end Leemath

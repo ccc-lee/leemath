@@ -1,0 +1,5 @@
+import Std.Arith
+-- omega gives up ("too many case splits") on small mod-4 / parity facts over unbounded variables.
+theorem a1 {p m : Nat} (hm : p - 1 = 2 * m) (h : m % 2 = 0) (hp : 2 ≤ p) : p % 4 = 1 := by omega
+theorem a2 {f N : Nat} (hf : 0 < f) (hN : 4 * f - 1 = N) : N % 4 = 3 := by omega
+theorem a3 {p : Nat} (h : p % 2 = 1) : (p - 1) / 2 + (p - 1) / 2 = p - 1 := by omega

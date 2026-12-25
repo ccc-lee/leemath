@@ -1,0 +1,734 @@
+/-! # Leemath.FourSquares
+
+**Lagrange's four-squares theorem**: every natural number is a sum of four squares. Builds on
+`TwoSquares` (and the pigeonhole principle of `Finite`).
+
+The proof is the classical descent:
+
+- **Euler's four-square identity** (`euler_four_sq`): a product of two sums of four squares is
+  one, so primes suffice.
+- **A multiple of the prime** (`exists_multiple_prime`): for an odd prime `p`, the `x²`
+  (`0 ≤ x ≤ (p−1)/2`) give `(p+1)/2` different residues, and so do the `−1 − y²`; the `p + 1`
+  values in `p` residues collide, giving `x² + y² + 1 = m·p` with `0 < m < p`.
+- **Descent** (`prime_of_multiple`): when `m·p` is a sum of four squares and `1 < m < p`, take
+  the least residues `yᵢ` of the components mod `m` (`|yᵢ| ≤ m/2`), `Σyᵢ² = r·m`, `r ≤ m`;
+  Euler's identity multiplies the two, every new component is divisible by `m`, and dividing by
+  `m²` shows `r·p` is a sum of four squares. `r = 0` gives `m ∣ p`; `r = m` forces `m ∣ 4`,
+  i.e. `m = 2` or `4`, where a representation of `p` is built directly; otherwise
+  `0 < r < m`, and strong induction on `m` finishes.
+- **Every natural number** (`four_squares`): strong induction on `n`, split off a prime factor,
+  and multiply the representations with Euler's identity.
+
+Changes from lean-minilib: `IsSumFourSquares`/`IsSumFourSquaresInt` are opaque in Lee, so
+they come with `_iff` lemmas. Lee's `Int` has no `/`/`%` lemmas, so `exists_residue` goes
+through `Nat` division of `natAbs`; `Int.toNat` is replaced by `natAbs` of a nonnegative
+integer, and Bézout in `four_sq_of_r_eq_m` by `dvd_of_dvd_mul_coprime`. Extra helpers:
+`int_mul_eq_zero`, `natAbs_sq_cast`, `cancel_left_nat`, `two_mul_eq_of_sq`,
+`exists_residue_nat`, `crossMap`.
+-/
+import Leemath.QuadResidue
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- `n` is a sum of four squares of natural numbers. -/
+def IsSumFourSquares (n : Nat) : Prop :=
+  ∃ a b c d : Nat, a * a + b * b + c * c + d * d = n
+
+theorem isSumFourSquares_iff {n : Nat} :
+    IsSumFourSquares n ↔ ∃ a b c d : Nat, a * a + b * b + c * c + d * d = n
+    unfolding IsSumFourSquares := Iff.rfl
+
+/-- `n` is a sum of four squares of integers (the internal form of the descent). -/
+def IsSumFourSquaresInt (n : Int) : Prop :=
+  ∃ a b c d : Int, a * a + b * b + c * c + d * d = n
+
+theorem isSumFourSquaresInt_iff {n : Int} :
+    IsSumFourSquaresInt n ↔ ∃ a b c d : Int, a * a + b * b + c * c + d * d = n
+    unfolding IsSumFourSquaresInt := Iff.rfl
+
+/-- Integer squares are nonnegative. -/
+theorem sq_nonneg_int (a : Int) : 0 ≤ a * a := Int.mul_self_nonneg a
+
+/-- Divisibility is closed under addition (integers). -/
+theorem dvd_add_int {m a b : Int} (h1 : m ∣ a) (h2 : m ∣ b) : m ∣ a + b := Leemath.Int.dvd_add h1 h2
+
+/-- Divisibility is closed under subtraction (integers). -/
+theorem dvd_sub_int {m a b : Int} (h1 : m ∣ a) (h2 : m ∣ b) : m ∣ a - b := Leemath.Int.dvd_sub h1 h2
+
+/-- `m ∣ a` ⇒ `m ∣ b * a` (integers). -/
+theorem dvd_mul_left_int {m a : Int} (h : m ∣ a) (b : Int) : m ∣ b * a := by
+  obtain ⟨k, hk⟩ := Leemath.Int.dvd_iff.mp h
+  apply Leemath.Int.dvd_intro (b * k)
+  rw [hk]
+  ring
+
+/-- `m ∣ a` ⇒ `m ∣ −a` (integers). -/
+theorem dvd_neg_int {m a : Int} (h : m ∣ a) : m ∣ -a := by
+  obtain ⟨k, hk⟩ := Leemath.Int.dvd_iff.mp h
+  apply Leemath.Int.dvd_intro (-k)
+  rw [hk]
+  ring
+
+/-- Antisymmetry with `≤` (so `linarith` sees its goals as `≤`). -/
+theorem int_eq_of_le {a b : Int} (h1 : a ≤ b) (h2 : b ≤ a) : a = b := Int.le_antisymm h1 h2
+
+/-- `a·b = 0` ⇒ `a = 0 ∨ b = 0` (integers). -/
+theorem int_mul_eq_zero {a b : Int} (h : a * b = 0) : a = 0 ∨ b = 0 := by
+  have h1 : Int.natAbs (a * b) = 0 := Int.natAbs_zero_iff.mpr h
+  rw [Int.natAbs_mul] at h1
+  cases _root_.Nat.eq_zero_or_pos (Int.natAbs a) with
+  | inl ha => exact Or.inl (Int.natAbs_zero_iff.mp ha)
+  | inr ha =>
+    right
+    apply Int.natAbs_zero_iff.mp
+    have : Int.natAbs a * Int.natAbs b ≥ 1 * Int.natAbs b := _root_.Nat.mul_le_mul_right _ ha
+    omega
+
+/-- `|a|² = a²`. -/
+theorem natAbs_sq_cast (a : Int) : ((Int.natAbs a * Int.natAbs a : Nat) : Int) = a * a := by
+  rw [Int.natCast_mul]
+  have h := int_sign_cases a
+  generalize Int.natAbs a = n at h
+  cases h with
+  | inl h => rw [h]
+  | inr h =>
+    rw [h]
+    ring
+
+/-- Cancel a positive natural factor on the left (integers). -/
+theorem cancel_left_nat {m : Nat} (hm : 0 < m) {a b : Int} (h : (m : Int) * a = (m : Int) * b) :
+    a = b := by
+  apply Int.mul_natCast_cancel hm
+  rw [Int.mul_comm' a (m : Int), Int.mul_comm' b (m : Int)]
+  exact h
+
+/-- **Euler's four-square identity**: a product of two sums of four squares is one. -/
+theorem euler_four_sq (x1 x2 x3 x4 y1 y2 y3 y4 : Int) :
+    (x1 * y1 + x2 * y2 + x3 * y3 + x4 * y4) * (x1 * y1 + x2 * y2 + x3 * y3 + x4 * y4)
+      + (x1 * y2 - x2 * y1 + x3 * y4 - x4 * y3) * (x1 * y2 - x2 * y1 + x3 * y4 - x4 * y3)
+      + (x1 * y3 - x3 * y1 + x4 * y2 - x2 * y4) * (x1 * y3 - x3 * y1 + x4 * y2 - x2 * y4)
+      + (x1 * y4 - x4 * y1 + x2 * y3 - x3 * y2) * (x1 * y4 - x4 * y1 + x2 * y3 - x3 * y2)
+    = (x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4) * (y1 * y1 + y2 * y2 + y3 * y3 + y4 * y4) := by
+  ring
+
+/-- Sums of four squares are closed under multiplication (integer form). -/
+theorem IsSumFourSquaresInt.mul {m n : Int} (hm : IsSumFourSquaresInt m)
+    (hn : IsSumFourSquaresInt n) : IsSumFourSquaresInt (m * n) := by
+  obtain ⟨x1, x2, x3, x4, hx⟩ := isSumFourSquaresInt_iff.mp hm
+  obtain ⟨y1, y2, y3, y4, hy⟩ := isSumFourSquaresInt_iff.mp hn
+  apply isSumFourSquaresInt_iff.mpr
+  refine ⟨x1 * y1 + x2 * y2 + x3 * y3 + x4 * y4, x1 * y2 - x2 * y1 + x3 * y4 - x4 * y3,
+    x1 * y3 - x3 * y1 + x4 * y2 - x2 * y4, x1 * y4 - x4 * y1 + x2 * y3 - x3 * y2, ?_⟩
+  rw [euler_four_sq, hx, hy]
+
+/-- From the integer form to the natural form (absolute values). -/
+theorem IsSumFourSquaresInt.toNat {n : Nat} (h : IsSumFourSquaresInt (n : Int)) :
+    IsSumFourSquares n := by
+  obtain ⟨a, b, c, d, habcd⟩ := isSumFourSquaresInt_iff.mp h
+  apply isSumFourSquares_iff.mpr
+  refine ⟨Int.natAbs a, Int.natAbs b, Int.natAbs c, Int.natAbs d, ?_⟩
+  apply Int.natCast_inj
+  rw [Int.natCast_add, Int.natCast_add, Int.natCast_add, natAbs_sq_cast a, natAbs_sq_cast b,
+    natAbs_sq_cast c, natAbs_sq_cast d]
+  exact habcd
+
+/-- Least residue of a natural number: `n ≡ y (mod m)` with `|2y| ≤ m`. -/
+theorem exists_residue_nat {m : Nat} (hm : 0 < m) (n : Nat) :
+    ∃ y : Int, -(m : Int) ≤ 2 * y ∧ 2 * y ≤ (m : Int) ∧ (m : Int) ∣ (n : Int) - y := by
+  have hlt := _root_.Nat.mod_lt n m hm
+  have hn : (n : Int) = (m : Int) * ((n / m : Nat) : Int) + ((n % m : Nat) : Int) := by
+    rw [← Int.natCast_mul, ← Int.natCast_add, _root_.Nat.div_add_mod]
+  generalize n / m = q at hn
+  generalize n % m = r at hn hlt
+  have hrm : (r : Int) < (m : Int) := Int.natCast_lt.mpr hlt
+  have hr0 : (0 : Int) ≤ (r : Int) := Int.natCast_nonneg r
+  by_cases h : r + r ≤ m
+  · have h2 : ((r + r : Nat) : Int) ≤ (m : Int) := Int.natCast_le.mpr h
+    rw [Int.natCast_add] at h2
+    refine ⟨(r : Int), by linarith, by linarith, ?_⟩
+    apply Leemath.Int.dvd_intro (q : Int)
+    rw [hn]
+    ring
+  · have h2 : (m : Int) < ((r + r : Nat) : Int) := Int.natCast_lt.mpr (by omega)
+    rw [Int.natCast_add] at h2
+    refine ⟨(r : Int) - (m : Int), by linarith, by linarith, ?_⟩
+    apply Leemath.Int.dvd_intro ((q : Int) + 1)
+    rw [hn]
+    ring
+
+/-- Least residue: every integer has a representative `y` mod `m` with `|2y| ≤ m`. -/
+theorem exists_residue {m : Nat} (hm : 0 < m) (x : Int) :
+    ∃ y : Int, -(m : Int) ≤ 2 * y ∧ 2 * y ≤ (m : Int) ∧ (m : Int) ∣ x - y := by
+  obtain ⟨y, h1, h2, h3⟩ := exists_residue_nat hm (Int.natAbs x)
+  have hs := int_sign_cases x
+  generalize Int.natAbs x = n at h3 hs
+  cases hs with
+  | inl hx =>
+    refine ⟨y, h1, h2, ?_⟩
+    rw [hx]
+    exact h3
+  | inr hx =>
+    refine ⟨-y, by linarith, by linarith, ?_⟩
+    have e : x - -y = -((n : Int) - y) := by
+      rw [hx]
+      ring
+    rw [e]
+    exact dvd_neg_int h3
+
+/-- `|2y| ≤ m` ⇒ `4y² ≤ m²`. -/
+theorem four_mul_sq_le {m : Nat} {y : Int} (h1 : -(m : Int) ≤ 2 * y)
+    (h2 : 2 * y ≤ (m : Int)) : 4 * (y * y) ≤ (m : Int) * m := by
+  have h := Int.mul_nonneg (show (0 : Int) ≤ (m : Int) - 2 * y by linarith)
+    (show (0 : Int) ≤ (m : Int) + 2 * y by linarith)
+  have e : ((m : Int) - 2 * y) * ((m : Int) + 2 * y) = (m : Int) * m - 4 * (y * y) := by ring
+  rw [e] at h
+  linarith
+
+/-! ## A multiple of the prime: pigeonhole -/
+
+theorem sq_mod_lt_aux {p x y : Nat} (hp : Prime p) (hxy : x + y < p) (hlt : x < y)
+    (h : y * y % p = x * x % p) : False := by
+  have hd := Leemath.Nat.dvd_sub_of_mod_eq h
+  have hk : ∃ k, y = x + k := ⟨y - x, by omega⟩
+  obtain ⟨k, hyk⟩ := hk
+  have e : (x + k) * (x + k) = x * x + k * (x + (x + k)) := by ring
+  rw [← hyk] at e
+  have e2 : y * y - x * x = k * (x + y) := by omega
+  rw [e2] at hd
+  cases euclid_lemma hp hd with
+  | inl h1 =>
+    have := le_of_dvd (by omega) h1
+    omega
+  | inr h1 =>
+    have := le_of_dvd (by omega) h1
+    omega
+
+/-- `x + y < p`, `x² ≡ y² (mod p)` (`p` prime) ⇒ `x = y`: `p ∣ (y − x)(y + x)` and both
+factors are below `p`. -/
+theorem eq_of_sq_mod_eq {p x y : Nat} (hp : Prime p) (hxy : x + y < p)
+    (h : (x * x) % p = (y * y) % p) : x = y := by
+  cases _root_.Nat.lt_or_ge x y with
+  | inl hlt => exact (sq_mod_lt_aux hp hxy hlt h.symm).elim
+  | inr hge =>
+    cases _root_.Nat.lt_or_ge y x with
+    | inl hlt => exact (sq_mod_lt_aux hp (by omega) hlt h).elim
+    | inr hge' => omega
+
+/-- The cross case of the collision: `x² ≡ −1 − y² (mod p)`, `x, y ≤ (p−1)/2` ⇒ some
+`0 < m < p` has `m·p` a sum of four squares. -/
+theorem multiple_of_cross {p k x y : Nat} (hp3 : 3 ≤ p)
+    (hph : 2 * k + 1 = p) (hx : x ≤ k) (hy : y ≤ k)
+    (h : (x * x) % p = p - 1 - (y * y) % p) :
+    ∃ m, 0 < m ∧ m < p ∧ IsSumFourSquaresInt ((m * p : Nat) : Int) := by
+  have hB := _root_.Nat.mod_lt (y * y) p (by omega)
+  have hdx := _root_.Nat.div_add_mod (x * x) p
+  have hdy := _root_.Nat.div_add_mod (y * y) p
+  -- `p ∣ x² + y² + 1`
+  have hdvd : p ∣ x * x + y * y + 1 := by
+    apply dvd_intro (x * x / p + y * y / p + 1)
+    rw [_root_.Nat.mul_add, _root_.Nat.mul_add, _root_.Nat.mul_one]
+    omega
+  obtain ⟨m, hm⟩ := dvd_iff.mp hdvd
+  have hxx : x * x ≤ k * k := mul_le_mul_nat hx hx
+  have hyy : y * y ≤ k * k := mul_le_mul_nat hy hy
+  have hpp : p * p = 4 * (k * k) + 4 * k + 1 := by
+    rw [← hph]
+    ring
+  have hmpos : 0 < m := by
+    cases m with
+    | zero =>
+      rw [_root_.Nat.mul_zero] at hm
+      omega
+    | succ m => omega
+  refine ⟨m, hmpos, ?_, ?_⟩
+  · apply by_contra
+    intro hge
+    have : p * p ≤ p * m := _root_.Nat.mul_le_mul_left p (by omega)
+    omega
+  · apply isSumFourSquaresInt_iff.mpr
+    refine ⟨(x : Int), (y : Int), 1, 0, ?_⟩
+    have e : m * p = x * x + y * y + 1 := by
+      rw [_root_.Nat.mul_comm, ← hm]
+    rw [e, Int.natCast_add, Int.natCast_add, Int.natCast_mul, Int.natCast_mul]
+    ring
+
+/-- The collision map: `i ↦ i² mod p` for `i ≤ h`, `i ↦ p − 1 − ((i − h − 1)² mod p)` above. -/
+def crossMap (p h i : Nat) : Nat :=
+  if i ≤ h then i * i % p else p - 1 - (i - h - 1) * (i - h - 1) % p
+
+theorem crossMap_eq (p h i : Nat) :
+    crossMap p h i = if i ≤ h then i * i % p else p - 1 - (i - h - 1) * (i - h - 1) % p
+    unfolding crossMap := rfl
+
+theorem cross_aux {p h i j : Nat} (hph : 2 * h + 1 = p) (hi : i < p + 1) (hj : j < p + 1)
+    (hih : ¬i ≤ h) (hjh : ¬j ≤ h) : (i - h - 1) + (j - h - 1) < p ∧ (i - h - 1 = j - h - 1 → i = j) := by
+  constructor
+  · omega
+  · intro e
+    omega
+
+/-- **A prime has a small multiple that is a sum of four squares**: `p` prime ⇒ some `0 < m < p`
+has `m·p` a sum of four squares. Odd primes by pigeonhole: the `x²` and the `−1 − y²`
+(`x, y ≤ (p−1)/2`) are `p + 1` values in `p` residues; a collision on one side is excluded
+because the squares have different residues. -/
+theorem exists_multiple_prime {p : Nat} (hp : Prime p) :
+    ∃ m, 0 < m ∧ m < p ∧ IsSumFourSquaresInt ((m * p : Nat) : Int) := by
+  have hp2 := hp.two_le
+  by_cases hp3 : p < 3
+  · -- `p = 2`: `1·2 = 1² + 1²`
+    have e : p = 2 := by omega
+    rw [e]
+    refine ⟨1, by decide, by decide, ?_⟩
+    apply isSumFourSquaresInt_iff.mpr
+    exact ⟨1, 1, 0, 0, by decide⟩
+  · -- `p` is odd: `p = 2h + 1`
+    have hodd := odd_of_prime hp (by omega)
+    have hhx : ∃ h, 2 * h + 1 = p := ⟨p / 2, by omega⟩
+    obtain ⟨h, hph⟩ := hhx
+    have hf_lt : ∀ i, i < p + 1 → crossMap p h i < p := by
+      intro i _
+      rw [crossMap_eq]
+      by_cases hi : i ≤ h
+      · rw [if_pos hi]
+        exact _root_.Nat.mod_lt _ p (by omega)
+      · rw [if_neg hi]
+        omega
+    have hcoll : ¬∀ i j, i < p + 1 → j < p + 1 → crossMap p h i = crossMap p h j → i = j := by
+      intro hinj
+      have := pigeonhole_nat p (p + 1) (crossMap p h) hf_lt hinj
+      omega
+    have hex : ∃ i j, i < p + 1 ∧ j < p + 1 ∧ crossMap p h i = crossMap p h j ∧ i ≠ j := by
+      apply by_contra
+      intro hno
+      apply hcoll
+      intro i j hi hj hf
+      apply by_contra
+      intro hne
+      exact hno ⟨i, j, hi, hj, hf, hne⟩
+    obtain ⟨i, j, hi, hj, hfij, hne⟩ := hex
+    rw [crossMap_eq, crossMap_eq] at hfij
+    by_cases hih : i ≤ h
+    · by_cases hjh : j ≤ h
+      · -- same side (squares): distinct residues ⇒ `i = j`, contradiction
+        rw [if_pos hih, if_pos hjh] at hfij
+        exact absurd (eq_of_sq_mod_eq hp (by omega) hfij) hne
+      · -- cross: `i² ≡ −1 − (j−h−1)²`
+        rw [if_pos hih, if_neg hjh] at hfij
+        exact multiple_of_cross (by omega) hph hih (by omega) hfij
+    · by_cases hjh : j ≤ h
+      · -- cross (swapped)
+        rw [if_neg hih, if_pos hjh] at hfij
+        exact multiple_of_cross (by omega) hph hjh (by omega) hfij.symm
+      · -- same side (negated squares): likewise `i − h − 1 = j − h − 1` ⇒ `i = j`
+        rw [if_neg hih, if_neg hjh] at hfij
+        have hB1 := _root_.Nat.mod_lt ((i - h - 1) * (i - h - 1)) p (by omega)
+        have hB2 := _root_.Nat.mod_lt ((j - h - 1) * (j - h - 1)) p (by omega)
+        have heq : ((i - h - 1) * (i - h - 1)) % p = ((j - h - 1) * (j - h - 1)) % p := by omega
+        obtain ⟨hs, hinj⟩ := cross_aux hph hi hj hih hjh
+        exact absurd (hinj (eq_of_sq_mod_eq hp hs heq)) hne
+
+/-! ## Descent -/
+
+/-- `2y = ±m` and `x ≡ y (mod m)` ⇒ `2x = m·(odd)`. -/
+theorem exists_odd_mul {m : Nat} {x y : Int} (h2y : 2 * y = (m : Int) ∨ 2 * y = -(m : Int))
+    (hdvd : (m : Int) ∣ x - y) : ∃ k : Int, 2 * x = (m : Int) * (2 * k + 1) := by
+  obtain ⟨t, ht⟩ := Leemath.Int.dvd_iff.mp hdvd
+  have ex : 2 * x = 2 * ((m : Int) * t) + 2 * y := by
+    have e : x = (m : Int) * t + y := by
+      rw [← ht]
+      ring
+    rw [e]
+    ring
+  cases h2y with
+  | inl h =>
+    refine ⟨t, ?_⟩
+    rw [ex, h]
+    ring
+  | inr h =>
+    refine ⟨t - 1, ?_⟩
+    rw [ex, h]
+    ring
+
+/-- `4y² = m²` ⇒ `2y = ±m`. -/
+theorem two_mul_eq_of_sq {m y : Int} (h : 4 * (y * y) = m * m) : 2 * y = m ∨ 2 * y = -m := by
+  have hf : (2 * y - m) * (2 * y + m) = 0 := by
+    have e : (2 * y - m) * (2 * y + m) = 4 * (y * y) - m * m := by ring
+    rw [e, h]
+    ring
+  cases int_mul_eq_zero hf with
+  | inl h1 => exact Or.inl (int_eq_of_le (by linarith) (by linarith))
+  | inr h1 => exact Or.inr (int_eq_of_le (by linarith) (by linarith))
+
+/-- The `r = m` case of the descent: when the residues' squares sum to exactly `m²`, every
+`|2yᵢ| = m`, so `2xᵢ = m·uᵢ` (`uᵢ` odd) and `m·Σuᵢ² = 4p`, hence `m ∣ 4`; `m = 4` gives
+`Σuᵢ² = p`, and `m = 2` pairs the odd numbers into half-sums and half-differences. -/
+theorem four_sq_of_r_eq_m {p m : Nat} (hp : Prime p) (hm1 : 1 < m) (hmp : m < p)
+    {x1 x2 x3 x4 y1 y2 y3 y4 : Int}
+    (hx : x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4 = (m : Int) * p)
+    (hb1 : -(m : Int) ≤ 2 * y1 ∧ 2 * y1 ≤ (m : Int))
+    (hb2 : -(m : Int) ≤ 2 * y2 ∧ 2 * y2 ≤ (m : Int))
+    (hb3 : -(m : Int) ≤ 2 * y3 ∧ 2 * y3 ≤ (m : Int))
+    (hb4 : -(m : Int) ≤ 2 * y4 ∧ 2 * y4 ≤ (m : Int))
+    (hd1 : (m : Int) ∣ x1 - y1) (hd2 : (m : Int) ∣ x2 - y2)
+    (hd3 : (m : Int) ∣ x3 - y3) (hd4 : (m : Int) ∣ x4 - y4)
+    (hr : y1 * y1 + y2 * y2 + y3 * y3 + y4 * y4 = (m : Int) * m) :
+    IsSumFourSquaresInt (p : Int) := by
+  -- every `4yᵢ² = m²`, so `2yᵢ = ±m`
+  have h1 := four_mul_sq_le hb1.left hb1.right
+  have h2 := four_mul_sq_le hb2.left hb2.right
+  have h3 := four_mul_sq_le hb3.left hb3.right
+  have h4 := four_mul_sq_le hb4.left hb4.right
+  have e1 : 4 * (y1 * y1) = (m : Int) * m := int_eq_of_le h1 (by linarith)
+  have e2 : 4 * (y2 * y2) = (m : Int) * m := int_eq_of_le h2 (by linarith)
+  have e3 : 4 * (y3 * y3) = (m : Int) * m := int_eq_of_le h3 (by linarith)
+  have e4 : 4 * (y4 * y4) = (m : Int) * m := int_eq_of_le h4 (by linarith)
+  obtain ⟨k1, hk1⟩ := exists_odd_mul (two_mul_eq_of_sq e1) hd1
+  obtain ⟨k2, hk2⟩ := exists_odd_mul (two_mul_eq_of_sq e2) hd2
+  obtain ⟨k3, hk3⟩ := exists_odd_mul (two_mul_eq_of_sq e3) hd3
+  obtain ⟨k4, hk4⟩ := exists_odd_mul (two_mul_eq_of_sq e4) hd4
+  -- `m · Σ(2kᵢ+1)² = 4p`
+  generalize hSdef : (2 * k1 + 1) * (2 * k1 + 1) + (2 * k2 + 1) * (2 * k2 + 1)
+    + (2 * k3 + 1) * (2 * k3 + 1) + (2 * k4 + 1) * (2 * k4 + 1) = S
+  have hSnn : 0 ≤ S := by
+    rw [← hSdef]
+    have g1 := sq_nonneg_int (2 * k1 + 1)
+    have g2 := sq_nonneg_int (2 * k2 + 1)
+    have g3 := sq_nonneg_int (2 * k3 + 1)
+    have g4 := sq_nonneg_int (2 * k4 + 1)
+    linarith
+  have hm0 : 0 < m := by omega
+  have hmS : (m : Int) * S = 4 * (p : Int) := by
+    apply cancel_left_nat hm0
+    have e : (m : Int) * ((m : Int) * S)
+        = (2 * x1) * (2 * x1) + (2 * x2) * (2 * x2) + (2 * x3) * (2 * x3) + (2 * x4) * (2 * x4) := by
+      rw [hk1, hk2, hk3, hk4, ← hSdef]
+      ring
+    have e' : (2 * x1) * (2 * x1) + (2 * x2) * (2 * x2) + (2 * x3) * (2 * x3) + (2 * x4) * (2 * x4)
+        = 4 * (x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4) := by ring
+    rw [e, e', hx]
+    ring
+  -- `m ∣ 4p` and `gcd(m, p) = 1` ⇒ `m ∣ 4`
+  have hnx : ∃ n : Nat, S = (n : Int) := ⟨Int.natAbs S, Int.eq_natAbs_of_nonneg hSnn⟩
+  obtain ⟨n, hn⟩ := hnx
+  have hdvd4p : m ∣ p * 4 := by
+    apply dvd_intro n
+    apply Int.natCast_inj
+    rw [Int.natCast_mul, Int.natCast_mul, ← hn, hmS]
+    ring
+  have hgcd : _root_.Nat.gcd p m = 1 := by
+    rw [gcd_comm]
+    cases hp.eq_one_or_self (gcd_dvd_right m p) with
+    | inl h => exact h
+    | inr h =>
+      have hle := le_of_dvd hm0 (gcd_dvd_left m p)
+      omega
+  have hdvd4 : m ∣ 4 := dvd_of_dvd_mul_coprime hgcd hdvd4p
+  have hm24 : m = 2 ∨ m = 4 := by
+    have hle : m ≤ 4 := le_of_dvd (by decide) hdvd4
+    obtain ⟨t, ht⟩ := dvd_iff.mp hdvd4
+    by_cases h3 : m = 3
+    · rw [h3] at ht
+      omega
+    · omega
+  apply isSumFourSquaresInt_iff.mpr
+  cases hm24 with
+  | inl h =>
+    -- `m = 2`: `Σ(2kᵢ+1)² = 2p`, pair the odd numbers
+    have hmI : (m : Int) = 2 := by
+      rw [h]
+      all_goals rfl
+    rw [hmI] at hmS
+    refine ⟨k1 + k2 + 1, k1 - k2, k3 + k4 + 1, k3 - k4, ?_⟩
+    have e : 2 * ((k1 + k2 + 1) * (k1 + k2 + 1) + (k1 - k2) * (k1 - k2)
+        + (k3 + k4 + 1) * (k3 + k4 + 1) + (k3 - k4) * (k3 - k4)) = S := by
+      rw [← hSdef]
+      ring
+    exact int_eq_of_le (by linarith) (by linarith)
+  | inr h =>
+    -- `m = 4`: `Σ(2kᵢ+1)² = p`
+    have hmI : (m : Int) = 4 := by
+      rw [h]
+      all_goals rfl
+    rw [hmI] at hmS
+    refine ⟨2 * k1 + 1, 2 * k2 + 1, 2 * k3 + 1, 2 * k4 + 1, ?_⟩
+    rw [hSdef]
+    exact int_eq_of_le (by linarith) (by linarith)
+
+/-- All four components of Euler's identity are divisible by `m` when `yᵢ ≡ xᵢ (mod m)` and
+`m ∣ Σxᵢ²`. -/
+theorem dvd_euler_components {m x1 x2 x3 x4 y1 y2 y3 y4 : Int}
+    (hd1 : m ∣ x1 - y1) (hd2 : m ∣ x2 - y2) (hd3 : m ∣ x3 - y3) (hd4 : m ∣ x4 - y4)
+    (hsum : m ∣ x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4) :
+    m ∣ x1 * y1 + x2 * y2 + x3 * y3 + x4 * y4
+    ∧ m ∣ x1 * y2 - x2 * y1 + x3 * y4 - x4 * y3
+    ∧ m ∣ x1 * y3 - x3 * y1 + x4 * y2 - x2 * y4
+    ∧ m ∣ x1 * y4 - x4 * y1 + x2 * y3 - x3 * y2 := by
+  have hn1 : m ∣ y1 - x1 := by
+    have e : y1 - x1 = -(x1 - y1) := by ring
+    rw [e]
+    exact dvd_neg_int hd1
+  have hn2 : m ∣ y2 - x2 := by
+    have e : y2 - x2 = -(x2 - y2) := by ring
+    rw [e]
+    exact dvd_neg_int hd2
+  have hn3 : m ∣ y3 - x3 := by
+    have e : y3 - x3 = -(x3 - y3) := by ring
+    rw [e]
+    exact dvd_neg_int hd3
+  have hn4 : m ∣ y4 - x4 := by
+    have e : y4 - x4 = -(x4 - y4) := by ring
+    rw [e]
+    exact dvd_neg_int hd4
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · have e : x1 * y1 + x2 * y2 + x3 * y3 + x4 * y4
+        = ((x1 * (y1 - x1) + x2 * (y2 - x2)) + (x3 * (y3 - x3) + x4 * (y4 - x4)))
+          + (x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4) := by ring
+    rw [e]
+    exact dvd_add_int (dvd_add_int (dvd_add_int (dvd_mul_left_int hn1 x1)
+      (dvd_mul_left_int hn2 x2)) (dvd_add_int (dvd_mul_left_int hn3 x3)
+      (dvd_mul_left_int hn4 x4))) hsum
+  · have e : x1 * y2 - x2 * y1 + x3 * y4 - x4 * y3
+        = (x1 * (y2 - x2) + x2 * (x1 - y1)) + (x3 * (y4 - x4) + x4 * (x3 - y3)) := by ring
+    rw [e]
+    exact dvd_add_int (dvd_add_int (dvd_mul_left_int hn2 x1) (dvd_mul_left_int hd1 x2))
+      (dvd_add_int (dvd_mul_left_int hn4 x3) (dvd_mul_left_int hd3 x4))
+  · have e : x1 * y3 - x3 * y1 + x4 * y2 - x2 * y4
+        = (x1 * (y3 - x3) + x3 * (x1 - y1)) + (x4 * (y2 - x2) + x2 * (x4 - y4)) := by ring
+    rw [e]
+    exact dvd_add_int (dvd_add_int (dvd_mul_left_int hn3 x1) (dvd_mul_left_int hd1 x3))
+      (dvd_add_int (dvd_mul_left_int hn2 x4) (dvd_mul_left_int hd4 x2))
+  · have e : x1 * y4 - x4 * y1 + x2 * y3 - x3 * y2
+        = (x1 * (y4 - x4) + x4 * (x1 - y1)) + (x2 * (y3 - x3) + x3 * (x2 - y2)) := by ring
+    rw [e]
+    exact dvd_add_int (dvd_add_int (dvd_mul_left_int hn4 x1) (dvd_mul_left_int hd1 x4))
+      (dvd_add_int (dvd_mul_left_int hn3 x2) (dvd_mul_left_int hd2 x3))
+
+/-- `y² = 0` ⇒ `y = 0`. -/
+theorem eq_zero_of_sq_int {y : Int} (h : y * y = 0) : y = 0 := by
+  cases int_mul_eq_zero h with
+  | inl h1 => exact h1
+  | inr h1 => exact h1
+
+/-- The `r = 0` case of the descent is impossible (unless `m ∣ p`): all residues are 0, so
+every `m ∣ xᵢ` and `p = m·Σkᵢ²`. -/
+theorem dvd_prime_of_residues_zero {p m : Nat} (hm : 0 < m)
+    {x1 x2 x3 x4 y1 y2 y3 y4 : Int}
+    (hx : x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4 = (m : Int) * p)
+    (hd1 : (m : Int) ∣ x1 - y1) (hd2 : (m : Int) ∣ x2 - y2)
+    (hd3 : (m : Int) ∣ x3 - y3) (hd4 : (m : Int) ∣ x4 - y4)
+    (hsumY0 : y1 * y1 + y2 * y2 + y3 * y3 + y4 * y4 = 0) : m ∣ p := by
+  have g1 := sq_nonneg_int y1
+  have g2 := sq_nonneg_int y2
+  have g3 := sq_nonneg_int y3
+  have g4 := sq_nonneg_int y4
+  have hy1 : y1 = 0 := eq_zero_of_sq_int (int_eq_of_le (by linarith) g1)
+  have hy2 : y2 = 0 := eq_zero_of_sq_int (int_eq_of_le (by linarith) g2)
+  have hy3 : y3 = 0 := eq_zero_of_sq_int (int_eq_of_le (by linarith) g3)
+  have hy4 : y4 = 0 := eq_zero_of_sq_int (int_eq_of_le (by linarith) g4)
+  rw [hy1] at hd1
+  rw [hy2] at hd2
+  rw [hy3] at hd3
+  rw [hy4] at hd4
+  obtain ⟨k1, hk1⟩ := Leemath.Int.dvd_iff.mp hd1
+  obtain ⟨k2, hk2⟩ := Leemath.Int.dvd_iff.mp hd2
+  obtain ⟨k3, hk3⟩ := Leemath.Int.dvd_iff.mp hd3
+  obtain ⟨k4, hk4⟩ := Leemath.Int.dvd_iff.mp hd4
+  have ex1 : x1 = (m : Int) * k1 := by rw [← hk1]; ring
+  have ex2 : x2 = (m : Int) * k2 := by rw [← hk2]; ring
+  have ex3 : x3 = (m : Int) * k3 := by rw [← hk3]; ring
+  have ex4 : x4 = (m : Int) * k4 := by rw [← hk4]; ring
+  -- `p = m · Σkᵢ²`, so `m ∣ p`
+  have hpk : (p : Int) = (m : Int) * (k1 * k1 + k2 * k2 + k3 * k3 + k4 * k4) := by
+    apply cancel_left_nat hm
+    rw [← hx, ex1, ex2, ex3, ex4]
+    ring
+  have hknn : 0 ≤ k1 * k1 + k2 * k2 + k3 * k3 + k4 * k4 := by
+    have f1 := sq_nonneg_int k1
+    have f2 := sq_nonneg_int k2
+    have f3 := sq_nonneg_int k3
+    have f4 := sq_nonneg_int k4
+    linarith
+  have hK := Int.eq_natAbs_of_nonneg hknn
+  generalize Int.natAbs (k1 * k1 + k2 * k2 + k3 * k3 + k4 * k4) = K at hK
+  rw [hK] at hpk
+  apply dvd_intro K
+  apply Int.natCast_inj
+  rw [Int.natCast_mul]
+  exact hpk
+
+/-- **One descent step**: `1 < m < p`, `m·p` a sum of four squares ⇒ `p` is one, or some smaller
+`0 < r < m` has `r·p` a sum of four squares. -/
+theorem descent_step {p m : Nat} (hp : Prime p) (hm1 : 1 < m) (hmp : m < p)
+    (h : IsSumFourSquaresInt ((m * p : Nat) : Int)) :
+    IsSumFourSquaresInt (p : Int)
+    ∨ ∃ r, 0 < r ∧ r < m ∧ IsSumFourSquaresInt ((r * p : Nat) : Int) := by
+  obtain ⟨x1, x2, x3, x4, hx⟩ := isSumFourSquaresInt_iff.mp h
+  have hx' : x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4 = (m : Int) * p := by
+    rw [Int.natCast_mul] at hx
+    exact hx
+  have hm0 : 0 < m := by omega
+  obtain ⟨y1, hb1a, hb1b, hd1⟩ := exists_residue hm0 x1
+  obtain ⟨y2, hb2a, hb2b, hd2⟩ := exists_residue hm0 x2
+  obtain ⟨y3, hb3a, hb3b, hd3⟩ := exists_residue hm0 x3
+  obtain ⟨y4, hb4a, hb4b, hd4⟩ := exists_residue hm0 x4
+  -- `Σyᵢ² = r·m`, `0 ≤ r ≤ m`
+  have hsq : ∀ x y : Int, (m : Int) ∣ x - y → (m : Int) ∣ x * x - y * y := by
+    intro x y hd
+    obtain ⟨k, hk⟩ := Leemath.Int.dvd_iff.mp hd
+    apply Leemath.Int.dvd_intro (k * (x + y))
+    have ex : x = (m : Int) * k + y := by rw [← hk]; ring
+    rw [ex]
+    ring
+  have hdvd_sumY : (m : Int) ∣ y1 * y1 + y2 * y2 + y3 * y3 + y4 * y4 := by
+    have e : y1 * y1 + y2 * y2 + y3 * y3 + y4 * y4
+        = (x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4)
+          - (((x1 * x1 - y1 * y1) + (x2 * x2 - y2 * y2))
+            + ((x3 * x3 - y3 * y3) + (x4 * x4 - y4 * y4))) := by ring
+    rw [e]
+    exact dvd_sub_int (Leemath.Int.dvd_intro (p : Int) hx')
+      (dvd_add_int (dvd_add_int (hsq x1 y1 hd1) (hsq x2 y2 hd2))
+        (dvd_add_int (hsq x3 y3 hd3) (hsq x4 y4 hd4)))
+  obtain ⟨r, hr⟩ := Leemath.Int.dvd_iff.mp hdvd_sumY
+  have g1 := sq_nonneg_int y1
+  have g2 := sq_nonneg_int y2
+  have g3 := sq_nonneg_int y3
+  have g4 := sq_nonneg_int y4
+  have hmI : (0 : Int) < (m : Int) := Int.natCast_pos hm0
+  have hr0 : 0 ≤ r := by
+    cases Int.lt_or_ge r 0 with
+    | inl hlt =>
+      exfalso
+      have hneg := Int.mul_pos hmI (show (0 : Int) < -r by linarith)
+      have e : (m : Int) * -r = -((m : Int) * r) := by ring
+      rw [e] at hneg
+      linarith
+    | inr h => exact h
+  have hrm : r ≤ (m : Int) := by
+    have h1 := four_mul_sq_le hb1a hb1b
+    have h2 := four_mul_sq_le hb2a hb2b
+    have h3 := four_mul_sq_le hb3a hb3b
+    have h4 := four_mul_sq_le hb4a hb4b
+    have hle : r * (m : Int) ≤ (m : Int) * (m : Int) := by linarith
+    exact (Int.mul_natCast_le_iff hm0).mp hle
+  by_cases hrz : r = 0
+  · -- `r = 0`: all `yᵢ = 0`, so `m ∣ p`, against `1 < m < p`
+    exfalso
+    have hsumY0 : y1 * y1 + y2 * y2 + y3 * y3 + y4 * y4 = 0 := by
+      rw [hr, hrz]
+      ring
+    have hdvd := dvd_prime_of_residues_zero hm0 hx' hd1 hd2 hd3 hd4 hsumY0
+    cases hp.eq_one_or_self hdvd with
+    | inl h1 => omega
+    | inr h1 => omega
+  · have hpos : 0 < r := by
+      cases Int.lt_or_gt_of_ne r 0 hrz with
+      | inl h => exact absurd h (by linarith)
+      | inr h => exact h
+    by_cases hreq : r = (m : Int)
+    · -- `r = m`: the special case builds a representation of `p` directly
+      left
+      rw [hreq] at hr
+      exact four_sq_of_r_eq_m hp hm1 hmp hx' ⟨hb1a, hb1b⟩ ⟨hb2a, hb2b⟩
+        ⟨hb3a, hb3b⟩ ⟨hb4a, hb4b⟩ hd1 hd2 hd3 hd4 hr
+    · -- `0 < r < m`: descent through Euler's identity
+      right
+      have hlt : r < (m : Int) := by
+        cases Int.lt_or_gt_of_ne r (m : Int) hreq with
+        | inl h => exact h
+        | inr h => exact absurd h (by linarith)
+      obtain ⟨hz1, hz2, hz3, hz4⟩ := dvd_euler_components hd1 hd2 hd3 hd4
+        (Leemath.Int.dvd_intro (p : Int) hx')
+      obtain ⟨w1, hw1⟩ := Leemath.Int.dvd_iff.mp hz1
+      obtain ⟨w2, hw2⟩ := Leemath.Int.dvd_iff.mp hz2
+      obtain ⟨w3, hw3⟩ := Leemath.Int.dvd_iff.mp hz3
+      obtain ⟨w4, hw4⟩ := Leemath.Int.dvd_iff.mp hz4
+      have hsumW : w1 * w1 + w2 * w2 + w3 * w3 + w4 * w4 = r * (p : Int) := by
+        apply cancel_left_nat (_root_.Nat.mul_pos hm0 hm0)
+        rw [Int.natCast_mul]
+        have e : ((m : Int) * m) * (w1 * w1 + w2 * w2 + w3 * w3 + w4 * w4)
+            = (x1 * x1 + x2 * x2 + x3 * x3 + x4 * x4)
+              * (y1 * y1 + y2 * y2 + y3 * y3 + y4 * y4) := by
+          rw [← euler_four_sq x1 x2 x3 x4 y1 y2 y3 y4, hw1, hw2, hw3, hw4]
+          ring
+        rw [e, hx', hr]
+        ring
+      have hrN := Int.eq_natAbs_of_nonneg hr0
+      generalize Int.natAbs r = n at hrN
+      rw [hrN] at hpos hlt hsumW
+      refine ⟨n, Int.natCast_lt.mp hpos, Int.natCast_lt.mp hlt, ?_⟩
+      apply isSumFourSquaresInt_iff.mpr
+      refine ⟨w1, w2, w3, w4, ?_⟩
+      rw [Int.natCast_mul]
+      exact hsumW
+
+/-- **Descent**: `0 < m < p`, `m·p` a sum of four squares ⇒ `p` is one (strong induction on
+`m`, each step shrinking the multiple with `descent_step`). -/
+theorem prime_of_multiple {p : Nat} (hp : Prime p) :
+    ∀ m, 0 < m → m < p → IsSumFourSquaresInt ((m * p : Nat) : Int) →
+      IsSumFourSquaresInt (p : Int) := by
+  apply Leemath.Nat.strong_induction
+    (P := fun m => 0 < m → m < p → IsSumFourSquaresInt ((m * p : Nat) : Int) →
+      IsSumFourSquaresInt (p : Int))
+  intro m ih hm0 hmp h
+  by_cases hm2 : m < 2
+  · have hm1 : m = 1 := by omega
+    rw [hm1, _root_.Nat.one_mul] at h
+    exact h
+  · cases descent_step hp (by omega) hmp h with
+    | inl hdone => exact hdone
+    | inr hr =>
+      obtain ⟨r, hr0, hrm, hr⟩ := hr
+      exact ih r hrm hr0 (by omega) hr
+
+/-- **Primes are sums of four squares** (integer form). -/
+theorem prime_four_squares_int {p : Nat} (hp : Prime p) : IsSumFourSquaresInt (p : Int) := by
+  obtain ⟨m, hm0, hmp, hm⟩ := exists_multiple_prime hp
+  exact prime_of_multiple hp m hm0 hmp hm
+
+/-- **Primes are sums of four squares**: a prime `p` is a sum of four squares of naturals. -/
+theorem prime_four_squares {p : Nat} (hp : Prime p) : IsSumFourSquares p :=
+  (prime_four_squares_int hp).toNat
+
+/-- **Lagrange's four-squares theorem**: every natural number is a sum of four squares. -/
+theorem four_squares : ∀ n : Nat, IsSumFourSquares n := by
+  apply Leemath.Nat.strong_induction (P := fun n => IsSumFourSquares n)
+  intro n ih
+  by_cases hn : n < 2
+  · apply isSumFourSquares_iff.mpr
+    by_cases h0 : n = 0
+    · rw [h0]
+      exact ⟨0, 0, 0, 0, by decide⟩
+    · have h1 : n = 1 := by omega
+      rw [h1]
+      exact ⟨1, 0, 0, 0, by decide⟩
+  · obtain ⟨p, hp, hpdvd⟩ := exists_prime_dvd n (by omega)
+    obtain ⟨q, hq⟩ := dvd_iff.mp hpdvd
+    have hp2 := hp.two_le
+    have hq_lt : q < n := by
+      cases _root_.Nat.eq_zero_or_pos q with
+      | inl hq0 =>
+        rw [hq0, _root_.Nat.mul_zero] at hq
+        omega
+      | inr hq0 =>
+        have : 2 * q ≤ p * q := _root_.Nat.mul_le_mul_right q hp2
+        omega
+    -- multiply the representations of the prime and the quotient (Euler's identity)
+    have hqI : IsSumFourSquaresInt (q : Int) := by
+      obtain ⟨a, b, c, d, habcd⟩ := isSumFourSquares_iff.mp (ih q hq_lt)
+      apply isSumFourSquaresInt_iff.mpr
+      refine ⟨a, b, c, d, ?_⟩
+      rw [← habcd, Int.natCast_add, Int.natCast_add, Int.natCast_add, Int.natCast_mul,
+        Int.natCast_mul, Int.natCast_mul, Int.natCast_mul]
+    have hprod := (prime_four_squares_int hp).mul hqI
+    have hcast : (p : Int) * (q : Int) = (n : Int) := by
+      rw [hq, Int.natCast_mul]
+    rw [hcast] at hprod
+    exact hprod.toNat
+
+end NumberTheory
+
+end Leemath

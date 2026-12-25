@@ -1,0 +1,77 @@
+/-! # Leemath.OrderBridge
+
+Bridges `Leemath.LinearOrderedField` to Lee's `Std.OrderedField` (`LinOrdRing` and
+`OrderedField`), so that **`linarith` (and `nlinarith`, `positivity`) work over any Leemath
+ordered field**, the way lean-minilib's `Grind` module bridges to Lean's `grind`.
+
+Lee's classes write zero and one as `((0 : Int) : F)` and `((1 : Int) : F)`; Leemath's
+`CommRing.toStd` bridge already gives the `IntCast`, and `intCast_zero` / `intCast_one` turn those
+back into Leemath's `0` and `1`. Every instance here has priority `low`.
+-/
+import Leemath.Order
+import Std.OrderedField
+
+namespace Leemath
+
+namespace LinearOrderedField
+
+open Leemath.Ring Leemath.CommRing Classical
+
+variable {F : Type} [LinearOrderedField F]
+
+instance (priority := low) instInv : Inv F := ⟨Field.inv⟩
+
+theorem lt_iff_le_not_le' (a b : F) : a < b ↔ a ≤ b ∧ ¬b ≤ a := by
+  constructor
+  · intro h
+    exact ⟨h.left, fun hb => h.right (le_antisymm a b h.left hb)⟩
+  · intro h
+    refine ⟨h.left, ?_⟩
+    intro e
+    apply h.right
+    rw [e]
+    exact le_refl b
+
+theorem lt_or_le' (a b : F) : a < b ∨ b ≤ a := by
+  cases le_total b a with
+  | inl h => exact Or.inr h
+  | inr h =>
+    by_cases e : a = b
+    · right
+      rw [e]
+      exact le_refl b
+    · exact Or.inl ⟨h, e⟩
+
+theorem zero_le_iff (a : F) : ((0 : Int) : F) ≤ a ↔ 0 ≤ a := by rw [intCast_zero]
+
+theorem zero_lt_iff (a : F) : ((0 : Int) : F) < a ↔ 0 < a := by rw [intCast_zero]
+
+/-- Every Leemath ordered field is a `Std` linearly ordered ring. -/
+instance (priority := low) toLinOrdRing : _root_.LinOrdRing F where
+  le_refl := fun a => le_refl a
+  le_trans := fun a b c h1 h2 => le_trans a b c h1 h2
+  le_antisymm := fun a b h1 h2 => le_antisymm a b h1 h2
+  lt_iff_le_not_le := fun a b => lt_iff_le_not_le' a b
+  lt_or_le := fun a b => lt_or_le' a b
+  add_le_add_left := fun a b c h => add_le_add_left h c
+  mul_nonneg := fun a b ha hb =>
+    (zero_le_iff (a * b)).mpr (mul_nonneg ((zero_le_iff a).mp ha) ((zero_le_iff b).mp hb))
+  mul_pos := fun a b ha hb =>
+    (zero_lt_iff (a * b)).mpr (mul_pos ((zero_lt_iff a).mp ha) ((zero_lt_iff b).mp hb))
+  zero_lt_one := by
+    rw [intCast_zero, intCast_one]
+    exact zero_lt_one
+
+theorem mul_inv_cancel' (a : F) (h : a ≠ ((0 : Int) : F)) : a * Field.inv a = ((1 : Int) : F) := by
+  rw [intCast_zero] at h
+  rw [intCast_one]
+  exact Field.mul_inv_cancel a h
+
+/-- Every Leemath ordered field is a `Std` ordered field. -/
+instance (priority := low) toOrderedField : _root_.OrderedField F where
+  div_eq_mul_inv := fun _ _ => rfl
+  mul_inv_cancel := fun a h => mul_inv_cancel' a h
+
+end LinearOrderedField
+
+end Leemath

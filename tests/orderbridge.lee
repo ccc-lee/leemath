@@ -1,0 +1,11 @@
+-- `linarith` over any Leemath ordered field, through `Leemath.OrderBridge`.
+import Leemath.OrderBridge
+open Leemath Leemath.LinearOrderedField Leemath.CommRing
+
+variable {F : Type} [LinearOrderedField F]
+
+example (a b c : F) (h1 : a ≤ b) (h2 : b ≤ c) : a ≤ c := by linarith
+example (a b : F) (h : a < b) : a + a < b + b := by linarith
+example (a b : F) (h : 0 ≤ a) (hb : 0 < b) : 0 < a + b := by
+  rw [← intCast_zero] at h hb ⊢
+  linarith

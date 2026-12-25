@@ -1,0 +1,16 @@
+-- lee-requests #19: `linarith` over a `Std.OrderedField` instance other than `Rat`
+-- (here leemath's bridge `Leemath.LinearOrderedField.toOrderedField`).
+import Leemath.OrderBridge
+open Leemath Leemath.LinearOrderedField Leemath.CommRing
+variable {F : Type} [LinearOrderedField F]
+
+-- works: inequalities only
+example (a b : F) (h : a < b) : a + a < b + b := by linarith
+
+-- (a) fails: `=` hypotheses seem unused ("no contradiction from the linear facts")
+example (a b : F) (h : a + b = ((1 : Int) : F)) (h2 : a - b = ((1 : Int) : F)) :
+    a ≤ ((1 : Int) : F) := by linarith
+
+-- (b) fails: the class's own `0` (`Zero.zero`, defeq to `((0 : Int) : F)` only after unfolding)
+-- gives "internal error (`ring` did not check the certificate)"
+example (a b : F) (h : 0 ≤ a) (hb : 0 < b) : 0 < a + b := by linarith
