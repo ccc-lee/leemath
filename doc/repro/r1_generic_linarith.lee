@@ -1,0 +1,25 @@
+-- lee-requests #1: `ring` and `linarith` over an abstract ordered field.
+import Std.CommRing
+import Std.Rat
+
+axiom R : Type
+axiom R.add : R → R → R
+axiom R.mul : R → R → R
+axiom R.neg : R → R
+axiom R.sub : R → R → R
+axiom R.le : R → R → Prop
+axiom R.ofInt : Int → R
+instance : Add R := ⟨R.add⟩
+instance : Mul R := ⟨R.mul⟩
+instance : Neg R := ⟨R.neg⟩
+instance : Sub R := ⟨R.sub⟩
+instance : LE R := ⟨R.le⟩
+instance : IntCast R := ⟨R.ofInt⟩
+axiom R.commRing : CommRing R
+instance : CommRing R := R.commRing
+
+-- works today: ring over any CommRing
+example (a b : R) : (a + b) * (a + b) = a * a + ((2 : Int) : R) * a * b + b * b := by ring
+
+-- wanted: linarith over an ordered field that is not Rat
+example (a b c : R) (h1 : a ≤ b) (h2 : b ≤ c) : a ≤ c := by linarith
