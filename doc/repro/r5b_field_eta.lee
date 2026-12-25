@@ -1,0 +1,10 @@
+-- lee-requests #5b: a theorem of the field's type is refused ("type mismatch 0 ≠ 1 / 0 ≠ 1");
+-- `fun h => t h` is accepted.
+import Std.Int
+class R0 (R : Type) extends Zero R, One R where
+  zero_ne_one : (0 : R) ≠ 1
+theorem t : (0 : Int) ≠ 1 := by decide
+instance : R0 Int where
+  zero := 0
+  one := 1
+  zero_ne_one := t

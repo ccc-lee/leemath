@@ -1,0 +1,4 @@
+-- lee-requests #6: linarith over Int fails on an equation with Nat casts.
+import Std.Int
+example (x a y : Nat) (h2 : ((x : Nat) : Int) + (a : Int) = (y : Int)) :
+    (x : Int) = (y : Int) - (a : Int) := by linarith

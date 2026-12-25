@@ -117,7 +117,7 @@ namespace Ring
 variable {R : Type} [Ring R]
 
 /-- Subtraction. -/
-instance : Sub R := ⟨fun a b => a + -b⟩
+instance (priority := low) : Sub R := ⟨fun a b => a + -b⟩
 
 theorem sub_eq_add_neg (a b : R) : a - b = a + -b := rfl
 

@@ -1,0 +1,9 @@
+-- lee-requests #5a: `by decide` in an instance field: the kernel rejects the instance
+-- ("an abbrev may not list `unfolding`").
+import Std.Int
+class R0 (R : Type) extends Zero R, One R where
+  zero_ne_one : (0 : R) ≠ 1
+instance : R0 Int where
+  zero := 0
+  one := 1
+  zero_ne_one := by decide

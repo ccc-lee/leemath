@@ -1,0 +1,315 @@
+/-! # Leemath.NumberTheory
+
+Elementary number theory on `Nat`.
+
+- `Prime`, `fact`; every `n ≥ 2` has a prime factor (`exists_prime_dvd`); **infinitely many
+  primes** (`exists_prime_gt`).
+- **Euclid's lemma** (`euclid_lemma`); `x² = p·y²` has no solution with `y ≠ 0`
+  (`no_sqrt_prime`, the arithmetic core of √p irrational).
+- **Fermat's little theorem** (`fermat_little`: `p ∣ aᵖ − a`), through `p ∣ C(p, k)` and the
+  binomial theorem over `Int` (`Int` is a `Leemath.CommRing`).
+- **Fundamental theorem of arithmetic**, **Bézout**, **CRT**, **Wilson**, **Euler**: see
+  `Leemath.NumberTheory2`.
+-/
+import Leemath.Divides
+import Leemath.Binomial
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-! ## Infinitely many primes -/
+
+/-- `p ≥ 2` with only `1` and `p` as divisors. -/
+def Prime (p : Nat) : Prop := 2 ≤ p ∧ ∀ m, m ∣ p → m = 1 ∨ m = p
+
+theorem prime_def {p : Nat} : Prime p ↔ 2 ≤ p ∧ ∀ m, m ∣ p → m = 1 ∨ m = p unfolding Prime :=
+  Iff.rfl
+
+theorem Prime.two_le {p : Nat} (hp : Prime p) : 2 ≤ p := (prime_def.mp hp).left
+
+theorem Prime.eq_one_or_self {p : Nat} (hp : Prime p) {m : Nat} (h : m ∣ p) : m = 1 ∨ m = p :=
+  (prime_def.mp hp).right m h
+
+/-- `n! = 1·2·⋯·n`. -/
+def fact : Nat → Nat
+  | 0 => 1
+  | n + 1 => (n + 1) * fact n
+
+theorem fact_zero : fact 0 = 1 unfolding fact := rfl
+theorem fact_succ (n : Nat) : fact (n + 1) = (n + 1) * fact n unfolding fact := rfl
+
+theorem fact_pos (n : Nat) : 0 < fact n := by
+  induction n with
+  | zero => rw [fact_zero]; omega
+  | succ n ih => rw [fact_succ]; exact _root_.Nat.mul_pos (by omega) ih
+
+/-- `1 ≤ m ≤ n` ⇒ `m ∣ n!`. -/
+theorem dvd_fact {m n : Nat} (hm : 1 ≤ m) (hmn : m ≤ n) : m ∣ fact n := by
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    rw [fact_succ]
+    by_cases hlt : m < n + 1
+    · exact dvd_mul_of_dvd_right (ih (by omega)) (n + 1)
+    · have he : m = n + 1 := by omega
+      rw [he]
+      exact dvd_mul_right (n + 1) (fact n)
+
+/-- **Every `n ≥ 2` has a prime factor.** -/
+theorem exists_prime_dvd : ∀ n, 2 ≤ n → ∃ p, Prime p ∧ p ∣ n := by
+  apply Nat.strong_induction
+  intro n ih hn
+  cases em (Prime n) with
+  | inl hp => exact ⟨n, hp, dvd_refl n⟩
+  | inr hnp =>
+    have hm : ∃ m, m ∣ n ∧ m ≠ 1 ∧ m ≠ n := by
+      apply by_contra
+      intro hno
+      apply hnp
+      apply prime_def.mpr
+      refine ⟨hn, fun m hmn => ?_⟩
+      cases em (m = 1) with
+      | inl h1 => exact Or.inl h1
+      | inr h1 =>
+        cases em (m = n) with
+        | inl h2 => exact Or.inr h2
+        | inr h2 => exact absurd ⟨m, hmn, h1, h2⟩ hno
+    obtain ⟨m, hmn, hm1, hmne⟩ := hm
+    have hmpos : 0 < m := pos_of_dvd_of_pos hmn (by omega)
+    have hmle : m ≤ n := le_of_dvd (by omega) hmn
+    obtain ⟨p, hp, hpm⟩ := ih m (by omega) (by omega)
+    exact ⟨p, hp, dvd_trans hpm hmn⟩
+
+/-- **Infinitely many primes** (Euclid): a prime factor of `n! + 1` exceeds `n`. -/
+theorem exists_prime_gt (n : Nat) : ∃ p, n < p ∧ Prime p := by
+  have h2 : 2 ≤ fact n + 1 := by
+    have := fact_pos n
+    omega
+  obtain ⟨p, hp, hpd⟩ := exists_prime_dvd (fact n + 1) h2
+  refine ⟨p, ?_, hp⟩
+  apply by_contra
+  intro hpn
+  have hp2 := hp.two_le
+  have hdf : p ∣ fact n := dvd_fact (by omega) (by omega)
+  have h1 : p ∣ 1 := dvd_add_right hpd hdf
+  have := dvd_one h1
+  omega
+
+/-! ## Euclid's lemma and √p -/
+
+theorem prime_two : Prime 2 := by
+  apply prime_def.mpr
+  refine ⟨by omega, fun m hm => ?_⟩
+  have hle : m ≤ 2 := le_of_dvd (by omega) hm
+  have hpos : 0 < m := pos_of_dvd_of_pos hm (by omega)
+  omega
+
+/-- **Euclid's lemma**: a prime dividing `ab` divides `a` or `b`. -/
+theorem euclid_lemma {p a b : Nat} (hp : Prime p) (h : p ∣ a * b) : p ∣ a ∨ p ∣ b := by
+  cases hp.eq_one_or_self (gcd_dvd_left p a) with
+  | inl h1 =>
+    apply Or.inr
+    rw [gcd_comm] at h1
+    exact dvd_of_dvd_mul_coprime h1 h
+  | inr hpa =>
+    apply Or.inl
+    have h2 := gcd_dvd_right p a
+    rw [hpa] at h2
+    exact h2
+
+theorem Prime.pos {p : Nat} (hp : Prime p) : 0 < p := by
+  have := hp.two_le
+  omega
+
+/-- **`x² = p·y²` has no solution with `y ≠ 0`** (`p` prime; infinite descent). -/
+theorem no_sqrt_prime {p : Nat} (hp : Prime p) : ∀ x y : Nat, y ≠ 0 → x * x ≠ p * y * y := by
+  apply Nat.strong_induction (P := fun x => ∀ y : Nat, y ≠ 0 → x * x ≠ p * y * y)
+  intro x ih y hy h
+  have hp0 : 0 < p := hp.pos
+  have hdvd : p ∣ x * x := dvd_intro (y * y) (by rw [h, _root_.Nat.mul_assoc])
+  have hpx : p ∣ x := by
+    cases euclid_lemma hp hdvd with
+    | inl h1 => exact h1
+    | inr h1 => exact h1
+  obtain ⟨k, hk⟩ := dvd_iff.mp hpx
+  have hyk : y * y = p * k * k := by
+    have h2 : p * (p * (k * k)) = p * (y * y) := by
+      rw [hk] at h
+      have e1 : p * k * (p * k) = p * (p * (k * k)) := by ring
+      rw [← e1, h, _root_.Nat.mul_assoc]
+    have h3 : p * (k * k) = y * y := by
+      apply _root_.Nat.eq_of_mul_eq_mul hp0
+      rw [_root_.Nat.mul_comm (p * (k * k)), _root_.Nat.mul_comm (y * y), h2]
+    rw [_root_.Nat.mul_assoc, h3]
+  have hyx : y < x := by
+    apply by_contra
+    intro hxy
+    have hle : x * x ≤ y * y := _root_.Nat.le_trans (_root_.Nat.mul_le_mul_right x (by omega : x ≤ y))
+      (_root_.Nat.mul_le_mul_left y (by omega : x ≤ y))
+    have hpos : 0 < y * y := _root_.Nat.mul_pos (by omega) (by omega)
+    have h2 : 2 * (y * y) ≤ p * (y * y) := _root_.Nat.mul_le_mul_right _ hp.two_le
+    rw [h, _root_.Nat.mul_assoc] at hle
+    omega
+  have hk0 : k ≠ 0 := by
+    intro hk0
+    rw [hk0, _root_.Nat.mul_zero] at hyk
+    have hpos : 0 < y * y := _root_.Nat.mul_pos (by omega) (by omega)
+    omega
+  exact ih y hyx k hk0 hyk
+
+/-- `p² = 2q²` has no solution with `q ≠ 0`. -/
+theorem no_sqrt_two (p : Nat) : ∀ q : Nat, q ≠ 0 → p * p ≠ 2 * q * q :=
+  no_sqrt_prime prime_two p
+
+/-! ## Fermat's little theorem -/
+
+open Leemath.Binomial
+
+/-- `p` prime, `0 < k < p` ⇒ **`p ∣ C(p, k)`**. -/
+theorem prime_dvd_choose {p k : Nat} (hp : Prime p) (hk0 : 0 < k) (hkp : k < p) :
+    p ∣ choose p k := by
+  have hp2 := hp.two_le
+  have e1 : p = (p - 1) + 1 := by omega
+  have e2 : k = (k - 1) + 1 := by omega
+  have hdvd : p ∣ k * choose p k := by
+    apply dvd_intro (choose (p - 1) (k - 1))
+    have h := succ_mul_choose (p - 1) (k - 1)
+    rw [← e1, ← e2] at h
+    exact h
+  cases euclid_lemma hp hdvd with
+  | inl h1 =>
+    have := le_of_dvd (by omega) h1
+    omega
+  | inr h2 => exact h2
+
+/-- `Int` is a `Leemath.CommRing`. -/
+theorem int_zero_ne_one : (0 : Int) ≠ 1 := by decide
+
+instance intCommRing : CommRing Int where
+  zero := 0
+  one := 1
+  add := fun a b => a + b
+  mul := fun a b => a * b
+  neg := fun a => -a
+  add_assoc := fun a b c => Int.add_assoc' a b c
+  add_comm := fun a b => Int.add_comm' a b
+  add_zero := fun a => Int.add_zero' a
+  add_left_neg := fun a => Int.add_left_neg' a
+  mul_assoc := fun a b c => Int.mul_assoc' a b c
+  one_mul := fun a => Int.one_mul' a
+  mul_one := fun a => Int.mul_one' a
+  left_distrib := fun a b c => Int.mul_add' a b c
+  right_distrib := fun a b c => Int.add_mul' a b c
+  zero_ne_one := fun h => int_zero_ne_one h
+  mul_comm := fun a b => Int.mul_comm' a b
+
+/-- Casting `Nat` powers to `Int`. -/
+theorem natCast_pow (a n : Nat) : ((a ^ n : Nat) : Int) = npow (a : Int) n := by
+  induction n with
+  | zero => rw [_root_.Nat.pow_zero, npow_zero]
+  | succ n ih => rw [_root_.Nat.pow_succ, npow_succ, _root_.Int.natCast_mul, ih]
+
+theorem nsmul_int (m : Nat) (x : Int) : nsmul m x = (m : Int) * x := by
+  induction m with
+  | zero => rw [nsmul_zero]; ring
+  | succ m ih =>
+    rw [nsmul_succ, ih, _root_.Int.natCast_add]
+    ring
+
+theorem npow_one_int (n : Nat) : npow (1 : Int) n = 1 := one_npow n
+
+theorem dvd_sumRange {d : Int} {f : Nat → Int} {n : Nat} (h : ∀ k, k < n → d ∣ f k) :
+    d ∣ sumRange f n := by
+  induction n with
+  | zero => rw [sumRange_zero]; exact Int.dvd_zero d
+  | succ n ih =>
+    rw [sumRange_succ]
+    exact Int.dvd_add (ih (fun k hk => h k (by omega))) (h n (by omega))
+
+/-- `(x + 1)ᵖ = xᵖ + 1 + M` with `p ∣ M` (`p` prime). -/
+theorem add_one_pow_prime {p : Nat} (hp : Prime p) (x : Int) :
+    ∃ M, (p : Int) ∣ M ∧ npow (x + 1) p = npow x p + 1 + M := by
+  have hp2 := hp.two_le
+  have hb := binomial x 1 p
+  have e1 : p + 1 = (p - 1) + 1 + 1 := by omega
+  rw [e1, sumRange_shift, sumRange_succ] at hb
+  refine ⟨sumRange (fun k => term x 1 p (k + 1)) (p - 1), ?_, ?_⟩
+  · apply dvd_sumRange
+    intro k hk
+    rw [term_eq, nsmul_int]
+    exact Int.dvd_mul_of_dvd (Int.natCast_dvd (prime_dvd_choose hp (by omega) (by omega))) _
+  · have h0 : term x 1 p 0 = 1 := by
+      rw [term_eq, choose_zero_right, nsmul_one, npow_one_int, npow_zero]
+      exact Ring.mul_one _
+    have hp' : term x 1 p (p - 1 + 1) = npow x p := by
+      have e : p - 1 + 1 = p := by omega
+      rw [e, term_eq, choose_self, nsmul_one, npow_one_int]
+      exact Ring.mul_one _
+    rw [hb, h0, hp']
+    ring
+
+/-- **Fermat's little theorem** (over `Int`): `p ∣ aᵖ − a`. -/
+theorem fermat_little_int {p : Nat} (hp : Prime p) (a : Nat) :
+    (p : Int) ∣ npow (a : Int) p - (a : Int) := by
+  induction a with
+  | zero =>
+    have hp0 : p = (p - 1) + 1 := by have := hp.two_le; omega
+    rw [hp0, npow_succ]
+    apply Int.dvd_intro 0
+    show npow (0 : Int) (p - 1) * 0 - 0 = _
+    rw [Int.mul_zero', Int.mul_zero', Int.sub_zero']
+  | succ a ih =>
+    obtain ⟨M, hM, hpow⟩ := add_one_pow_prime hp (a : Int)
+    have e : npow ((a + 1 : Nat) : Int) p - ((a + 1 : Nat) : Int)
+        = M + (npow (a : Int) p - (a : Int)) := by
+      rw [_root_.Int.natCast_add]
+      show npow ((a : Int) + 1) p - ((a : Int) + 1) = _
+      rw [hpow]
+      ring
+    rw [e]
+    exact Int.dvd_add hM ih
+
+theorem le_pow_self {a p : Nat} (hp : 1 ≤ p) : a ≤ a ^ p := by
+  cases _root_.Nat.eq_zero_or_pos a with
+  | inl h0 => omega
+  | inr ha =>
+    have e : p = (p - 1) + 1 := by omega
+    rw [e, _root_.Nat.pow_succ]
+    have h1 : 0 < a ^ (p - 1) := _root_.Nat.pos_pow ha (p - 1)
+    have h2 := _root_.Nat.mul_le_mul_right a (show 1 ≤ a ^ (p - 1) by omega)
+    rw [_root_.Nat.one_mul] at h2
+    exact h2
+
+/-- **Fermat's little theorem**: `p` prime ⇒ `p ∣ aᵖ − a`. -/
+theorem fermat_little {p : Nat} (hp : Prime p) (a : Nat) : p ∣ a ^ p - a := by
+  have h := fermat_little_int hp a
+  rw [← natCast_pow] at h
+  obtain ⟨c, hc⟩ := Int.dvd_iff.mp h
+  have hle : a ≤ a ^ p := le_pow_self (by have := hp.two_le; omega)
+  -- `c ≥ 0`, so it is a natural number
+  have e : ((a ^ p - a : Nat) : Int) = (p : Int) * c := by
+    rw [← hc]
+    have := _root_.Nat.sub_add_cancel hle
+    have h2 : ((a ^ p - a : Nat) : Int) + (a : Int) = ((a ^ p : Nat) : Int) := by
+      rw [← _root_.Int.natCast_add, this]
+    rw [← h2]
+    ring
+  have hc0 : 0 ≤ c := by
+    have h3 := _root_.Int.natCast_nonneg (a ^ p - a)
+    rw [e] at h3
+    have hp0 : (0 : Int) < (p : Int) := _root_.Int.natCast_lt.mpr hp.pos
+    apply by_contra
+    intro hneg
+    have h4 : c < 0 := by linarith
+    have h5 : (p : Int) * c < 0 := by nlinarith
+    linarith
+  apply dvd_intro (_root_.Int.natAbs c)
+  apply _root_.Int.natCast_inj
+  rw [e, _root_.Int.natCast_mul, ← _root_.Int.eq_natAbs_of_nonneg hc0]
+
+end NumberTheory
+
+end Leemath

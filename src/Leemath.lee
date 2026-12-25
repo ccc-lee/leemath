@@ -11,3 +11,4 @@ import Leemath.Finite
 import Leemath.NatBasic
 import Leemath.Binomial
 import Leemath.Divides
+import Leemath.NumberTheory

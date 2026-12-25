@@ -74,3 +74,27 @@ appear after `induction`/pattern matching (`Nat.zero + 1`). Wanted: fold literal
 **Workaround.** `decide`, or `rw [Nat.zero_add, Nat.one_mul, Nat.mul_one] at *` first.
 
 **Status.** requested 2026-12-25.
+
+## 5. Instance fields: `by decide` breaks the kernel check; a theorem needs eta-expansion
+
+**Request.** (a) A `by decide` proof in an instance field makes the kernel reject the whole
+instance: "an abbrev may not list `unfolding`" (`doc/repro/r5a_decide_in_instance.lee`).
+(b) A field whose type mentions the instance's own `0`/`1` refuses a theorem of the same type
+("type mismatch `0 ≠ 1` … `0 ≠ 1`") but accepts `fun h => t h`
+(`doc/repro/r5b_field_eta.lee`). Similarly `add_zero := Int.add_zero'` is refused while
+`fun a => Int.add_zero' a` is accepted.
+
+**Workaround.** Prove the field as a separate theorem and eta-expand it in the instance
+(`zero_ne_one := fun h => int_zero_ne_one h`), see `Leemath.NumberTheory.intCommRing`.
+
+**Status.** requested 2026-12-25.
+
+## 6. `linarith` over `Int` fails on an equation with `Nat` casts
+
+**Request.** `h2 : (x : Int) + a = y ⊢ (x : Int) = y - a` gives "the goal is not … over `Int`:
+`Int.le (NatCast.natCast x) …`": after splitting `=` into two `≤`, the `≤` is not recognized
+(`doc/repro/r6_linarith_int_cast.lee`).
+
+**Workaround.** `rw [← h2]; ring`.
+
+**Status.** requested 2026-12-25.
