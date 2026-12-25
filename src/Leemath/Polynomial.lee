@@ -1,0 +1,250 @@
+/-! # Leemath.Polynomial
+
+Polynomials over a commutative ring `R`, as **coefficient lists** (lowest degree first):
+`[a₀, a₁, …, aₙ] ↦ a₀ + a₁x + … + aₙxⁿ`. No axioms; depends only on `Algebra`.
+
+- Operations `add`, `smul` (scalar multiplication), `mul`, and evaluation `eval` (Horner).
+- **Evaluation is a ring homomorphism**: `eval_add`, `eval_smul`, `eval_mul`.
+- **Factor theorem**: `p(x) = (x − a)·q(x) + p(a)` with `q = divLin p a` (synthetic division),
+  and `q` is one shorter.
+- **Number of roots** (over a field): a degree-`n` polynomial with nonzero leading coefficient
+  has at most `n` distinct roots (`card_roots_le`).
+
+Deliberate simplification: no normalisation (trailing zeros allowed), so equality is stated as
+equality of functions; `natDegree` is the formal degree (length − 1). Write a polynomial as
+`q ++ [k]` (`k ≠ 0`) when its true degree `q.length` is needed.
+
+In Lee, distinct roots use `ListPerm.Nodup`.
+-/
+import Leemath.Algebra
+import Leemath.ListPerm
+import Std.List
+
+namespace Leemath
+
+/-- Polynomials: coefficient lists, lowest degree first. -/
+abbrev Poly (R : Type) := List R
+
+namespace Poly
+
+open Leemath.Ring Leemath.CommRing Classical
+
+theorem len_nil {α : Type} : ([] : List α).length = 0 unfolding List.length := rfl
+theorem len_cons {α : Type} (a : α) (l : List α) : (a :: l).length = l.length + 1
+    unfolding List.length := rfl
+
+variable {R : Type} [CommRing R]
+
+/-- Evaluation (Horner): `eval (a :: p) x = a + x · eval p x`. -/
+def eval : Poly R → R → R
+  | [], _ => 0
+  | a :: p, x => a + x * eval p x
+
+theorem eval_nil (x : R) : eval ([] : Poly R) x = 0 unfolding eval := rfl
+theorem eval_cons (a : R) (p : List R) (x : R) : eval (a :: p : Poly R) x = a + x * eval p x
+    unfolding eval := rfl
+
+/-- Constant polynomials. -/
+def C (a : R) : Poly R := [a]
+
+theorem C_eq (a : R) : C a = [a] unfolding C := rfl
+
+/-- The indeterminate `X`. -/
+def X : Poly R := [0, 1]
+
+theorem X_eq : (X : Poly R) = [0, 1] unfolding X := rfl
+
+/-- Formal degree (length − 1; an upper bound for the true degree). -/
+def natDegree (p : Poly R) : Nat := List.length (α := R) p - 1
+
+theorem eval_C (a x : R) : eval (C a) x = a := by
+  rw [C_eq]
+  rw [eval_cons, eval_nil, mul_zero, add_zero]
+
+theorem eval_X (x : R) : eval (X : Poly R) x = x := by
+  rw [X_eq]
+  rw [eval_cons, eval_cons, eval_nil, mul_zero, add_zero, mul_one, zero_add]
+
+/-! ## Addition, scalar multiplication, multiplication -/
+
+/-- Termwise sum (the shorter list padded with 0). -/
+def add : Poly R → Poly R → Poly R
+  | [], q => q
+  | a :: p, [] => a :: p
+  | a :: p, b :: q => (a + b) :: add p q
+
+theorem add_nil_left (q : Poly R) : add [] q = q unfolding add := rfl
+theorem add_cons_nil (a : R) (p : Poly R) : add (a :: p) [] = a :: p unfolding add := rfl
+theorem add_cons_cons (a b : R) (p q : Poly R) : add (a :: p) (b :: q) = (a + b) :: add p q
+    unfolding add := rfl
+
+/-- Scalar multiplication. -/
+def smul (c : R) : Poly R → Poly R
+  | [] => []
+  | a :: p => (c * a) :: smul c p
+
+theorem smul_nil (c : R) : smul c ([] : Poly R) = [] unfolding smul := rfl
+theorem smul_cons (c a : R) (p : Poly R) : smul c (a :: p) = (c * a) :: smul c p
+    unfolding smul := rfl
+
+/-- Multiplication: `(a + x·p) · q = a·q + x·(p·q)`. -/
+def mul : Poly R → Poly R → Poly R
+  | [], _ => []
+  | a :: p, q => add (smul a q) ((0 : R) :: mul p q)
+
+theorem mul_nil_left (q : Poly R) : mul [] q = [] unfolding mul := rfl
+theorem mul_cons (a : R) (p q : Poly R) : mul (a :: p) q = add (smul a q) ((0 : R) :: mul p q)
+    unfolding mul := rfl
+
+theorem eval_add (p q : Poly R) (x : R) : eval (add p q) x = eval p x + eval q x := by
+  induction p generalizing q with
+  | nil => rw [add_nil_left, eval_nil, zero_add]
+  | cons a p ih =>
+    cases q with
+    | nil => rw [add_cons_nil, eval_nil, add_zero]
+    | cons b q =>
+      rw [add_cons_cons, eval_cons, eval_cons, eval_cons, ih]
+      ring
+
+theorem eval_smul (c : R) (p : Poly R) (x : R) : eval (smul c p) x = c * eval p x := by
+  induction p with
+  | nil => rw [smul_nil, eval_nil, mul_zero]
+  | cons a p ih =>
+    rw [smul_cons, eval_cons, eval_cons, ih]
+    ring
+
+/-- **Evaluation preserves products**: `(p·q)(x) = p(x)·q(x)`. -/
+theorem eval_mul (p q : Poly R) (x : R) : eval (mul p q) x = eval p x * eval q x := by
+  induction p with
+  | nil => rw [mul_nil_left, eval_nil, zero_mul]
+  | cons a p ih =>
+    rw [mul_cons, eval_add, eval_smul, eval_cons, eval_cons, ih, zero_add]
+    ring
+
+/-! ## The factor theorem -/
+
+/-- Synthetic division: the quotient of `p` by `x − a`. -/
+def divLin : Poly R → R → Poly R
+  | [], _ => []
+  | [_], _ => []
+  | _ :: b :: p, a => eval (b :: p : Poly R) a :: divLin (b :: p) a
+
+theorem divLin_nil (a : R) : divLin ([] : Poly R) a = [] unfolding divLin := rfl
+theorem divLin_single (c a : R) : divLin ([c] : Poly R) a = [] unfolding divLin := rfl
+theorem divLin_cons_cons (c b a : R) (p : Poly R) :
+    divLin (c :: b :: p) a = eval (b :: p : Poly R) a :: divLin (b :: p) a unfolding divLin := rfl
+
+/-- The quotient is one shorter: the degree drops by one. -/
+theorem length_divLin (p : Poly R) (a : R) :
+    List.length (α := R) (divLin p a) = List.length (α := R) p - 1 := by
+  induction p with
+  | nil => rw [divLin_nil, len_nil]
+  | cons c p ih =>
+    cases p with
+    | nil => rw [divLin_single, len_nil, len_cons, len_nil]
+    | cons b p =>
+      rw [divLin_cons_cons, len_cons, ih, len_cons, len_cons, len_cons]
+
+/-- **Factor theorem (remainder form)**: `p(x) = (x − a)·q(x) + p(a)`. -/
+theorem eval_eq_divLin (p : Poly R) (a x : R) :
+    eval p x = (x - a) * eval (divLin p a) x + eval p a := by
+  induction p with
+  | nil => rw [eval_nil, divLin_nil, eval_nil, mul_zero, eval_nil, zero_add]
+  | cons c p ih =>
+    cases p with
+    | nil =>
+      rw [divLin_single, eval_cons, eval_cons, eval_nil, eval_nil, mul_zero, mul_zero,
+        mul_zero, add_zero, zero_add]
+    | cons b p =>
+      rw [divLin_cons_cons, eval_cons c (b :: p) x, ih,
+        eval_cons (eval (b :: p) a) (divLin (b :: p) a) x, eval_cons c (b :: p) a]
+      ring
+
+/-- **Factor theorem**: if `p(a) = 0` then `x − a` divides `p`. -/
+theorem factor_of_root {p : Poly R} {a : R} (h : eval p a = 0) :
+    ∀ x, eval p x = (x - a) * eval (divLin p a) x := by
+  intro x
+  rw [eval_eq_divLin p a x, h, add_zero]
+
+/-! ## Number of roots (over a field) -/
+
+/-- Synthetic division keeps the leading coefficient: `divLin (q ++ [k]) a = q' ++ [k]`, with
+`q'` one shorter. -/
+theorem divLin_append (q : List R) (k a : R) (hq : q ≠ []) :
+    ∃ q' k', divLin (q ++ [k]) a = q' ++ [k'] ∧ k' = k ∧ q'.length + 1 = q.length := by
+  induction q with
+  | nil => exact absurd rfl hq
+  | cons c q ih =>
+    cases q with
+    | nil =>
+      refine ⟨[], eval [k] a, ?_, ?_, ?_⟩
+      · rw [List.cons_append, List.nil_append, divLin_cons_cons, List.nil_append, divLin_single]
+      · rw [eval_cons, eval_nil, mul_zero, add_zero]
+      · rw [len_nil, len_cons, len_nil]
+    | cons d q =>
+      have hne : d :: q ≠ [] := by
+        intro h
+        have h2 := congrArg List.length h
+        rw [len_cons, len_nil] at h2
+        omega
+      obtain ⟨q', k', h, hk, hl⟩ := ih hne
+      refine ⟨eval (d :: (q ++ [k])) a :: q', k', ?_, hk, ?_⟩
+      · rw [List.cons_append, List.cons_append, divLin_cons_cons, ← List.cons_append, h,
+          List.cons_append, List.cons_append]
+      · rw [len_cons, len_cons] at *
+        omega
+
+/-- **Number of roots**: over a field, `p = q ++ [k]` (`k ≠ 0`, degree `n = q.length`) has at
+most `n` distinct roots. Strip one factor `x − r` at a time by the factor theorem. -/
+theorem card_roots_le {F : Type} [Field F] (n : Nat) :
+    ∀ (q : List F) (k : F), q.length = n → k ≠ 0 →
+    ∀ rs : List F, ListPerm.Nodup rs → (∀ r, r ∈ rs → eval (q ++ [k]) r = 0) →
+      rs.length ≤ n := by
+  induction n with
+  | zero =>
+    intro q k hq hk rs _ hroot
+    cases rs with
+    | nil => rw [len_nil]; omega
+    | cons r _ =>
+      have hq0 : q = [] := by
+        cases q with
+        | nil => rfl
+        | cons c q =>
+          rw [len_cons] at hq
+          omega
+      have h := hroot r (List.Mem.head _)
+      rw [hq0, List.nil_append, eval_cons, eval_nil, mul_zero, add_zero] at h
+      exact absurd h hk
+  | succ n ih =>
+    intro q k hq hk rs hnd hroot
+    cases rs with
+    | nil => rw [len_nil]; omega
+    | cons r rs =>
+      have hqne : q ≠ [] := by
+        intro h
+        rw [h, len_nil] at hq
+        omega
+      obtain ⟨q', k', hd, hk', hl⟩ := divLin_append q k r hqne
+      have hfac := factor_of_root (hroot r (List.Mem.head _))
+      rw [hd] at hfac
+      have hnd' := ListPerm.nodup_cons.mp hnd
+      have hrs : ∀ r', r' ∈ rs → eval (q' ++ [k']) r' = 0 := by
+        intro r' hr'
+        have h0 := hroot r' (List.Mem.tail _ hr')
+        rw [hfac r'] at h0
+        cases Field.mul_eq_zero _ _ h0 with
+        | inl h =>
+          have e : r' = r := sub_eq_zero h
+          rw [e] at hr'
+          exact absurd hr' hnd'.left
+        | inr h => exact h
+      have hk0 : k' ≠ 0 := by
+        rw [hk']
+        exact hk
+      have := ih q' k' (by omega) hk0 rs hnd'.right hrs
+      rw [len_cons]
+      omega
+
+end Poly
+
+end Leemath

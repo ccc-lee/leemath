@@ -1,0 +1,12 @@
+-- Polynomials as coefficient lists: evaluation is a ring map, factor theorem, root count.
+import Leemath.Polynomial
+open Leemath Leemath.Poly Classical
+
+variable {R : Type} [Leemath.CommRing R]
+
+example (p q : Poly R) (x : R) : eval (mul p q) x = eval p x * eval q x := eval_mul p q x
+example (p : Poly R) (a : R) (h : eval p a = 0) (x : R) : eval p x = (x - a) * eval (divLin p a) x :=
+  factor_of_root h x
+example {F : Type} [Leemath.Field F] (q : List F) (k : F) (hk : k ≠ 0) (rs : List F)
+    (hnd : ListPerm.Nodup rs) (hr : ∀ r, r ∈ rs → eval (q ++ [k]) r = 0) : rs.length ≤ q.length :=
+  card_roots_le q.length q k rfl hk rs hnd hr

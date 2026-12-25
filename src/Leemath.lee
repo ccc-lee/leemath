@@ -42,6 +42,7 @@ import Leemath.SqrtOneMod
 import Leemath.PrimeThree
 import Leemath.FourSquares
 import Leemath.GaussInt
+import Leemath.Polynomial
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey
