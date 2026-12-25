@@ -1,0 +1,287 @@
+/-! # Leemath.QuotGroup
+
+**Group theory: normal subgroups, quotient groups, the first isomorphism theorem.** Depends
+on `GroupHom`.
+
+- `IsNormal N`: a subgroup closed under conjugation (`g n g⁻¹ ∈ N`).
+- **The quotient group** `QG N hN` (`G/N`): cosets under `a ~ b ⇔ a⁻¹b ∈ N`, built on Lee's
+  `Quot`; normality makes products and inverses well defined, giving a group (`qgGroup`).
+  `QG` is a definition with a small interface (`proj`, `QG.ind`, `proj_sound`, `QG.lift`) so
+  that the instance search sees `QG N hN`, not the bare `Quot`.
+- The projection `proj : G → G/N` is a surjective homomorphism with `ker proj = N`
+  (`ker_proj`); **kernels are normal** (`ker_normal`).
+- **First isomorphism theorem** (`first_iso`): `induced hf [a] = f a` is a well-defined
+  **injective** homomorphism `G/ker f → H` whose image is exactly `range f`.
+-/
+import Leemath.GroupHom
+import Std.Classical
+
+namespace Leemath
+
+namespace GroupHom
+
+open Leemath.Group Leemath.Monoid Leemath.Set
+
+variable {G H : Type} [Group G] [Group H]
+
+/-! ## Normal subgroups and the coset relation -/
+
+/-- `(ab)⁻¹ = b⁻¹a⁻¹`. -/
+theorem inv_mul_rev (a b : G) : inv (a * b) = inv b * inv a := by
+  apply inv_unique (mul_left_inv (a * b))
+  rw [Monoid.mul_assoc, ← Monoid.mul_assoc b, mul_right_inv, Monoid.one_mul, mul_right_inv]
+
+/-- **Normal subgroup**: a subgroup closed under conjugation (`n ∈ N ⇒ g n g⁻¹ ∈ N`). -/
+abbrev IsNormal (N : Set G) : Prop :=
+  IsSubgroup N ∧ ∀ g n, n ∈ N → g * n * inv g ∈ N
+
+/-- The coset relation `a ~ b ⇔ a⁻¹b ∈ N` (same left coset). -/
+abbrev cosetRel (N : Set G) (a b : G) : Prop := inv a * b ∈ N
+
+variable {N : Set G}
+
+theorem coset_refl (hN : IsNormal N) (a : G) : cosetRel N a a := by
+  show inv a * a ∈ N
+  rw [mul_left_inv]
+  exact hN.left.left
+
+theorem coset_symm (hN : IsNormal N) {a b : G} (h : cosetRel N a b) : cosetRel N b a := by
+  have h' := hN.left.right.right _ h
+  rw [inv_mul_rev, inv_inv] at h'
+  exact h'
+
+theorem coset_trans (hN : IsNormal N) {a b c : G} (h1 : cosetRel N a b) (h2 : cosetRel N b c) :
+    cosetRel N a c := by
+  have h' := hN.left.right.left _ _ h1 h2
+  rw [Monoid.mul_assoc, ← Monoid.mul_assoc b, mul_right_inv, Monoid.one_mul] at h'
+  exact h'
+
+/-- Products are well defined: `a ~ a'`, `b ~ b'` ⇒ `ab ~ a'b'`. The key step is closure
+under conjugation: `b⁻¹(a⁻¹a')b ∈ N`. -/
+theorem mul_wd (hN : IsNormal N) {a a' b b' : G}
+    (ha : inv a * a' ∈ N) (hb : inv b * b' ∈ N) :
+    inv (a * b) * (a' * b') ∈ N := by
+  have c := hN.right (inv b) _ ha
+  rw [inv_inv] at c
+  have h' := hN.left.right.left _ _ c hb
+  rw [inv_mul_rev, ← Monoid.mul_assoc (inv b * inv a) a' b']
+  rw [Monoid.mul_assoc, Monoid.mul_assoc, ← Monoid.mul_assoc b, mul_right_inv, Monoid.one_mul,
+    ← Monoid.mul_assoc, ← Monoid.mul_assoc] at h'
+  exact h'
+
+/-- Inverses are well defined: `a ~ a'` ⇒ `a⁻¹ ~ a'⁻¹` (again by conjugation). -/
+theorem inv_wd (hN : IsNormal N) {a a' : G} (ha : inv a * a' ∈ N) :
+    inv (inv a) * inv a' ∈ N := by
+  rw [inv_inv]
+  have h1 := hN.left.right.right _ ha
+  rw [inv_mul_rev, inv_inv] at h1
+  have h' := hN.right a _ h1
+  have heq : a * (inv a' * a) * inv a = a * inv a' := by
+    rw [← Monoid.mul_assoc a (inv a') a, Monoid.mul_assoc (a * inv a') a (inv a),
+      mul_right_inv a, Monoid.mul_one]
+  rw [heq] at h'
+  exact h'
+
+/-! ## The quotient type -/
+
+/-- **The quotient group** `G/N`: cosets (a `Quot`); the group structure is `qgGroup`. -/
+def QG (N : Set G) (_hN : IsNormal N) : Type := Quot (cosetRel N)
+
+/-- The projection `π : G → G/N`, `π a = [a]`. -/
+def proj (hN : IsNormal N) (a : G) : QG N hN unfolding QG := Quot.mk (cosetRel N) a
+
+theorem QG.ind (hN : IsNormal N) {β : QG N hN → Prop} (h : ∀ a, β (proj hN a)) (x : QG N hN) :
+    β x unfolding QG proj :=
+  Quot.ind h x
+
+theorem proj_sound (hN : IsNormal N) {a b : G} (h : cosetRel N a b) : proj hN a = proj hN b
+    unfolding QG proj :=
+  Quot.sound h
+
+/-- Lift a function constant on cosets. -/
+def QG.lift (hN : IsNormal N) {β : Sort u} (f : G → β) (h : ∀ a b, cosetRel N a b → f a = f b) :
+    QG N hN → β unfolding QG :=
+  Quot.lift f h
+
+theorem QG.lift_proj (hN : IsNormal N) {β : Sort u} (f : G → β)
+    (h : ∀ a b, cosetRel N a b → f a = f b) (a : G) : QG.lift hN f h (proj hN a) = f a
+    unfolding QG.lift proj QG :=
+  rfl
+
+/-! ## The group structure -/
+
+/-- `y ↦ [a]·y`. -/
+def mulLeft (hN : IsNormal N) (a : G) : QG N hN → QG N hN :=
+  QG.lift hN (fun b => proj hN (a * b)) (fun b b' hb => proj_sound hN (mul_wd hN (coset_refl hN a) hb))
+
+theorem mulLeft_proj (hN : IsNormal N) (a b : G) : mulLeft hN a (proj hN b) = proj hN (a * b)
+    unfolding mulLeft :=
+  QG.lift_proj hN _ _ b
+
+theorem mulLeft_wd (hN : IsNormal N) {a a' : G} (ha : cosetRel N a a') (y : QG N hN) :
+    mulLeft hN a y = mulLeft hN a' y := by
+  apply QG.ind hN (β := fun y => mulLeft hN a y = mulLeft hN a' y)
+  intro b
+  rw [mulLeft_proj, mulLeft_proj]
+  exact proj_sound hN (mul_wd hN ha (coset_refl hN b))
+
+/-- Coset multiplication `[a][b] = [ab]`. -/
+def qmul (hN : IsNormal N) (x y : QG N hN) : QG N hN :=
+  QG.lift hN (fun a => mulLeft hN a y) (fun _ _ ha => mulLeft_wd hN ha y) x
+
+theorem qmul_proj (hN : IsNormal N) (a b : G) :
+    qmul hN (proj hN a) (proj hN b) = proj hN (a * b) unfolding qmul :=
+  (QG.lift_proj hN _ _ a).trans (mulLeft_proj hN a b)
+
+/-- Coset inverse `[a]⁻¹ = [a⁻¹]`. -/
+def qinv (hN : IsNormal N) : QG N hN → QG N hN :=
+  QG.lift hN (fun a => proj hN (inv a)) (fun _ _ ha => proj_sound hN (inv_wd hN ha))
+
+theorem qinv_proj (hN : IsNormal N) (a : G) : qinv hN (proj hN a) = proj hN (inv a)
+    unfolding qinv :=
+  QG.lift_proj hN _ _ a
+
+theorem qmul_assoc (hN : IsNormal N) (x y z : QG N hN) :
+    qmul hN (qmul hN x y) z = qmul hN x (qmul hN y z) := by
+  apply QG.ind hN (β := fun x => qmul hN (qmul hN x y) z = qmul hN x (qmul hN y z))
+  intro a
+  apply QG.ind hN (β := fun y => qmul hN (qmul hN (proj hN a) y) z = qmul hN (proj hN a) (qmul hN y z))
+  intro b
+  apply QG.ind hN (β := fun z => qmul hN (qmul hN (proj hN a) (proj hN b)) z
+    = qmul hN (proj hN a) (qmul hN (proj hN b) z))
+  intro c
+  rw [qmul_proj, qmul_proj, qmul_proj, qmul_proj, Monoid.mul_assoc]
+
+theorem qone_mul (hN : IsNormal N) (x : QG N hN) : qmul hN (proj hN Monoid.one) x = x := by
+  apply QG.ind hN (β := fun x => qmul hN (proj hN Monoid.one) x = x)
+  intro a
+  rw [qmul_proj, Monoid.one_mul]
+
+theorem qmul_one (hN : IsNormal N) (x : QG N hN) : qmul hN x (proj hN Monoid.one) = x := by
+  apply QG.ind hN (β := fun x => qmul hN x (proj hN Monoid.one) = x)
+  intro a
+  rw [qmul_proj, Monoid.mul_one]
+
+theorem qmul_left_inv (hN : IsNormal N) (x : QG N hN) :
+    qmul hN (qinv hN x) x = proj hN Monoid.one := by
+  apply QG.ind hN (β := fun x => qmul hN (qinv hN x) x = proj hN Monoid.one)
+  intro a
+  rw [qinv_proj, qmul_proj, mul_left_inv]
+
+/-- **The quotient group**: `[a][b] = [ab]`, identity `[1]`, inverse `[a]⁻¹ = [a⁻¹]`. -/
+instance qgGroup (hN : IsNormal N) : Group (QG N hN) where
+  mul := qmul hN
+  one := proj hN Monoid.one
+  inv := qinv hN
+  mul_assoc := fun x y z => qmul_assoc hN x y z
+  one_mul := fun x => qone_mul hN x
+  mul_one := fun x => qmul_one hN x
+  mul_left_inv := fun x => qmul_left_inv hN x
+
+/-! ## The projection `G → G/N` -/
+
+/-- **The projection is a homomorphism**: `π(ab) = π(a)π(b)`. -/
+theorem proj_hom (hN : IsNormal N) : IsHom (proj hN) := by
+  intro a b
+  show proj hN (a * b) = qmul hN (proj hN a) (proj hN b)
+  rw [qmul_proj]
+
+/-- **The projection is surjective**: every coset has a representative. -/
+theorem proj_surjective (hN : IsNormal N) : Leemath.Function.Surjective (proj hN) := by
+  intro x
+  apply QG.ind hN (β := fun x => ∃ a, proj hN a = x)
+  intro a
+  exact ⟨a, rfl⟩
+
+/-- Equal projections ⇔ `a⁻¹b ∈ N`. -/
+theorem proj_eq_iff (hN : IsNormal N) (a b : G) :
+    proj hN a = proj hN b ↔ inv a * b ∈ N := by
+  constructor
+  · intro h
+    have hc := congrArg (QG.lift hN (fun x => cosetRel N a x) (fun x y hxy =>
+      propext ⟨fun hx => coset_trans hN hx hxy, fun hy => coset_trans hN hy (coset_symm hN hxy)⟩)) h
+    rw [QG.lift_proj, QG.lift_proj] at hc
+    have r : cosetRel N a a := coset_refl hN a
+    rw [hc] at r
+    exact r
+  · intro h
+    exact proj_sound hN h
+
+/-- **`ker π = N`**: `π a = 1 ⇔ a ∈ N`. -/
+theorem ker_proj (hN : IsNormal N) (a : G) :
+    proj hN a = (Monoid.one : QG N hN) ↔ a ∈ N := by
+  have h1 : (Monoid.one : QG N hN) = proj hN Monoid.one := rfl
+  rw [h1, proj_eq_iff, Monoid.mul_one]
+  constructor
+  · intro h
+    have h' := hN.left.right.right _ h
+    rw [inv_inv] at h'
+    exact h'
+  · intro h
+    exact hN.left.right.right _ h
+
+/-! ## Kernels are normal; the first isomorphism theorem -/
+
+/-- **Kernels are normal**: `f n = 1 ⇒ f(g n g⁻¹) = 1`. -/
+theorem ker_normal {f : G → H} (hf : IsHom f) : IsNormal (ker f) := by
+  refine ⟨ker_isSubgroup hf, ?_⟩
+  intro g n hn
+  have hn' : f n = Monoid.one := hn
+  show f (g * n * inv g) = Monoid.one
+  rw [hf, hf, hn', Monoid.mul_one, hom_inv hf, mul_right_inv]
+
+theorem induced_wd {f : G → H} (hf : IsHom f) (a b : G) (h : cosetRel (ker f) a b) : f a = f b := by
+  have h' : f (inv a * b) = Monoid.one := h
+  rw [hf, hom_inv hf] at h'
+  have h'' : f a * (inv (f a) * f b) = f a * Monoid.one := by rw [h']
+  rw [← Monoid.mul_assoc, mul_right_inv, Monoid.one_mul, Monoid.mul_one] at h''
+  exact h''.symm
+
+/-- The induced map `G/ker f → H`, `[a] ↦ f a`; well defined since
+`a⁻¹b ∈ ker f ⇒ f a = f b`. -/
+def induced {f : G → H} (hf : IsHom f) : QG (ker f) (ker_normal hf) → H :=
+  QG.lift (ker_normal hf) f (induced_wd hf)
+
+/-- The induced map after the projection is `f`. -/
+theorem induced_proj {f : G → H} (hf : IsHom f) (a : G) :
+    induced hf (proj (ker_normal hf) a) = f a unfolding induced :=
+  QG.lift_proj (ker_normal hf) _ _ a
+
+/-- **First isomorphism theorem**: the induced map `G/ker f → H` is an injective
+homomorphism whose image is exactly `range f` (so `G/ker f ≅ range f`). -/
+theorem first_iso {f : G → H} (hf : IsHom f) :
+    IsHom (induced hf) ∧
+    Leemath.Function.Injective (induced hf) ∧
+    ∀ b, (∃ x, induced hf x = b) ↔ b ∈ range f := by
+  have hN := ker_normal hf
+  refine ⟨?_, ?_, ?_⟩
+  · intro x y
+    apply QG.ind hN (β := fun x => induced hf (x * y) = induced hf x * induced hf y)
+    intro a
+    apply QG.ind hN (β := fun y => induced hf (proj hN a * y) = induced hf (proj hN a) * induced hf y)
+    intro b
+    show induced hf (qmul hN (proj hN a) (proj hN b)) = induced hf (proj hN a) * induced hf (proj hN b)
+    rw [qmul_proj, induced_proj, induced_proj, induced_proj, hf]
+  · intro x y
+    apply QG.ind hN (β := fun x => induced hf x = induced hf y → x = y)
+    intro a
+    apply QG.ind hN (β := fun y => induced hf (proj hN a) = induced hf y → proj hN a = y)
+    intro b h
+    rw [induced_proj, induced_proj] at h
+    apply proj_sound hN
+    show f (inv a * b) = Monoid.one
+    rw [hf, hom_inv hf, h, mul_left_inv]
+  · intro b
+    constructor
+    · intro hx
+      obtain ⟨x, hx⟩ := hx
+      obtain ⟨a, ha⟩ := proj_surjective hN x
+      rw [← ha, induced_proj] at hx
+      exact ⟨a, hx⟩
+    · intro hb
+      obtain ⟨a, ha⟩ := (hb : ∃ a, f a = b)
+      exact ⟨proj hN a, by rw [induced_proj, ha]⟩
+
+end GroupHom
+
+end Leemath
