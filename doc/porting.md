@@ -73,3 +73,33 @@ Source: `/Users/Shared/ccc/project/lean/lean-minilib/Minilib/X.lean` → `src/Le
 
 Do not edit `/Users/Shared/ccc/2027/lee`. Add a numbered item to `doc/lee-requests.md` (request,
 reproducer `doc/repro/rN_*.lee`, workaround, status) and tell the coordinator.
+
+## More patterns (added while porting the algebra and order layers)
+
+- **`import Minilib.Grind`** maps to `import Leemath.OrderBridge`. `ring` works over any Leemath
+  `CommRing` through `CommRing.toStd`. `linarith` proves inequalities over any
+  `LinearOrderedField` through `OrderBridge`; see `tests/orderbridge.lee`. It has three gaps
+  (lee-requests #19):
+  - `=` hypotheses and goals are ignored, so split them into `≤` by hand.
+  - The class's own `0`/`1` break it, so first run `rw [← intCast_zero, ← intCast_one] at *`.
+  - `nlinarith` does not work there.
+- **`ring` with Leemath `0`/`1`** (lee-requests #2): run `rw [← intCast_one]` (or
+  `← intCast_zero`) before `ring`. If the goal shows `One.one` after `npow_zero`, use `show … 1 …`.
+- **`if` on a classical `Prop`**: `rw [if_pos h]` fails when the condition is a non-beta-reduced
+  `(fun x => …) a`. State a helper over a variable predicate instead, such as
+  `card_cons_pos (P := fun y => …) l h` in `FiniteGroup.lee`, or the `indic` def in
+  `GroupAction.lee`.
+- **Quotients**: copy `QuotGroup.lee` / `QuotRing.lee`. Make the quotient a `def` over `Quot`
+  (so instance search sees it) and give it a small interface: `proj`, `X.ind`, `proj_sound`,
+  `X.lift`, `X.lift_proj`. Prove `proj_eq_iff` with `propext`. Write two-argument lifts as a
+  `liftRight` def plus a well-definedness lemma; don't leave `_` proof holes in a `β := …` motive.
+- **Instances of `Ring`/`CommRing`** must give `zero`, `one`, `add`, `mul`, `neg` explicitly, for
+  example `add := fun x y => x + y`. Give the proof fields as `fun x y => thm x y` (#5). For a
+  `Prop` class with instance-implicit parameters, write them on the class:
+  `class IsProper {A : Type} [CommRing A] (I : Set A) : Prop`.
+- **Pairs**: `match x with | (a, b) => …` in term mode works. Nested `cases … with | mk` on one
+  line does not.
+- **Counting over finite types**: use `FiniteGroup.card` (classical count), `card_congr`,
+  `card_split`, `card_perm`, `card_map`. Use `GroupOrder`'s `card_mem`, `card_eq_count`, `rangeL`,
+  `idx`, and `GroupAction`'s `sumOver`, `double_count`, `indic`.
+- **Upgrading Lee**: `cargo install lee`, then rerun `doc/repro/*.lee`.
