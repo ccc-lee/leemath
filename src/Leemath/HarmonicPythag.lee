@@ -1,0 +1,802 @@
+/-! # Leemath.HarmonicPythag
+
+Harmonic numbers and Pythagorean triples, on top of `NumberTheory`.
+
+- **`Hₙ` is not an integer for `n ≥ 2`** (`harmonic_not_integer`): a 2-adic argument. Take
+  `2ᵗ ≤ n < 2ᵗ⁺¹` and multiply by `D = 2ᵗ · (product of the odd numbers ≤ n)`: in
+  `D·Hₙ = Σₖ D/k` only the term `k = 2ᵗ` is odd, so `D·Hₙ` is odd; but `t ≥ 1` makes `D` even, so
+  if `Hₙ` were an integer `D·Hₙ` would be even.
+- **Classification of primitive Pythagorean triples** (`primitive_pythag_iff`): `a` odd, `b`
+  even, `gcd(a, b) = 1`, `a² + b² = c²` iff there are coprime `m > n ≥ 1` of opposite parity with
+  `a = m² − n²`, `b = 2mn`, `c = m² + n²`. The key lemma is "a product of two coprime numbers is
+  a square ⇒ each is a square" (`isSquare_of_coprime_mul`, by descent on prime factors), applied
+  to `((c+a)/2)·((c−a)/2) = (b/2)²`.
+- **All Pythagorean triples** (`pythag_classification`): every positive solution is a multiple of
+  a primitive one (the legs possibly swapped).
+
+Differences from lean-minilib: Lee's core has no `Nat.log2`, so `log2` is defined here (with
+`pow_log2_le`, `lt_pow_succ_log2`, `one_le_log2`); `oddProd` uses `NumberTheory3`'s `prodSel`
+with the `Prop` selector `k % 2 = 1` (lean-minilib: the `Bool` selector `k % 2 == 1`), so it and
+`harmDenom` are `noncomputable`.
+-/
+import Leemath.NumberTheory3
+import Leemath.Perfect
+import Std.Rat
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-! ## Casts into `Rat` -/
+
+theorem rat_natCast_int (n : Nat) : ((n : Nat) : Rat) = (((n : Nat) : Int) : Rat) := rfl
+
+theorem rat_intCast_inj {x y : Int} (h : (x : Rat) = (y : Rat)) : x = y unfolding Rat.ofInt := by
+  have := congrArg Rat.num h
+  exact this
+
+theorem rat_natCast_inj {a b : Nat} (h : (a : Rat) = (b : Rat)) : a = b := by
+  rw [rat_natCast_int a, rat_natCast_int b] at h
+  exact Int.natCast_inj (rat_intCast_inj h)
+
+theorem rat_natCast_add (a b : Nat) : ((a + b : Nat) : Rat) = (a : Rat) + (b : Rat) := by
+  rw [rat_natCast_int (a + b), rat_natCast_int a, rat_natCast_int b, Int.natCast_add,
+    Rat.intCast_add]
+
+theorem rat_natCast_mul (a b : Nat) : ((a * b : Nat) : Rat) = (a : Rat) * (b : Rat) := by
+  rw [rat_natCast_int (a * b), rat_natCast_int a, rat_natCast_int b, Int.natCast_mul,
+    Rat.intCast_mul]
+
+theorem rat_natCast_zero : ((0 : Nat) : Rat) = 0 := rfl
+
+/-! ## Harmonic numbers are not integers -/
+
+/-- The **harmonic number** `Hₙ = 1 + 1/2 + ⋯ + 1/n` (a rational). -/
+def harmonic : Nat → Rat
+  | 0 => 0
+  | n + 1 => harmonic n + ((n + 1 : Nat) : Rat)⁻¹
+
+theorem harmonic_zero : harmonic 0 = 0 unfolding harmonic := rfl
+
+theorem harmonic_succ (n : Nat) : harmonic (n + 1) = harmonic n + ((n + 1 : Nat) : Rat)⁻¹
+    unfolding harmonic := rfl
+
+/-- The finite sum `Σ_{k < n} f k`. -/
+def sumToN (f : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => sumToN f n + f n
+
+theorem sumToN_zero (f : Nat → Nat) : sumToN f 0 = 0 unfolding sumToN := rfl
+
+theorem sumToN_succ (f : Nat → Nat) (n : Nat) : sumToN f (n + 1) = sumToN f n + f n
+    unfolding sumToN := rfl
+
+theorem sumTo_mod_two {f g : Nat → Nat} :
+    {n : Nat} → (∀ k, k < n → f k % 2 = g k % 2) → sumToN f n % 2 = sumToN g n % 2
+  | 0, _ => by rw [sumToN_zero, sumToN_zero]
+  | n + 1, h => by
+    have ih : sumToN f n % 2 = sumToN g n % 2 := sumTo_mod_two (fun k hk => h k (by omega))
+    have hn := h n (by omega)
+    rw [sumToN_succ, sumToN_succ]
+    omega
+
+theorem sumTo_eq_zero {f : Nat → Nat} : {n : Nat} → (∀ k, k < n → f k = 0) → sumToN f n = 0
+  | 0, _ => by rw [sumToN_zero]
+  | n + 1, h => by
+    have ih : sumToN f n = 0 := sumTo_eq_zero (fun k hk => h k (by omega))
+    rw [sumToN_succ, ih, h n (by omega)]
+
+/-- An indicator sums to one: `a < n` ⇒ `Σ_{k < n} [k = a] = 1`. -/
+theorem sumTo_indicator {a : Nat} :
+    {n : Nat} → a < n → sumToN (fun k => if k = a then 1 else 0) n = 1
+  | 0, h => absurd h (by omega)
+  | n + 1, h => by
+    rw [sumToN_succ]
+    show sumToN (fun k => if k = a then 1 else 0) n + (if n = a then 1 else 0) = 1
+    cases _root_.Nat.lt_or_ge a n with
+    | inl hlt =>
+      rw [sumTo_indicator hlt, if_neg (show ¬n = a by omega)]
+    | inr hge =>
+      have hz : sumToN (fun k => if k = a then 1 else 0) n = 0 :=
+        sumTo_eq_zero (fun k hk => if_neg (show ¬k = a by omega))
+      rw [hz, if_pos (show n = a by omega)]
+
+/-- The product of the odd numbers `≤ n`. -/
+noncomputable def oddProd (n : Nat) : Nat := prodSel (fun k => k % 2 = 1) (n + 1)
+
+theorem oddProd_eq (n : Nat) : oddProd n = prodSel (fun k => k % 2 = 1) (n + 1)
+    unfolding oddProd := rfl
+
+/-- A product of odd numbers is odd. -/
+theorem oddProd_odd (n : Nat) : oddProd n % 2 = 1 := by
+  have h : ∀ N : Nat, prodSel (fun k => k % 2 = 1) N % 2 = 1 := by
+    intro N
+    induction N with
+    | zero =>
+      rw [prodSel_zero]
+    | succ N ih =>
+      show prodSel (fun k => k % 2 = 1) (N + 1) % 2 = 1
+      by_cases hN : N % 2 = 1
+      · rw [prodSel_succ_pos (s := fun k => k % 2 = 1) hN, mul_mod, hN, ih]
+        try decide
+      · rw [prodSel_succ_neg (s := fun k => k % 2 = 1) hN]
+        exact ih
+  rw [oddProd_eq]
+  exact h (n + 1)
+
+/-- An odd `u ≤ n` divides `oddProd n`. -/
+theorem dvd_oddProd {u n : Nat} (hu : u % 2 = 1) (hun : u ≤ n) : u ∣ oddProd n := by
+  have h : prodSel (fun k => k % 2 = 1) (n + 1)
+      = u * prodSel (eraseSel (fun k => k % 2 = 1) u) (n + 1) :=
+    prodSel_erase (s := fun k => k % 2 = 1) (a := u) hu (show u < n + 1 by omega)
+  rw [oddProd_eq]
+  exact dvd_intro _ h
+
+/-- Every positive integer is a power of 2 times an odd number. -/
+theorem exists_odd_factor : ∀ k : Nat, 1 ≤ k → ∃ s u : Nat, k = 2 ^ s * u ∧ u % 2 = 1 := by
+  apply Nat.strong_induction
+  intro k ih hk
+  cases _root_.Nat.mod_two_eq k with
+  | inl hpar =>
+    -- `k` even: `k = 2·(k/2)`, use the hypothesis for `k/2`
+    have hk2 : k = 2 * (k / 2) := by omega
+    obtain ⟨s, u, hu, huodd⟩ := ih (k / 2) (by omega) (by omega)
+    refine ⟨s + 1, u, ?_, huodd⟩
+    rw [hk2, hu, _root_.Nat.pow_succ]
+    ring
+  | inr hpar =>
+    exact ⟨0, k, by rw [_root_.Nat.pow_zero, _root_.Nat.one_mul], hpar⟩
+
+/-- `⌊log₂ n⌋` (`log2 0 = log2 1 = 0`), as Lean's `Nat.log2`. -/
+def log2 (n : Nat) : Nat := if h : n < 2 then 0 else log2 (n / 2) + 1
+termination_by n
+decreasing_by omega
+
+theorem log2_of_lt {n : Nat} (h : n < 2) : log2 n = 0 := by
+  rw [log2.eq_def, dif_pos h]
+
+theorem log2_of_ge {n : Nat} (h : 2 ≤ n) : log2 n = log2 (n / 2) + 1 := by
+  rw [log2.eq_def, dif_neg (show ¬n < 2 by omega)]
+
+/-- `2^(log₂ n) ≤ n < 2^(log₂ n + 1)` for `n ≠ 0`. -/
+theorem log2_spec : ∀ n : Nat, n ≠ 0 → 2 ^ log2 n ≤ n ∧ n < 2 ^ (log2 n + 1) := by
+  apply Nat.strong_induction
+  intro n ih hn
+  by_cases h2 : n < 2
+  · rw [log2_of_lt h2, _root_.Nat.pow_zero, _root_.Nat.pow_succ, _root_.Nat.pow_zero]
+    omega
+  · rw [log2_of_ge (show 2 ≤ n by omega)]
+    have h := ih (n / 2) (by omega) (by omega)
+    have e1 : 2 ^ (log2 (n / 2) + 1) = 2 ^ log2 (n / 2) * 2 := _root_.Nat.pow_succ _ _
+    have e2 : 2 ^ (log2 (n / 2) + 1 + 1) = 2 ^ log2 (n / 2) * 2 * 2 := by
+      rw [_root_.Nat.pow_succ, _root_.Nat.pow_succ]
+    rw [e1] at h
+    rw [e2, e1]
+    generalize 2 ^ log2 (n / 2) = P at h ⊢
+    omega
+
+theorem pow_log2_le {n : Nat} (hn : n ≠ 0) : 2 ^ log2 n ≤ n := (log2_spec n hn).left
+
+theorem lt_pow_succ_log2 (n : Nat) : n < 2 ^ (log2 n + 1) := by
+  by_cases h0 : n = 0
+  · rw [h0]
+    exact two_pow_pos _
+  · exact (log2_spec n h0).right
+
+theorem one_le_log2 {n : Nat} (hn : 2 ≤ n) : 1 ≤ log2 n := by
+  rw [log2_of_ge hn]
+  omega
+
+theorem pow_le_pow_two {m n : Nat} (h : m ≤ n) : 2 ^ m ≤ 2 ^ n :=
+  le_of_dvd (two_pow_pos n) (pow_dvd_pow 2 h)
+
+/-- The common denominator `Dₙ = 2^(log₂ n) · oddProd n`. -/
+noncomputable def harmDenom (n : Nat) : Nat := 2 ^ log2 n * oddProd n
+
+theorem harmDenom_eq (n : Nat) : harmDenom n = 2 ^ log2 n * oddProd n unfolding harmDenom := rfl
+
+/-- The `2`-part of a `k ≤ n` is at most `2^(log₂ n)` and its odd part at most `n`. -/
+theorem odd_factor_bounds {n s u : Nat} (hu : u % 2 = 1) (hkn : 2 ^ s * u ≤ n) :
+    s ≤ log2 n ∧ u ≤ n := by
+  have hP := two_pow_pos s
+  have h1 : 2 ^ s * 1 ≤ 2 ^ s * u := _root_.Nat.mul_le_mul_left (2 ^ s) (show 1 ≤ u by omega)
+  have h2 : 1 * u ≤ 2 ^ s * u := _root_.Nat.mul_le_mul_right u (show 1 ≤ 2 ^ s by omega)
+  rw [_root_.Nat.mul_one] at h1
+  rw [_root_.Nat.one_mul] at h2
+  constructor
+  · apply _root_.Nat.le_of_not_lt
+    intro hlt
+    have h3 := pow_le_pow_two (show log2 n + 1 ≤ s by omega)
+    have h4 := lt_pow_succ_log2 n
+    omega
+  · omega
+
+/-- `1 ≤ k ≤ n` ⇒ `k ∣ Dₙ` (`Dₙ` is a common multiple of `1, …, n`). -/
+theorem dvd_harmDenom {k n : Nat} (hk : 1 ≤ k) (hkn : k ≤ n) : k ∣ harmDenom n := by
+  obtain ⟨s, u, hku, huodd⟩ := exists_odd_factor k hk
+  rw [hku] at hkn ⊢
+  obtain ⟨hst, hu_le⟩ := odd_factor_bounds huodd hkn
+  rw [harmDenom_eq]
+  exact dvd_mul_mul (pow_dvd_pow 2 hst) (dvd_oddProd huodd hu_le)
+
+/-- The parity of `Dₙ / k`: only the term `k = 2^(log₂ n)` is odd. -/
+theorem harmDenom_div_mod_two {k n : Nat} (hk : 1 ≤ k) (hkn : k ≤ n) :
+    (harmDenom n / k) % 2 = if k = 2 ^ log2 n then 1 else 0 := by
+  by_cases heq : k = 2 ^ log2 n
+  · rw [if_pos heq, heq, harmDenom_eq, mul_div_cancel_left' _ (two_pow_pos _)]
+    exact oddProd_odd n
+  · rw [if_neg heq]
+    obtain ⟨s, u, hku, huodd⟩ := exists_odd_factor k hk
+    rw [hku] at hkn heq ⊢
+    obtain ⟨hst, hu_le⟩ := odd_factor_bounds huodd hkn
+    -- `s < log₂ n`: for `s = log₂ n`, `u = 1` gives `k = 2^(log₂ n)` and `u ≥ 3` gives `k > n`
+    have hslt : s < log2 n := by
+      cases _root_.Nat.lt_or_ge s (log2 n) with
+      | inl h => exact h
+      | inr hge =>
+        exfalso
+        have hs : s = log2 n := by omega
+        rw [hs] at heq hkn
+        by_cases hu1 : u = 1
+        · rw [hu1, _root_.Nat.mul_one] at heq
+          exact heq rfl
+        · have h1 := _root_.Nat.mul_le_mul_left (2 ^ log2 n) (show 3 ≤ u by omega)
+          have h2 := lt_pow_succ_log2 n
+          rw [_root_.Nat.pow_succ] at h2
+          omega
+    obtain ⟨w, hw⟩ := dvd_iff.mp (dvd_oddProd huodd hu_le)
+    have hd : log2 n = s + (log2 n - s - 1) + 1 := by omega
+    generalize log2 n - s - 1 = d at hd
+    have he : harmDenom n = (2 ^ s * u) * (2 * (2 ^ d * w)) := by
+      rw [harmDenom_eq, hd, hw, _root_.Nat.pow_succ, _root_.Nat.pow_add]
+      ring
+    rw [he, mul_div_cancel_left' _ (_root_.Nat.mul_pos (two_pow_pos s) (show 0 < u by omega))]
+    exact mul_mod_left_self _ 2
+
+/-- `Dₙ · Hₙ = Σ_{k=1}^n Dₙ/k` (an integer sum). -/
+theorem harmDenom_mul_harmonic (n : Nat) :
+    (harmDenom n : Rat) * harmonic n = (sumToN (fun k => harmDenom n / (k + 1)) n : Rat) := by
+  have key : ∀ (D : Nat) (m : Nat), (∀ k, 1 ≤ k → k ≤ m → k ∣ D) →
+      (D : Rat) * harmonic m = (sumToN (fun k => D / (k + 1)) m : Rat) := by
+    intro D m
+    induction m with
+    | zero =>
+      intro _
+      rw [harmonic_zero, sumToN_zero, Rat.mul_zero]
+      try rfl
+    | succ m ih =>
+      intro hD
+      show (D : Rat) * harmonic (m + 1) = (sumToN (fun k => D / (k + 1)) (m + 1) : Rat)
+      obtain ⟨q, hq⟩ := dvd_iff.mp (hD (m + 1) (by omega) (by omega))
+      have hk' : ((m + 1 : Nat) : Rat) ≠ 0 := by
+        intro h
+        rw [← rat_natCast_zero] at h
+        have := rat_natCast_inj h
+        omega
+      have hterm : (D : Rat) * ((m + 1 : Nat) : Rat)⁻¹ = (q : Rat) := by
+        rw [hq, rat_natCast_mul, Rat.mul_comm ((m + 1 : Nat) : Rat) (q : Rat), Rat.mul_assoc,
+          Rat.mul_inv_cancel _ hk', Rat.mul_one]
+      have hdiv : D / (m + 1) = q := by rw [hq, mul_div_cancel_left' q (by omega)]
+      rw [harmonic_succ, Rat.mul_add, ih (fun k hk1 hkm => hD k hk1 (by omega)), hterm,
+        sumToN_succ]
+      show ((sumToN (fun k => D / (k + 1)) m : Nat) : Rat) + (q : Rat)
+        = ((sumToN (fun k => D / (k + 1)) m + D / (m + 1) : Nat) : Rat)
+      rw [hdiv, rat_natCast_add]
+  exact key _ _ (fun k hk hkn => dvd_harmDenom hk hkn)
+
+/-- **`Hₙ` is not an integer for `n ≥ 2`**. -/
+theorem harmonic_not_integer {n : Nat} (hn : 2 ≤ n) : ¬∃ m : Nat, harmonic n = (m : Rat) := by
+  intro hex
+  obtain ⟨m, hm⟩ := hex
+  -- `Dₙ · m = Σ Dₙ/k`: the left side is even, the right side odd
+  have hpow1 : 1 ≤ 2 ^ log2 n := two_pow_pos _
+  have hpown : 2 ^ log2 n ≤ n := pow_log2_le (by omega)
+  have hSodd : sumToN (fun k => harmDenom n / (k + 1)) n % 2 = 1 := by
+    have h : sumToN (fun k => harmDenom n / (k + 1)) n % 2
+        = sumToN (fun k => if k = 2 ^ log2 n - 1 then 1 else 0) n % 2 := by
+      apply sumTo_mod_two
+      intro k hk
+      show harmDenom n / (k + 1) % 2 = (if k = 2 ^ log2 n - 1 then 1 else 0) % 2
+      rw [harmDenom_div_mod_two (k := k + 1) (n := n) (by omega) (by omega)]
+      by_cases he : k + 1 = 2 ^ log2 n
+      · rw [if_pos he, if_pos (show k = 2 ^ log2 n - 1 by omega)]
+      · rw [if_neg he, if_neg (show ¬k = 2 ^ log2 n - 1 by omega)]
+    rw [h, sumTo_indicator (a := 2 ^ log2 n - 1) (by omega)]
+  have hDeven : harmDenom n % 2 = 0 := by
+    have hd : log2 n = (log2 n - 1) + 1 := by
+      have := one_le_log2 hn
+      omega
+    rw [harmDenom_eq, hd, _root_.Nat.pow_succ]
+    have e : 2 ^ (log2 n - 1) * 2 * oddProd n = 2 * (2 ^ (log2 n - 1) * oddProd n) := by ring
+    rw [e]
+    exact mul_mod_left_self _ 2
+  have heq : harmDenom n * m = sumToN (fun k => harmDenom n / (k + 1)) n := by
+    have h := harmDenom_mul_harmonic n
+    rw [hm, ← rat_natCast_mul] at h
+    exact rat_natCast_inj h
+  have h1 : harmDenom n * m % 2 = 0 := by
+    rw [mul_mod, hDeven, _root_.Nat.zero_mul]
+  rw [heq] at h1
+  omega
+
+/-! ## Classification of Pythagorean triples -/
+
+/-- A square has the parity of its root. -/
+theorem sq_mod_two (n : Nat) : (n * n) % 2 = n % 2 := by
+  rw [mul_mod]
+  cases _root_.Nat.mod_two_eq n with
+  | inl h =>
+    rw [h]
+    try decide
+  | inr h =>
+    rw [h]
+    try decide
+
+/-- A square is `0` or `1` mod 4 (existential form). -/
+theorem sq_mod_four (n : Nat) : ∃ k : Nat, n * n = 4 * k ∨ n * n = 4 * k + 1 := by
+  cases _root_.Nat.mod_two_eq n with
+  | inl h =>
+    have hq : n = 2 * (n / 2) := by omega
+    generalize n / 2 = q at hq
+    refine ⟨q * q, Or.inl ?_⟩
+    rw [hq]
+    ring
+  | inr h =>
+    have hq : n = 2 * (n / 2) + 1 := by omega
+    generalize n / 2 = q at hq
+    refine ⟨q * q + q, Or.inr ?_⟩
+    rw [hq]
+    ring
+
+/-- If no prime divides both `x` and `y`, then `gcd(x, y) = 1`. -/
+theorem gcd_eq_one_of_prime_not_dvd {x y : Nat}
+    (h : ∀ p : Nat, Prime p → p ∣ x → ¬p ∣ y) : _root_.Nat.gcd x y = 1 := by
+  apply by_contra
+  intro hne
+  by_cases h0 : _root_.Nat.gcd x y = 0
+  · have hx : x = 0 := by
+      have := gcd_dvd_left x y
+      rw [h0] at this
+      exact eq_zero_of_zero_dvd this
+    have hy : y = 0 := by
+      have := gcd_dvd_right x y
+      rw [h0] at this
+      exact eq_zero_of_zero_dvd this
+    have h2x : 2 ∣ x := by
+      rw [hx]
+      exact dvd_zero 2
+    have h2y : 2 ∣ y := by
+      rw [hy]
+      exact dvd_zero 2
+    exact h 2 prime_two h2x h2y
+  · obtain ⟨p, hp, hpdvd⟩ := exists_prime_dvd (_root_.Nat.gcd x y) (by omega)
+    exact h p hp (dvd_trans hpdvd (gcd_dvd_left x y)) (dvd_trans hpdvd (gcd_dvd_right x y))
+
+theorem dvd_mul_of_dvd_left' {p a : Nat} (h : p ∣ a) (b : Nat) : p ∣ a * b := dvd_mul_of_dvd h b
+
+/-- A prime dividing a square divides the root. -/
+theorem prime_dvd_of_dvd_sq {p x : Nat} (hp : Prime p) (h : p ∣ x * x) : p ∣ x := by
+  cases euclid_lemma hp h with
+  | inl h1 => exact h1
+  | inr h2 => exact h2
+
+/-- A prime does not divide `1`. -/
+theorem prime_not_dvd_one {p : Nat} (hp : Prime p) (h : p ∣ 1) : False := by
+  have := dvd_one h
+  have := hp.two_le
+  omega
+
+/-- **A square product of coprime numbers has square factors** (strong induction on `u`: a prime
+factor of `u` occurs an even number of times). -/
+theorem isSquare_of_coprime_mul :
+    ∀ u v w : Nat, u * v = w * w → _root_.Nat.gcd u v = 1 → ∃ x : Nat, u = x * x := by
+  apply Nat.strong_induction
+  intro u ih v w huv hgcd
+  by_cases hlt : u < 2
+  · by_cases hu0 : u = 0
+    · exact ⟨0, by rw [hu0]⟩
+    · exact ⟨1, by omega⟩
+  · obtain ⟨p, hp, hpu⟩ := exists_prime_dvd u (by omega)
+    obtain ⟨u', hu'⟩ := dvd_iff.mp hpu
+    have hp2 : 2 ≤ p := hp.two_le
+    have hpv : ¬p ∣ v := by
+      intro hpv
+      have h1 : p ∣ _root_.Nat.gcd u v := dvd_gcd hpu hpv
+      rw [hgcd] at h1
+      exact prime_not_dvd_one hp h1
+    have hpw : p ∣ w := by
+      apply prime_dvd_of_dvd_sq hp
+      rw [← huv]
+      exact dvd_mul_of_dvd hpu v
+    obtain ⟨w', hw'⟩ := dvd_iff.mp hpw
+    -- `p·u'·v = p·p·(w'·w')`: cancel `p`, so `u'·v = p·(w'·w')`
+    have h1 : u' * v = p * (w' * w') := by
+      apply mul_left_cancel' (show 0 < p by omega)
+      have e1 : p * (u' * v) = u * v := by
+        rw [hu']
+        ring
+      rw [e1, huv, hw']
+      ring
+    have hpu' : p ∣ u' := by
+      cases euclid_lemma hp (dvd_intro (w' * w') h1) with
+      | inl h2 => exact h2
+      | inr h2 => exact absurd h2 hpv
+    obtain ⟨u'', hu''⟩ := dvd_iff.mp hpu'
+    -- `u''·v = w'·w'`, `gcd(u'', v) = 1`, `u'' < u`
+    have h2 : u'' * v = w' * w' := by
+      apply mul_left_cancel' (show 0 < p by omega)
+      rw [← h1, hu'']
+      ring
+    have hu_eq : u = p * (p * u'') := by rw [hu', hu'']
+    have hgcd2 : _root_.Nat.gcd u'' v = 1 := by
+      apply dvd_one
+      rw [← hgcd]
+      apply dvd_gcd _ (gcd_dvd_right u'' v)
+      apply dvd_trans (gcd_dvd_left u'' v)
+      rw [hu_eq]
+      exact dvd_intro (p * p) (by ring)
+    have hlt' : u'' < u := by
+      have a1 := _root_.Nat.mul_le_mul_right u'' hp2
+      have a2 := _root_.Nat.mul_le_mul_right (p * u'') hp2
+      by_cases h0 : u'' = 0
+      · rw [h0, _root_.Nat.mul_zero] at hu_eq
+        try rw [_root_.Nat.mul_zero] at hu_eq
+        omega
+      · omega
+    obtain ⟨x, hx⟩ := ih u'' hlt' v w' h2 hgcd2
+    exact ⟨p * x, by rw [hu_eq, hx]; ring⟩
+
+/-- A **primitive Pythagorean triple** (odd leg `a`, even leg `b`, `gcd(a, b) = 1`). -/
+def IsPrimitivePythag (a b c : Nat) : Prop :=
+  0 < a ∧ 0 < b ∧ a * a + b * b = c * c ∧ _root_.Nat.gcd a b = 1 ∧ a % 2 = 1 ∧ b % 2 = 0
+
+theorem isPrimitivePythag_def {a b c : Nat} : IsPrimitivePythag a b c ↔
+    (0 < a ∧ 0 < b ∧ a * a + b * b = c * c ∧ _root_.Nat.gcd a b = 1 ∧ a % 2 = 1 ∧ b % 2 = 0)
+    unfolding IsPrimitivePythag := Iff.rfl
+
+/-- `x ≤ y` ⇒ `x² ≤ y²`. -/
+theorem mul_self_le' {x y : Nat} (h : x ≤ y) : x * x ≤ y * y := by
+  have h1 := _root_.Nat.mul_le_mul_left x h
+  have h2 := _root_.Nat.mul_le_mul_right y h
+  omega
+
+/-- `x < y` ⇒ `x² < y²`. -/
+theorem mul_self_lt_mul_self' {x y : Nat} (h : x < y) : x * x < y * y := by
+  have h1 := _root_.Nat.mul_le_mul_left x (show x ≤ y by omega)
+  have h2 := _root_.Nat.mul_lt_mul_of_lt y (show 0 < y by omega) h
+  omega
+
+/-- `x² = y²` ⇒ `x = y`. -/
+theorem mul_self_inj' {x y : Nat} (h : x * x = y * y) : x = y := by
+  cases _root_.Nat.lt_or_ge x y with
+  | inl hlt =>
+    have := mul_self_lt_mul_self' hlt
+    omega
+  | inr hge =>
+    by_cases he : x = y
+    · exact he
+    · have := mul_self_lt_mul_self' (show y < x by omega)
+      omega
+
+/-- **A primitive triple has a parametrization** `a = m² − n²`, `b = 2mn`, `c = m² + n²` with
+`m > n ≥ 1`, `gcd(m, n) = 1` and `m`, `n` of opposite parity. Proof: `((c+a)/2)·((c−a)/2) = (b/2)²`,
+and the two factors are coprime, hence squares. -/
+theorem exists_params_of_primitive {a b c : Nat} (h : IsPrimitivePythag a b c) :
+    ∃ m n : Nat, n < m ∧ 1 ≤ n ∧ _root_.Nat.gcd m n = 1 ∧ m % 2 ≠ n % 2
+      ∧ a = m * m - n * n ∧ b = 2 * m * n ∧ c = m * m + n * n := by
+  obtain ⟨ha, hb, heq, hgcd, haodd, hbeven⟩ := isPrimitivePythag_def.mp h
+  have hcodd : c % 2 = 1 := by
+    have h1 := sq_mod_two a
+    have h2 := sq_mod_two b
+    have h3 := sq_mod_two c
+    omega
+  -- `a = 2A + 1`, `b = 2B`, `c = 2C + 1`
+  have hA : a = 2 * (a / 2) + 1 := by omega
+  have hB : b = 2 * (b / 2) := by omega
+  have hC : c = 2 * (c / 2) + 1 := by omega
+  generalize a / 2 = A at hA
+  generalize b / 2 = B at hB
+  generalize c / 2 = C at hC
+  have hBpos : 0 < B := by omega
+  -- `A < C` since `a < c`
+  have hAC : A < C := by
+    cases _root_.Nat.lt_or_ge A C with
+    | inl hlt => exact hlt
+    | inr hge =>
+      have h1 : c * c ≤ a * a := mul_self_le' (show c ≤ a by omega)
+      have h2 : 0 < b * b := _root_.Nat.mul_pos hb hb
+      omega
+  have hd : C = A + (C - A - 1) + 1 := by omega
+  generalize C - A - 1 = d at hd
+  -- `u = (c+a)/2 = 2A+d+2`, `v = (c−a)/2 = d+1`, `u·v = B²`
+  have hu_ex : ∃ u, u = 2 * A + d + 2 := ⟨_, rfl⟩
+  obtain ⟨u, hu⟩ := hu_ex
+  have hv_ex : ∃ v, v = d + 1 := ⟨_, rfl⟩
+  obtain ⟨v, hv⟩ := hv_ex
+  have huv : u * v = B * B := by
+    have e1 : c * c = a * a + 4 * (u * v) := by
+      rw [hC, hd, hA, hu, hv]
+      ring
+    have e2 : b * b = 4 * (B * B) := by
+      rw [hB]
+      ring
+    omega
+  have hsum : u + v = c := by omega
+  have hdiff : u - v = a := by omega
+  have hgcd_uv : _root_.Nat.gcd u v = 1 := by
+    apply gcd_eq_one_of_prime_not_dvd
+    intro p hp hpu hpv
+    -- `p ∣ u + v = c` and `p ∣ u − v = a`, so `p ∣ b²`, `p ∣ b`, against `gcd(a, b) = 1`
+    have hpc : p ∣ c := by
+      rw [← hsum]
+      exact dvd_add hpu hpv
+    have hpa : p ∣ a := by
+      rw [← hdiff]
+      exact dvd_sub hpu hpv
+    have hpb : p ∣ b := by
+      apply prime_dvd_of_dvd_sq hp
+      have e : b * b = c * c - a * a := by omega
+      rw [e]
+      exact dvd_sub (dvd_mul_of_dvd_left' hpc c) (dvd_mul_of_dvd_left' hpa a)
+    have h1 : p ∣ _root_.Nat.gcd a b := dvd_gcd hpa hpb
+    rw [hgcd] at h1
+    exact prime_not_dvd_one hp h1
+  obtain ⟨m, hm⟩ := isSquare_of_coprime_mul u v B huv hgcd_uv
+  obtain ⟨n, hn⟩ := isSquare_of_coprime_mul v u B (by rw [_root_.Nat.mul_comm]; exact huv)
+    (by rw [gcd_comm]; exact hgcd_uv)
+  have hmn : n < m := by
+    cases _root_.Nat.lt_or_ge n m with
+    | inl hlt => exact hlt
+    | inr hge =>
+      have h1 : m * m ≤ n * n := mul_self_le' hge
+      omega
+  have hn1 : 1 ≤ n := by
+    by_cases h0 : n = 0
+    · rw [h0] at hn
+      omega
+    · omega
+  have hgcd_mn : _root_.Nat.gcd m n = 1 := by
+    apply gcd_eq_one_of_prime_not_dvd
+    intro p hp hpm hpn
+    have hpu : p ∣ u := by
+      rw [hm]
+      exact dvd_mul_of_dvd_left' hpm m
+    have hpv : p ∣ v := by
+      rw [hn]
+      exact dvd_mul_of_dvd_left' hpn n
+    have h1 : p ∣ _root_.Nat.gcd u v := dvd_gcd hpu hpv
+    rw [hgcd_uv] at h1
+    exact prime_not_dvd_one hp h1
+  have hpar : m % 2 ≠ n % 2 := by
+    intro hpar
+    -- `a = u − v` is odd, but `u ≡ m`, `v ≡ n (mod 2)` and `m ≡ n`
+    have h1 := sq_mod_two m
+    have h2 := sq_mod_two n
+    omega
+  refine ⟨m, n, hmn, hn1, hgcd_mn, hpar, by omega, ?_, by omega⟩
+  -- `b = 2B = 2mn` (`B² = u·v = (mn)²`)
+  have hBmn : B = m * n := by
+    apply mul_self_inj'
+    rw [← huv, hm, hn]
+    ring
+  rw [hB, hBmn]
+  ring
+
+/-- **The parametrization gives a primitive triple** (direct check). -/
+theorem primitive_of_params {a b c : Nat}
+    (h : ∃ m n : Nat, n < m ∧ 1 ≤ n ∧ _root_.Nat.gcd m n = 1 ∧ m % 2 ≠ n % 2
+      ∧ a = m * m - n * n ∧ b = 2 * m * n ∧ c = m * m + n * n) :
+    IsPrimitivePythag a b c := by
+  obtain ⟨m, n, hmn, hn1, hgcd, hpar, ha, hb, hc⟩ := h
+  have hsq : n * n < m * m := mul_self_lt_mul_self' hmn
+  have h1 := sq_mod_two m
+  have h2 := sq_mod_two n
+  have haodd : a % 2 = 1 := by omega
+  have hbeven : b % 2 = 0 := by
+    rw [hb, _root_.Nat.mul_assoc]
+    exact mul_mod_left_self _ 2
+  have hapos : 0 < a := by omega
+  have hbpos : 0 < b := by
+    rw [hb]
+    exact _root_.Nat.mul_pos (_root_.Nat.mul_pos (by omega) (by omega)) (by omega)
+  have heq : a * a + b * b = c * c := by
+    have hD : m * m = n * n + a := by omega
+    have e1 : b * b = 4 * ((m * m) * (n * n)) := by
+      rw [hb]
+      ring
+    rw [e1, hc, hD]
+    ring
+  refine isPrimitivePythag_def.mpr ⟨hapos, hbpos, heq, ?_, haodd, hbeven⟩
+  apply gcd_eq_one_of_prime_not_dvd
+  intro p hp hpa hpb
+  have hp2 : p ≠ 2 := by
+    intro e
+    rw [e] at hpa
+    have := mod_eq_zero_of_dvd hpa
+    omega
+  have hpc : p ∣ c := by
+    apply prime_dvd_of_dvd_sq hp
+    rw [← heq]
+    exact dvd_add (dvd_mul_of_dvd_left' hpa a) (dvd_mul_of_dvd_left' hpb b)
+  -- `p ∣ c + a = 2m²` and `p ∣ c − a = 2n²`, so `p ∣ m` and `p ∣ n`
+  have hodd2 : ∀ x : Nat, p ∣ 2 * (x * x) → p ∣ x := by
+    intro x hx
+    cases euclid_lemma hp hx with
+    | inl h3 =>
+      cases prime_two.eq_one_or_self h3 with
+      | inl h4 =>
+        have := hp.two_le
+        omega
+      | inr h4 => exact absurd h4 hp2
+    | inr h3 => exact prime_dvd_of_dvd_sq hp h3
+  have hpm : p ∣ m := by
+    apply hodd2
+    have e : c + a = 2 * (m * m) := by omega
+    rw [← e]
+    exact dvd_add hpc hpa
+  have hpn : p ∣ n := by
+    apply hodd2
+    have e : c - a = 2 * (n * n) := by omega
+    rw [← e]
+    exact dvd_sub hpc hpa
+  have h3 : p ∣ _root_.Nat.gcd m n := dvd_gcd hpm hpn
+  rw [hgcd] at h3
+  exact prime_not_dvd_one hp h3
+
+/-- **Classification of primitive Pythagorean triples** (both directions). -/
+theorem primitive_pythag_iff {a b c : Nat} :
+    IsPrimitivePythag a b c ↔
+      ∃ m n : Nat, n < m ∧ 1 ≤ n ∧ _root_.Nat.gcd m n = 1 ∧ m % 2 ≠ n % 2
+        ∧ a = m * m - n * n ∧ b = 2 * m * n ∧ c = m * m + n * n :=
+  ⟨exists_params_of_primitive, primitive_of_params⟩
+
+/-- `d² ∣ c²` ⇒ `d ∣ c` (strong induction on `d`, descent on a prime factor). -/
+theorem dvd_of_sq_dvd_sq : ∀ d c : Nat, d * d ∣ c * c → d ∣ c := by
+  apply Nat.strong_induction
+  intro d ih c h
+  by_cases hlt : d < 2
+  · by_cases hd0 : d = 0
+    · rw [hd0, _root_.Nat.mul_zero] at h
+      have hcc := eq_zero_of_zero_dvd h
+      have hc : c = 0 := by
+        by_cases hc0 : c = 0
+        · exact hc0
+        · have := _root_.Nat.mul_pos (show 0 < c by omega) (show 0 < c by omega)
+          omega
+      rw [hd0, hc]
+      exact dvd_zero 0
+    · have hd1 : d = 1 := by omega
+      rw [hd1]
+      exact one_dvd c
+  · obtain ⟨p, hp, hpd⟩ := exists_prime_dvd d (by omega)
+    obtain ⟨d', hd'⟩ := dvd_iff.mp hpd
+    have hp2 : 2 ≤ p := hp.two_le
+    have hpc : p ∣ c := by
+      apply prime_dvd_of_dvd_sq hp
+      apply dvd_trans _ h
+      rw [hd']
+      exact dvd_intro (d' * (p * d')) (by ring)
+    obtain ⟨c', hc'⟩ := dvd_iff.mp hpc
+    obtain ⟨k, hk⟩ := dvd_iff.mp h
+    have h' : d' * d' ∣ c' * c' := by
+      apply dvd_intro k
+      apply mul_left_cancel' (_root_.Nat.mul_pos (show 0 < p by omega) (show 0 < p by omega))
+      have hL : (p * p) * (c' * c') = c * c := by
+        rw [hc']
+        ring
+      have hR : (p * p) * (d' * d' * k) = d * d * k := by
+        rw [hd']
+        ring
+      rw [hL, hR]
+      exact hk
+    have hd'pos : 0 < d' := by
+      by_cases h0 : d' = 0
+      · rw [h0, _root_.Nat.mul_zero] at hd'
+        omega
+      · omega
+    have hlt' : d' < d := by
+      have := _root_.Nat.mul_le_mul_right d' hp2
+      omega
+    have ht := ih d' hlt' c' h'
+    rw [hd', hc']
+    exact dvd_mul_mul (dvd_refl p) ht
+
+/-- **Classification of all Pythagorean triples**: every positive solution of `a² + b² = c²` is
+`d` times a primitive one (the legs possibly swapped): `{a, b} = {d(m² − n²), d(2mn)}`,
+`c = d(m² + n²)` with `m > n ≥ 1`, `gcd(m, n) = 1` and `m`, `n` of opposite parity. -/
+theorem pythag_classification {a b c : Nat} (ha : 0 < a) (hb : 0 < b)
+    (heq : a * a + b * b = c * c) :
+    ∃ d m n : Nat, 1 ≤ d ∧ n < m ∧ 1 ≤ n ∧ _root_.Nat.gcd m n = 1 ∧ m % 2 ≠ n % 2
+      ∧ ((a = d * (m * m - n * n) ∧ b = d * (2 * m * n))
+        ∨ (a = d * (2 * m * n) ∧ b = d * (m * m - n * n)))
+      ∧ c = d * (m * m + n * n) := by
+  -- divide by `d = gcd(a, b)` to reduce to the primitive case
+  have hdpos : 0 < _root_.Nat.gcd a b := _root_.Nat.gcd_pos_of_right a hb
+  obtain ⟨a', ha'⟩ := dvd_iff.mp (gcd_dvd_left a b)
+  obtain ⟨b', hb'⟩ := dvd_iff.mp (gcd_dvd_right a b)
+  generalize hgd : _root_.Nat.gcd a b = g at hdpos ha' hb'
+  have hgcd' : _root_.Nat.gcd a' b' = 1 := by
+    have h := _root_.Nat.gcd_div_gcd a b hb
+    rw [hgd] at h
+    have h1 : a / g = a' := by rw [ha', mul_div_cancel_left' a' hdpos]
+    have h2 : b / g = b' := by rw [hb', mul_div_cancel_left' b' hdpos]
+    rw [h1, h2] at h
+    exact h
+  have ha'pos : 0 < a' := by
+    by_cases h0 : a' = 0
+    · rw [h0, _root_.Nat.mul_zero] at ha'
+      omega
+    · omega
+  have hb'pos : 0 < b' := by
+    by_cases h0 : b' = 0
+    · rw [h0, _root_.Nat.mul_zero] at hb'
+      omega
+    · omega
+  -- `g ∣ c`; write `c = g·c'`, so `a'² + b'² = c'²`
+  have hdc : g ∣ c := by
+    apply dvd_of_sq_dvd_sq
+    apply dvd_intro (a' * a' + b' * b')
+    rw [← heq, ha', hb']
+    ring
+  obtain ⟨c', hc'⟩ := dvd_iff.mp hdc
+  have heq' : a' * a' + b' * b' = c' * c' := by
+    apply mul_left_cancel' (_root_.Nat.mul_pos hdpos hdpos)
+    have hL : (g * g) * (a' * a' + b' * b') = a * a + b * b := by
+      rw [ha', hb']
+      ring
+    have hR : (g * g) * (c' * c') = c * c := by
+      rw [hc']
+      ring
+    rw [hL, hR]
+    exact heq
+  -- `a'`, `b'` have opposite parity: not both even (coprime), not both odd (mod 4)
+  have hnot_even : ¬(a' % 2 = 0 ∧ b' % 2 = 0) := by
+    intro hh
+    have h2 : 2 ∣ _root_.Nat.gcd a' b' :=
+      dvd_gcd (dvd_of_mod_eq_zero hh.left) (dvd_of_mod_eq_zero hh.right)
+    rw [hgcd'] at h2
+    have := dvd_one h2
+    omega
+  have hnot_odd : ¬(a' % 2 = 1 ∧ b' % 2 = 1) := by
+    intro hh
+    obtain ⟨ka, hka⟩ := sq_mod_four a'
+    obtain ⟨kb, hkb⟩ := sq_mod_four b'
+    obtain ⟨kc, hkc⟩ := sq_mod_four c'
+    have hsa := sq_mod_two a'
+    have hsb := sq_mod_two b'
+    omega
+  cases _root_.Nat.mod_two_eq a' with
+  | inl ha_even =>
+    -- `a'` even, `b'` odd: swap the legs
+    have hb_odd : b' % 2 = 1 := by
+      cases _root_.Nat.mod_two_eq b' with
+      | inl h => exact absurd ⟨ha_even, h⟩ hnot_even
+      | inr h => exact h
+    have hprim : IsPrimitivePythag b' a' c' := by
+      apply isPrimitivePythag_def.mpr
+      refine ⟨hb'pos, ha'pos, by rw [_root_.Nat.add_comm]; exact heq', ?_, hb_odd, ha_even⟩
+      rw [gcd_comm]
+      exact hgcd'
+    obtain ⟨m, n, hmn, hn1, hgcd_mn, hpar, hb_eq, ha_eq, hc_eq⟩ := primitive_pythag_iff.mp hprim
+    refine ⟨g, m, n, hdpos, hmn, hn1, hgcd_mn, hpar, Or.inr ⟨?_, ?_⟩, ?_⟩
+    · rw [ha', ha_eq]
+    · rw [hb', hb_eq]
+    · rw [hc', hc_eq]
+  | inr ha_odd =>
+    have hb_even : b' % 2 = 0 := by
+      cases _root_.Nat.mod_two_eq b' with
+      | inl h => exact h
+      | inr h => exact absurd ⟨ha_odd, h⟩ hnot_odd
+    have hprim : IsPrimitivePythag a' b' c' :=
+      isPrimitivePythag_def.mpr ⟨ha'pos, hb'pos, heq', hgcd', ha_odd, hb_even⟩
+    obtain ⟨m, n, hmn, hn1, hgcd_mn, hpar, ha_eq, hb_eq, hc_eq⟩ := primitive_pythag_iff.mp hprim
+    refine ⟨g, m, n, hdpos, hmn, hn1, hgcd_mn, hpar, Or.inl ⟨?_, ?_⟩, ?_⟩
+    · rw [ha', ha_eq]
+    · rw [hb', hb_eq]
+    · rw [hc', hc_eq]
+
+end NumberTheory
+
+end Leemath

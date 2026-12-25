@@ -1,0 +1,78 @@
+import Leemath.Perfect
+import Leemath.MobiusInversion
+import Leemath.HarmonicPythag
+
+open Leemath.NumberTheory
+
+-- Euclid: 2^(k+1) - 1 prime ⇒ 2^k (2^(k+1) - 1) is perfect
+example (k : Nat) (hq : Prime (2 ^ (k + 1) - 1)) :
+    sigma (2 ^ k * (2 ^ (k + 1) - 1)) = 2 * (2 ^ k * (2 ^ (k + 1) - 1)) := euclid_perfect hq
+
+example {n d : Nat} (hn : 0 < n) : d ∈ divisors n ↔ d ∣ n := mem_divisors hn
+
+-- Möbius: Σ_{d∣n} μ(d) = [n = 1], μ(p) = -1, and both inversion formulas
+example (n : Nat) : divSum mobius n = if n = 1 then 1 else 0 := divSum_mobius n
+
+example {p : Nat} (hp : Prime p) : mobius p = -1 := mobius_prime hp
+
+example (e p : Nat) (hp : Prime p) : mobius (p * e) = if p ∣ e then 0 else -mobius e :=
+  mobius_mul_prime e p hp
+
+example (f : Nat → Int) {n : Nat} (hn : 0 < n) :
+    divSum (fun d => mobius d * divSum f (n / d)) n = f n := mobius_inversion hn
+
+example (f g : Nat → Int) (h : ∀ n, g n = divSum (fun d => mobius d * f (n / d)) n) {n : Nat}
+    (hn : 0 < n) : divSum g n = f n := mobius_inversion' h hn
+
+-- Euler's φ: multiplicative, Σ_{d∣n} φ(d) = n, φ(n) = Σ_{d∣n} μ(d)·(n/d)
+example {m n : Nat} (hm : 0 < m) (hn : 0 < n) (h : Nat.gcd m n = 1) :
+    totient (m * n) = totient m * totient n := totient_mul hm hn h
+
+example {n : Nat} (hn : 0 < n) : ((divisors n).map totient).sum = n := sum_totient_divisors hn
+
+example {n : Nat} (hn : 0 < n) :
+    (totient n : Int) = divSum (fun d => mobius d * ((n / d : Nat) : Int)) n :=
+  totient_eq_divSum_mobius hn
+
+-- Hₙ is not an integer for n ≥ 2
+example {n : Nat} (hn : 2 ≤ n) : ¬∃ m : Nat, harmonic n = (m : Rat) := harmonic_not_integer hn
+
+-- Pythagorean triples
+example : IsPrimitivePythag 3 4 5 :=
+  primitive_of_params ⟨2, 1, by decide, by decide, Leemath.Nat.gcd_one_right 2, by decide,
+    by decide, by decide, by decide⟩
+
+example {a b c : Nat} (h : IsPrimitivePythag a b c) :
+    ∃ m n : Nat, n < m ∧ 1 ≤ n ∧ Nat.gcd m n = 1 ∧ m % 2 ≠ n % 2
+      ∧ a = m * m - n * n ∧ b = 2 * m * n ∧ c = m * m + n * n := primitive_pythag_iff.mp h
+
+example {a b c : Nat} (ha : 0 < a) (hb : 0 < b) (heq : a * a + b * b = c * c) :
+    ∃ d m n : Nat, 1 ≤ d ∧ n < m ∧ 1 ≤ n ∧ Nat.gcd m n = 1 ∧ m % 2 ≠ n % 2
+      ∧ ((a = d * (m * m - n * n) ∧ b = d * (2 * m * n))
+        ∨ (a = d * (2 * m * n) ∧ b = d * (m * m - n * n)))
+      ∧ c = d * (m * m + n * n) := pythag_classification ha hb heq
+
+example (d c : Nat) (h : d * d ∣ c * c) : d ∣ c := dvd_of_sq_dvd_sq d c h
+
+#eval divisors 12
+-- expect: [12, 6, 4, 3, 2, 1]
+#eval (sigma 6, sigma 28, sigma 496, sigma 12)
+-- expect: (12, 56, 992, 28)
+#eval (List.range 13).map mobius
+-- expect: [0, 1, -1, -1, 0, -1, 1, -1, 0, 0, 1, -1, 0]
+#eval (List.range 13).map (fun n => divSum mobius n)
+-- expect: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+#eval (List.range 13).map totient
+-- expect: [0, 1, 1, 2, 2, 4, 2, 6, 4, 6, 4, 10, 4]
+#eval ((divisors 36).map totient).sum
+-- expect: 36
+#eval (totient 36, divSum (fun d => mobius d * ((36 / d : Nat) : Int)) 36)
+-- expect: (12, 12)
+#eval (totient 15, totient 3 * totient 5)
+-- expect: (8, 8)
+#eval (leastFac 91, leastFac 97, leastFac 1001)
+-- expect: (7, 97, 7)
+#eval (log2 1, log2 8, log2 100)
+-- expect: (0, 3, 6)
+#eval ((harmonic 4).num, (harmonic 4).den, (harmonic 6).num, (harmonic 6).den)
+-- expect: (25, 12, 49, 20)

@@ -1,0 +1,1414 @@
+/-! # Leemath.MobiusInversion
+
+**Multiplicativity of Euler's φ**, **`Σ_{d∣n} φ(d) = n`**, and the **Möbius function with Möbius
+inversion**. Builds on `Perfect` (`divisors`) and `NumberTheory3` (`totient`).
+
+- `divSum f n = Σ_{d∣n} f(d)` for integer-valued arithmetic functions.
+- **`totient_mul`**: `gcd(m, n) = 1` ⇒ `φ(mn) = φ(m)·φ(n)` (the Chinese remainder theorem gives a
+  bijection between `coprimeList (mn)` and `coprimeList m × coprimeList n`).
+- **`sum_totient_divisors`**: `Σ_{d∣n} φ(d) = n` (sort `[0, n)` by `gcd(k, n)`).
+- `mobius μ`: recursion on the least prime factor; `μ(1) = 1`, `μ(p) = -1`, `p ∣ e` ⇒ `μ(pe) = 0`,
+  `p ∤ e` ⇒ `μ(pe) = -μ(e)` (`mobius_mul_prime`).
+- **`divSum_mobius`**: `Σ_{d∣n} μ(d) = [n = 1]`.
+- **`mobius_inversion`**: `Σ_{d∣n} μ(d)·(Σ_{e∣n/d} f(e)) = f(n)`; **`mobius_inversion'`**: the
+  other direction. Corollary **`totient_eq_divSum_mobius`**: `φ(n) = Σ_{d∣n} μ(d)·(n/d)`.
+
+Differences from lean-minilib: Lee's `List.sum` is only for `Nat`, so integer sums are `sumZL`;
+`Nodup` and `Perm` are `Leemath.ListPerm`'s (counting permutations, so the list lemmas ask for
+`DecidableEq`), and `perm_sum`/`sum_map_reindex` are stated for `sumZL` (and `perm_sum` with a map
+applied to both lists). `List.range n` is `rangeN n` (`n − 1, …, 0`), and `coprimeList n` is
+`NumberTheory3`'s `coprimeL n n`.
+-/
+import Leemath.Perfect
+import Leemath.NumberTheory3
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat Leemath.ListPerm
+
+/-! ## Small list lemmas (permutations, reindexing, partitions) -/
+
+/-- The sum of a list of integers. -/
+def sumZL : List Int → Int
+  | [] => 0
+  | a :: l => a + sumZL l
+
+theorem sumZL_nil : sumZL [] = 0 unfolding sumZL := rfl
+
+theorem sumZL_cons (a : Int) (l : List Int) : sumZL (a :: l) = a + sumZL l unfolding sumZL := rfl
+
+theorem sumZL_append : (l₁ l₂ : List Int) → sumZL (l₁ ++ l₂) = sumZL l₁ + sumZL l₂
+  | [], l₂ => by
+    rw [List.nil_append, sumZL_nil]
+    ring
+  | a :: l₁, l₂ => by
+    rw [List.cons_append, sumZL_cons, sumZL_cons, sumZL_append l₁ l₂]
+    ring
+
+theorem sum_map_cons {α : Type} (f : α → Int) (a : α) (l : List α) :
+    sumZL ((a :: l).map f) = f a + sumZL (l.map f) := by
+  rw [List.map_cons, sumZL_cons]
+
+theorem sum_map_nil {α : Type} (f : α → Int) : sumZL (([] : List α).map f) = 0 := by
+  rw [List.map_nil, sumZL_nil]
+
+theorem sum_map_eraseL {α : Type} [DecidableEq α] (f : α → Int) {x : α} :
+    {l : List α} → x ∈ l → sumZL (l.map f) = f x + sumZL ((eraseL l x).map f)
+  | [], h => absurd h (List.not_mem_nil x)
+  | b :: l, h => by
+    rw [eraseL_cons]
+    by_cases e : b = x
+    · rw [if_pos e, sum_map_cons, e]
+    · rw [if_neg e, sum_map_cons, sum_map_cons]
+      cases List.mem_cons.mp h with
+      | inl e2 => exact absurd e2.symm e
+      | inr hm =>
+        rw [sum_map_eraseL f hm]
+        ring
+
+/-- Permuting a list keeps the sum (of any function of its entries). -/
+theorem perm_sum {α : Type} [DecidableEq α] (f : α → Int) :
+    {l₁ l₂ : List α} → Perm l₁ l₂ → sumZL (l₁.map f) = sumZL (l₂.map f)
+  | [], l₂, h => by rw [Perm.nil_eq h]
+  | x :: l₁, l₂, h => by
+    have hx : x ∈ l₂ := h.mem_iff.mp (List.mem_cons_self x l₁)
+    have h2 : Perm l₁ (eraseL l₂ x) := (h.trans (perm_cons_erase hx)).cons_inv
+    rw [sum_map_cons, sum_map_eraseL f hx, perm_sum f h2]
+
+/-- A map injective on a duplicate-free list keeps it duplicate-free. -/
+theorem nodup_map_injOn {α β : Type} [DecidableEq α] [DecidableEq β] {l : List α} {g : α → β}
+    (hl : Nodup l) (hinj : ∀ a, a ∈ l → ∀ b, b ∈ l → g a = g b → a = b) : Nodup (l.map g) :=
+  nodup_map hl (fun x y hx hy h => hinj x hx y hy h)
+
+/-- Reindexing by a bijection: if `g` maps the duplicate-free `l` bijectively onto the
+duplicate-free `l'`, then `map g l` is a permutation of `l'`. -/
+theorem perm_map_of_bijection {α β : Type} [DecidableEq α] [DecidableEq β] {l : List α}
+    {l' : List β} {g : α → β} (hl : Nodup l) (hl' : Nodup l')
+    (hmem : ∀ a, a ∈ l → g a ∈ l')
+    (hinj : ∀ a, a ∈ l → ∀ b, b ∈ l → g a = g b → a = b)
+    (hsurj : ∀ b, b ∈ l' → ∃ a, a ∈ l ∧ g a = b) :
+    Perm (l.map g) l' := by
+  apply perm_of_nodup (nodup_map_injOn hl hinj) hl'
+  intro b
+  constructor
+  · intro hb
+    obtain ⟨a, ha, e⟩ := List.mem_map.mp hb
+    rw [← e]
+    exact hmem a ha
+  · intro hb
+    obtain ⟨a, ha, e⟩ := hsurj b hb
+    exact List.mem_map.mpr ⟨a, ha, e⟩
+
+/-- Splitting a sum by a Boolean predicate. -/
+theorem sum_map_filter_partition {α : Type} (l : List α) (p : α → Bool) (f : α → Int) :
+    sumZL (l.map f)
+      = sumZL ((l.filter p).map f) + sumZL ((l.filter (fun a => !p a)).map f) := by
+  induction l with
+  | nil =>
+    rw [List.filter_nil, List.filter_nil, sum_map_nil]
+    ring
+  | cons a l ih =>
+    cases hp : p a with
+    | true =>
+      have hn : (!p a) = false := by rw [hp]; try rfl
+      rw [List.filter_cons_of_pos l hp, List.filter_cons_of_neg (p := fun a => !p a) l hn,
+        sum_map_cons, sum_map_cons, ih]
+      ring
+    | false =>
+      have hn : (!p a) = true := by rw [hp]; try rfl
+      rw [List.filter_cons_of_neg l hp, List.filter_cons_of_pos (p := fun a => !p a) l hn,
+        sum_map_cons, sum_map_cons, ih]
+      ring
+
+/-- A constant factor distributes over a sum. -/
+theorem mul_sum_map {α : Type} (c : Int) (l : List α) (f : α → Int) :
+    c * sumZL (l.map f) = sumZL (l.map (fun a => c * f a)) := by
+  induction l with
+  | nil =>
+    rw [sum_map_nil, sum_map_nil]
+    ring
+  | cons a l ih =>
+    rw [sum_map_cons, sum_map_cons, ← ih]
+    show c * (f a + sumZL (l.map f)) = c * f a + c * sumZL (l.map f)
+    ring
+
+theorem flatMap_nil {α β : Type} (g : α → List β) : List.flatMap [] g = []
+    unfolding List.flatMap List.flatten List.map List.foldr := rfl
+
+theorem flatMap_cons {α β : Type} (g : α → List β) (a : α) (l : List α) :
+    List.flatMap (a :: l) g = g a ++ List.flatMap l g
+    unfolding List.flatMap List.flatten List.map List.foldr := rfl
+
+theorem mem_flatMap {α β : Type} {g : α → List β} {b : β} {l : List α} :
+    b ∈ List.flatMap l g ↔ ∃ a, a ∈ l ∧ b ∈ g a := by
+  induction l with
+  | nil =>
+    rw [flatMap_nil]
+    constructor
+    · intro h
+      exact absurd h (List.not_mem_nil b)
+    · intro h
+      obtain ⟨a, ha, _⟩ := h
+      exact absurd ha (List.not_mem_nil a)
+  | cons c l ih =>
+    rw [flatMap_cons]
+    constructor
+    · intro h
+      cases List.mem_append.mp h with
+      | inl h1 => exact ⟨c, List.mem_cons_self c l, h1⟩
+      | inr h2 =>
+        obtain ⟨a, ha, hb⟩ := ih.mp h2
+        exact ⟨a, List.mem_cons_of_mem c ha, hb⟩
+    · intro h
+      obtain ⟨a, ha, hb⟩ := h
+      cases List.mem_cons.mp ha with
+      | inl e =>
+        rw [e] at hb
+        exact List.mem_append_left _ hb
+      | inr ha' => exact List.mem_append_right _ (ih.mpr ⟨a, ha', hb⟩)
+
+/-- The sum over a `flatMap` is the sum of the sums. -/
+theorem sum_map_bind {α β : Type} (l : List α) (g : α → List β) (h : β → Int) :
+    sumZL ((List.flatMap l g).map h) = sumZL (l.map (fun a => sumZL ((g a).map h))) := by
+  induction l with
+  | nil => rw [flatMap_nil, sum_map_nil, sum_map_nil]
+  | cons a l ih =>
+    rw [flatMap_cons, List.map_append, sumZL_append, ih, sum_map_cons]
+
+/-- All terms zero ⇒ the sum is zero. -/
+theorem sum_map_zero {α : Type} (l : List α) (f : α → Int) (h : ∀ x, x ∈ l → f x = 0) :
+    sumZL (l.map f) = 0 := by
+  induction l with
+  | nil => rw [sum_map_nil]
+  | cons a l ih =>
+    rw [sum_map_cons, h a (List.mem_cons_self a l),
+      ih (fun x hx => h x (List.mem_cons_of_mem a hx))]
+    ring
+
+/-- In a duplicate-free list where only the term at `a` can be nonzero, the sum is `f a`. -/
+theorem sum_map_eq_single {α : Type} [DecidableEq α] {a : α} {f : α → Int} :
+    {l : List α} → Nodup l → a ∈ l → (∀ x, x ∈ l → x ≠ a → f x = 0) → sumZL (l.map f) = f a
+  | [], _, ha, _ => absurd ha (List.not_mem_nil a)
+  | b :: l, hl, ha, h0 => by
+    obtain ⟨hb, hl'⟩ := nodup_cons.mp hl
+    rw [sum_map_cons]
+    by_cases e : b = a
+    · rw [e] at hb
+      rw [e, sum_map_zero l f (fun x hx => h0 x (List.mem_cons_of_mem b hx)
+        (fun hxa => hb (by rw [← hxa]; exact hx)))]
+      ring
+    · have ha' : a ∈ l := by
+        cases List.mem_cons.mp ha with
+        | inl h => exact absurd h.symm e
+        | inr h => exact h
+      rw [h0 b (List.mem_cons_self b l) e,
+        sum_map_eq_single hl' ha' (fun x hx => h0 x (List.mem_cons_of_mem b hx))]
+      ring
+
+/-! ## Divisor sums -/
+
+/-- The **divisor sum** `Σ_{d∣n} f(d)` (integer valued). -/
+def divSum (f : Nat → Int) (n : Nat) : Int := sumZL ((divisors n).map f)
+
+theorem divSum_eq (f : Nat → Int) (n : Nat) : divSum f n = sumZL ((divisors n).map f)
+    unfolding divSum := rfl
+
+theorem dvd_of_mem_divisors {n d : Nat} (h : d ∈ divisors n) : d ∣ n := by
+  rw [divisors_eq] at h
+  exact ((mem_divL n d (n + 1)).mp h).right
+
+/-- Divisor sums agree when the functions agree on the divisors. -/
+theorem divSum_congr {f g : Nat → Int} {n : Nat} (h : ∀ d, d ∣ n → f d = g d) :
+    divSum f n = divSum g n := by
+  rw [divSum_eq, divSum_eq,
+    List.map_congr_left (divisors n) (fun d hd => h d (dvd_of_mem_divisors hd))]
+
+/-! ## Least prime factor and the Möbius function -/
+
+/-- Trial division: search upward from `d` for a factor of `n` (within `fuel` steps). -/
+def leastFacAux : Nat → Nat → Nat → Nat
+  | 0, _, n => n
+  | fuel + 1, d, n => if d * d ≤ n then (if d ∣ n then d else leastFacAux fuel (d + 1) n) else n
+
+theorem leastFacAux_zero (d n : Nat) : leastFacAux 0 d n = n unfolding leastFacAux := rfl
+
+theorem leastFacAux_succ (fuel d n : Nat) : leastFacAux (fuel + 1) d n
+    = if d * d ≤ n then (if d ∣ n then d else leastFacAux fuel (d + 1) n) else n
+    unfolding leastFacAux := rfl
+
+/-- The **least prime factor** (prime and dividing `n` when `n ≥ 2`, see `leastFac_spec`). -/
+def leastFac (n : Nat) : Nat := leastFacAux n 2 n
+
+theorem leastFac_eq (n : Nat) : leastFac n = leastFacAux n 2 n unfolding leastFac := rfl
+
+/-- A minimal factor is prime: `d ∣ n` and `n` has no factor `≥ 2` below `d` ⇒ `d` is prime. -/
+theorem prime_of_minimal {d n : Nat} (hd : 2 ≤ d) (hmin : ∀ e, 2 ≤ e → e < d → ¬e ∣ n)
+    (hdn : d ∣ n) : Prime d := by
+  apply prime_def.mpr
+  refine ⟨hd, fun m hm => ?_⟩
+  by_cases hm1 : m = 1
+  · exact Or.inl hm1
+  · apply Or.inr
+    have hm0 : m ≠ 0 := by
+      intro h0
+      rw [h0] at hm
+      have := eq_zero_of_zero_dvd hm
+      omega
+    have hle := le_of_dvd (show 0 < d by omega) hm
+    by_cases hmd : m = d
+    · exact hmd
+    · exact absurd (dvd_trans hm hdn) (hmin m (by omega) (by omega))
+
+/-- Correctness of trial division: the result is prime, divides `n`, and is at most every factor
+`≥ 2` of `n`. -/
+theorem leastFacAux_spec : ∀ (fuel d n : Nat), 2 ≤ d → 2 ≤ n → n ≤ d + fuel →
+    (∀ e, 2 ≤ e → e < d → ¬e ∣ n) →
+    Prime (leastFacAux fuel d n) ∧ leastFacAux fuel d n ∣ n ∧
+      ∀ e, 2 ≤ e → e ∣ n → leastFacAux fuel d n ≤ e := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro d n hd hn hfuel hmin
+    rw [leastFacAux_zero]
+    have hprime : Prime n := prime_of_minimal hn (fun e he helt => hmin e he (by omega)) (dvd_refl n)
+    refine ⟨hprime, dvd_refl n, fun e he hed => ?_⟩
+    apply _root_.Nat.le_of_not_lt
+    intro hlt
+    exact hmin e he (by omega) hed
+  | succ fuel ih =>
+    intro d n hd hn hfuel hmin
+    rw [leastFacAux_succ]
+    by_cases hdd : d * d ≤ n
+    · rw [if_pos hdd]
+      by_cases hdn : d ∣ n
+      · rw [if_pos hdn]
+        refine ⟨prime_of_minimal hd hmin hdn, hdn, fun e he hed => ?_⟩
+        apply _root_.Nat.le_of_not_lt
+        intro hlt
+        exact hmin e he hlt hed
+      · rw [if_neg hdn]
+        apply ih (d + 1) n (by omega) hn (by omega)
+        intro e he helt
+        by_cases h : e = d
+        · rw [h]
+          exact hdn
+        · exact hmin e he (by omega)
+    · rw [if_neg hdd]
+      -- `d² > n`: `n` itself is prime
+      have hprime : Prime n := by
+        apply prime_def.mpr
+        refine ⟨hn, fun m hm => ?_⟩
+        by_cases hm1 : m = 1
+        · exact Or.inl hm1
+        · apply Or.inr
+          by_cases hmn : m = n
+          · exact hmn
+          · exfalso
+            obtain ⟨k, hk⟩ := dvd_iff.mp hm
+            have hm2 : 2 ≤ m := by
+              by_cases h0 : m = 0
+              · rw [h0, _root_.Nat.zero_mul] at hk
+                omega
+              · omega
+            have hk2 : 2 ≤ k := by
+              by_cases h0 : k = 0
+              · rw [h0, _root_.Nat.mul_zero] at hk
+                omega
+              · by_cases h1 : k = 1
+                · rw [h1, _root_.Nat.mul_one] at hk
+                  exact absurd hk.symm hmn
+                · omega
+            -- `m, k ≥ d` (else minimality fails), but `n = mk ≥ d² > n`
+            have hmd : d ≤ m := by
+              apply _root_.Nat.le_of_not_lt
+              intro h
+              exact hmin m hm2 h hm
+            have hkd : d ≤ k := by
+              apply _root_.Nat.le_of_not_lt
+              intro h
+              exact hmin k hk2 h (dvd_intro m (by rw [hk, _root_.Nat.mul_comm]))
+            have h1 : d * d ≤ m * d := _root_.Nat.mul_le_mul_right d hmd
+            have h2 : m * d ≤ m * k := _root_.Nat.mul_le_mul_left m hkd
+            omega
+      refine ⟨hprime, dvd_refl n, fun e he hed => ?_⟩
+      cases hprime.eq_one_or_self hed with
+      | inl h => omega
+      | inr h => omega
+
+/-- **`leastFac n` is prime, divides `n`, and is the least factor `≥ 2`** (`n ≥ 2`). -/
+theorem leastFac_spec {n : Nat} (hn : 2 ≤ n) : Prime (leastFac n) ∧ leastFac n ∣ n ∧
+    ∀ e, 2 ≤ e → e ∣ n → leastFac n ≤ e := by
+  rw [leastFac_eq]
+  exact leastFacAux_spec n 2 n (by omega) hn (by omega) (fun e he helt => by omega)
+
+/-- `x / p < x` for `0 < x` and `2 ≤ p`. -/
+theorem div_lt_self' {x p : Nat} (hx : 0 < x) (hp : 2 ≤ p) : x / p < x := by
+  have h1 := _root_.Nat.div_mul_le x p (by omega)
+  have h2 : 2 * (x / p) ≤ p * (x / p) := _root_.Nat.mul_le_mul_right (x / p) hp
+  omega
+
+/-- The fuelled recursion behind Möbius: strip the least prime factor; a repeated one gives
+`0`, otherwise the sign flips. -/
+def mobiusAux : Nat → Nat → Int
+  | 0, _ => 0
+  | _ + 1, 0 => 0
+  | _ + 1, 1 => 1
+  | fuel + 1, n + 2 =>
+    if leastFac (n + 2) * leastFac (n + 2) ∣ n + 2 then 0
+    else -mobiusAux fuel ((n + 2) / leastFac (n + 2))
+
+theorem mobiusAux_zero (n : Nat) : mobiusAux 0 n = 0 unfolding mobiusAux := rfl
+
+theorem mobiusAux_succ_zero (f : Nat) : mobiusAux (f + 1) 0 = 0 unfolding mobiusAux := rfl
+
+theorem mobiusAux_succ_one (f : Nat) : mobiusAux (f + 1) 1 = 1 unfolding mobiusAux := rfl
+
+theorem mobiusAux_succ_add_two (f n : Nat) : mobiusAux (f + 1) (n + 2)
+    = if leastFac (n + 2) * leastFac (n + 2) ∣ n + 2 then 0
+      else -mobiusAux f ((n + 2) / leastFac (n + 2)) unfolding mobiusAux := rfl
+
+/-- The **Möbius function** `μ`: `μ(1) = 1`; `μ(n) = 0` when a prime square divides `n`;
+otherwise `μ(n) = (-1)^(number of prime factors)` (characterized by the recursion `mobius_eq`). -/
+def mobius (n : Nat) : Int := mobiusAux n n
+
+theorem mobius_def (n : Nat) : mobius n = mobiusAux n n unfolding mobius := rfl
+
+/-- With enough fuel `mobiusAux` does not depend on the fuel. -/
+theorem mobiusAux_indep : ∀ (f₁ f₂ n : Nat), n ≤ f₁ → n ≤ f₂ → mobiusAux f₁ n = mobiusAux f₂ n := by
+  intro f₁
+  induction f₁ with
+  | zero =>
+    intro f₂ n h₁ _
+    have e : n = 0 := by omega
+    rw [e, mobiusAux_zero]
+    by_cases hf : f₂ = 0
+    · rw [hf, mobiusAux_zero]
+    · have hex : ∃ f, f₂ = f + 1 := ⟨f₂ - 1, by omega⟩
+      obtain ⟨f, hf'⟩ := hex
+      rw [hf', mobiusAux_succ_zero]
+  | succ f₁ ih =>
+    show ∀ (f₂ n : Nat), n ≤ f₁ + 1 → n ≤ f₂ → mobiusAux (f₁ + 1) n = mobiusAux f₂ n
+    intro f₂ n h₁ h₂
+    by_cases hn0 : n = 0
+    · rw [hn0, mobiusAux_succ_zero]
+      by_cases hf : f₂ = 0
+      · rw [hf, mobiusAux_zero]
+      · have hex : ∃ f, f₂ = f + 1 := ⟨f₂ - 1, by omega⟩
+        obtain ⟨f, hf'⟩ := hex
+        rw [hf', mobiusAux_succ_zero]
+    · have hex : ∃ f, f₂ = f + 1 := ⟨f₂ - 1, by omega⟩
+      obtain ⟨f, hf'⟩ := hex
+      rw [hf']
+      by_cases hn1 : n = 1
+      · rw [hn1, mobiusAux_succ_one, mobiusAux_succ_one]
+      · have hexm : ∃ m, n = m + 2 := ⟨n - 2, by omega⟩
+        obtain ⟨m, hm⟩ := hexm
+        rw [hm, mobiusAux_succ_add_two, mobiusAux_succ_add_two]
+        by_cases hpp : leastFac (m + 2) * leastFac (m + 2) ∣ m + 2
+        · rw [if_pos hpp, if_pos hpp]
+        · rw [if_neg hpp, if_neg hpp]
+          have hp := (leastFac_spec (show 2 ≤ m + 2 by omega)).left.two_le
+          have hdiv := div_lt_self' (x := m + 2) (by omega) hp
+          rw [ih f ((m + 2) / leastFac (m + 2)) (by omega) (by omega)]
+
+/-- **The recursion for `μ`** (`n ≥ 2`, `p = leastFac n`): `p² ∣ n` ⇒ `μ(n) = 0`, otherwise
+`μ(n) = -μ(n/p)`. -/
+theorem mobius_eq {n : Nat} (hn : 2 ≤ n) :
+    mobius n = if leastFac n * leastFac n ∣ n then 0 else -mobius (n / leastFac n) := by
+  have hexm : ∃ m, n = m + 2 := ⟨n - 2, by omega⟩
+  obtain ⟨m, hm⟩ := hexm
+  rw [hm, mobius_def]
+  show mobiusAux (m + 1 + 1) (m + 2) = _
+  rw [mobiusAux_succ_add_two]
+  by_cases hpp : leastFac (m + 2) * leastFac (m + 2) ∣ m + 2
+  · rw [if_pos hpp, if_pos hpp]
+  · rw [if_neg hpp, if_neg hpp, mobius_def]
+    have hp := (leastFac_spec (show 2 ≤ m + 2 by omega)).left.two_le
+    have hdiv := div_lt_self' (x := m + 2) (by omega) hp
+    rw [mobiusAux_indep (m + 1) ((m + 2) / leastFac (m + 2)) _ (by omega) (by omega)]
+
+/-- `μ(0) = 0`. -/
+theorem mobius_zero : mobius 0 = 0 unfolding mobius mobiusAux := rfl
+
+/-- **`μ(1) = 1`**. -/
+theorem mobius_one : mobius 1 = 1 unfolding mobius mobiusAux := rfl
+
+/-- `p / p = 1` for `0 < p`. -/
+theorem div_self' {p : Nat} (hp : 0 < p) : p / p = 1 := by
+  have h := mul_div_cancel_left' 1 hp
+  rw [_root_.Nat.mul_one] at h
+  exact h
+
+/-- **`μ(p) = -1`** for a prime `p`. -/
+theorem mobius_prime {p : Nat} (hp : Prime p) : mobius p = -1 := by
+  have hp2 : 2 ≤ p := hp.two_le
+  have hspec := leastFac_spec hp2
+  have hlp : leastFac p = p := by
+    have hge : 2 ≤ leastFac p := hspec.left.two_le
+    cases hp.eq_one_or_self hspec.right.left with
+    | inl h => omega
+    | inr h => exact h
+  rw [mobius_eq hp2, hlp]
+  have hnot : ¬p * p ∣ p := by
+    intro h
+    have hle := le_of_dvd (show 0 < p by omega) h
+    have h2 : 2 * p ≤ p * p := _root_.Nat.mul_le_mul_right p hp2
+    omega
+  rw [if_neg hnot, div_self' (show 0 < p by omega), mobius_one]
+
+/-- **The recursion for `μ(pe)`** (`p` prime): `p ∣ e` ⇒ `μ(pe) = 0`, otherwise `μ(pe) = -μ(e)`.
+Strong induction on `e`: if the least prime factor `q` of `pe` is not `p`, strip `q` first. -/
+theorem mobius_mul_prime : ∀ (e p : Nat), Prime p →
+    mobius (p * e) = if p ∣ e then 0 else -mobius e := by
+  apply Nat.strong_induction
+  intro e ih p hp
+  have hp2 : 2 ≤ p := hp.two_le
+  by_cases he0 : e = 0
+  · rw [he0, _root_.Nat.mul_zero, if_pos (dvd_zero p), mobius_zero]
+  by_cases he1 : e = 1
+  · have hnot : ¬p ∣ 1 := fun h => by
+      have := dvd_one h
+      omega
+    rw [he1, _root_.Nat.mul_one, if_neg hnot, mobius_prime hp, mobius_one]
+  have hpe : 2 ≤ p * e := by
+    have h := _root_.Nat.mul_le_mul_left p (show 1 ≤ e by omega)
+    rw [_root_.Nat.mul_one] at h
+    omega
+  have hexq : ∃ q, leastFac (p * e) = q := ⟨_, rfl⟩
+  obtain ⟨q, hqdef⟩ := hexq
+  have hq := leastFac_spec hpe
+  rw [hqdef] at hq
+  have hqp' : Prime q := hq.left
+  have hq2 : 2 ≤ q := hqp'.two_le
+  by_cases hqp : q = p
+  · -- the least prime factor is `p`: use the recursion directly
+    rw [mobius_eq hpe, hqdef, hqp]
+    by_cases hpe' : p ∣ e
+    · obtain ⟨c, hc⟩ := dvd_iff.mp hpe'
+      have hpp : p * p ∣ p * e := dvd_intro c (by rw [hc]; ring)
+      rw [if_pos hpp, if_pos hpe']
+    · have hpp : ¬p * p ∣ p * e := fun h => hpe' (dvd_of_mul_dvd_mul_left' (by omega) h)
+      rw [if_neg hpp, if_neg hpe', mul_div_cancel_left' e (by omega)]
+  · -- `q ≠ p`, so `q ∣ e`; write `e = q·e'`
+    have hqe : q ∣ e := by
+      cases euclid_lemma hqp' hq.right.left with
+      | inl h =>
+        cases hp.eq_one_or_self h with
+        | inl h1 => omega
+        | inr h1 => exact absurd h1 hqp
+      | inr h => exact h
+    obtain ⟨e', he'⟩ := dvd_iff.mp hqe
+    have he'pos : 0 < e' := by
+      by_cases h0 : e' = 0
+      · rw [h0, _root_.Nat.mul_zero] at he'
+        omega
+      · omega
+    have he'lt : e' < e := by
+      have h := _root_.Nat.mul_le_mul_right e' hq2
+      omega
+    have hqnp : ¬q ∣ p := by
+      intro h
+      cases hp.eq_one_or_self h with
+      | inl h1 => omega
+      | inr h1 => exact hqp h1
+    have hpq : ¬p ∣ q := by
+      intro h
+      cases hqp'.eq_one_or_self h with
+      | inl h1 => omega
+      | inr h1 => exact hqp h1.symm
+    have hpe_eq : p * e = q * (p * e') := by
+      rw [he']
+      ring
+    -- strip `q` first: `μ(pe) = if q ∣ e' then 0 else -μ(pe')`
+    have hstrip : mobius (p * e) = if q ∣ e' then 0 else -mobius (p * e') := by
+      rw [mobius_eq hpe, hqdef]
+      have hiff : (q * q ∣ p * e) ↔ q ∣ e' := by
+        constructor
+        · intro h
+          rw [hpe_eq] at h
+          have h1 : q ∣ p * e' := dvd_of_mul_dvd_mul_left' (by omega) h
+          cases euclid_lemma hqp' h1 with
+          | inl h2 => exact absurd h2 hqnp
+          | inr h2 => exact h2
+        · intro h
+          obtain ⟨c, hc⟩ := dvd_iff.mp h
+          exact dvd_intro (p * c) (by rw [hpe_eq, hc]; ring)
+      by_cases hqe' : q ∣ e'
+      · rw [if_pos (hiff.mpr hqe'), if_pos hqe']
+      · rw [if_neg (fun h => hqe' (hiff.mp h)), if_neg hqe', hpe_eq,
+          mul_div_cancel_left' (p * e') (by omega)]
+    rw [hstrip, ih e' he'lt p hp, he', ih e' he'lt q hqp']
+    by_cases hqe' : q ∣ e'
+    · rw [if_pos hqe', if_pos hqe']
+      by_cases hpe' : p ∣ q * e'
+      · rw [if_pos hpe']
+      · rw [if_neg hpe']
+        ring
+    · rw [if_neg hqe', if_neg hqe']
+      have hiff : (p ∣ q * e') ↔ p ∣ e' := by
+        constructor
+        · intro h
+          cases euclid_lemma hp h with
+          | inl h2 => exact absurd h2 hpq
+          | inr h2 => exact h2
+        · intro h
+          exact dvd_mul_of_dvd_right h q
+      by_cases hpe' : p ∣ e'
+      · rw [if_pos hpe', if_pos (hiff.mpr hpe')]
+        ring
+      · rw [if_neg hpe', if_neg (fun h => hpe' (hiff.mp h))]
+
+/-- Casting a sum of naturals. -/
+theorem sum_map_natCast {α : Type} (l : List α) (f : α → Nat) :
+    sumZL (l.map (fun x => (f x : Int))) = ((l.map f).sum : Int) := by
+  induction l with
+  | nil => rw [sum_map_nil, List.map_nil, List.sum_nil]; try rfl
+  | cons a l ih =>
+    rw [sum_map_cons, ih, List.map_cons, List.sum_cons, Int.natCast_add]
+
+/-- Negating every term negates the sum. -/
+theorem sum_map_neg {α : Type} (l : List α) (f : α → Int) :
+    sumZL (l.map (fun x => -f x)) = -sumZL (l.map f) := by
+  induction l with
+  | nil =>
+    rw [sum_map_nil, sum_map_nil]
+    ring
+  | cons a l ih =>
+    rw [sum_map_cons, sum_map_cons, ih]
+    ring
+
+/-- Reindexing a sum: if `g` permutes `l` onto `l'` and `f x = h (g x)`, the sums agree. -/
+theorem sum_map_reindex {α β : Type} [DecidableEq β] {l : List α} {l' : List β} {g : α → β}
+    {f : α → Int} {h : β → Int} (hperm : Perm (l.map g) l')
+    (hfh : ∀ x, x ∈ l → f x = h (g x)) : sumZL (l.map f) = sumZL (l'.map h) := by
+  have h1 : l.map f = (l.map g).map h := by
+    rw [List.map_map]
+    exact List.map_congr_left l hfh
+  rw [h1]
+  exact perm_sum h hperm
+
+theorem zero_not_dvd_succ (k : Nat) : ¬(0 : Nat) ∣ k + 1 := fun h => by
+  have := eq_zero_of_zero_dvd h
+  omega
+
+theorem divisors_zero : divisors 0 = [0] := by
+  rw [divisors_eq, divL_succ, if_pos (dvd_refl 0), divL_zero]
+
+theorem divisors_one : divisors 1 = [1] := by
+  rw [divisors_eq, divL_succ, if_pos (dvd_refl 1), show (1 : Nat) = 0 + 1 from rfl, divL_succ,
+    if_neg (zero_not_dvd_succ 0), divL_zero]
+
+/-- Filtering keeps a list duplicate-free. -/
+theorem nodup_filter' {α : Type} [DecidableEq α] (q : α → Bool) :
+    {l : List α} → Nodup l → Nodup (l.filter q)
+  | [], _ => by
+    rw [List.filter_nil]
+    exact nodup_nil
+  | a :: l, h => by
+    obtain ⟨ha, hl⟩ := nodup_cons.mp h
+    cases hq : q a with
+    | true =>
+      rw [List.filter_cons_of_pos l hq]
+      apply nodup_cons.mpr
+      exact ⟨fun hm => ha (List.mem_filter.mp hm).left, nodup_filter' q hl⟩
+    | false =>
+      rw [List.filter_cons_of_neg l hq]
+      exact nodup_filter' q hl
+
+theorem notdec_true {P : Prop} [Decidable P] (h : (!decide P) = true) : ¬P := by
+  intro hp
+  rw [decide_eq_true_of hp] at h
+  exact Bool.false_ne_true h
+
+theorem notdec_of {P : Prop} [Decidable P] (h : ¬P) : (!decide P) = true := by
+  rw [decide_eq_false_of h]
+  try rfl
+
+/-- `p` prime and `p ∤ d` ⇒ `gcd(p, d) = 1`. -/
+theorem gcd_prime_of_not_dvd {p d : Nat} (hp : Prime p) (h : ¬p ∣ d) : _root_.Nat.gcd p d = 1 := by
+  cases hp.eq_one_or_self (gcd_dvd_left p d) with
+  | inl h1 => exact h1
+  | inr h1 =>
+    have := gcd_dvd_right p d
+    rw [h1] at this
+    exact absurd this h
+
+/-- **`Σ_{d∣n} μ(d) = [n = 1]`**. For `n ≥ 2` take a prime `p ∣ n` and split the divisor sum by
+`p ∣ d`; the two halves cancel. -/
+theorem divSum_mobius (n : Nat) : divSum mobius n = if n = 1 then 1 else 0 := by
+  by_cases hn1 : n = 1
+  · rw [hn1, if_pos rfl, divSum_eq, divisors_one, sum_map_cons, sum_map_nil, mobius_one]
+    ring
+  by_cases hn0 : n = 0
+  · rw [hn0, if_neg (by omega), divSum_eq, divisors_zero, sum_map_cons, sum_map_nil,
+      mobius_zero]
+    ring
+  rw [if_neg hn1]
+  have hn2 : 2 ≤ n := by omega
+  obtain ⟨p, hp, hpn⟩ := exists_prime_dvd n hn2
+  have hp2 : 2 ≤ p := hp.two_le
+  have hp0 : 0 < p := by omega
+  have hnp : p * (n / p) = n := mul_div_cancel_of_dvd hp0 hpn
+  have hmpos : 0 < n / p := by
+    by_cases h0 : n / p = 0
+    · rw [h0, _root_.Nat.mul_zero] at hnp
+      omega
+    · omega
+  have hnpos : 0 < n := by omega
+  -- divisors not divisible by `p`: `d ∣ n ∧ p ∤ d ⇔ d ∣ n/p ∧ p ∤ d`
+  have hperm_not : Perm ((divisors n).filter (fun d => !decide (p ∣ d)))
+      ((divisors (n / p)).filter (fun d => !decide (p ∣ d))) := by
+    apply perm_of_nodup (nodup_filter' _ (nodup_divisors n))
+      (nodup_filter' _ (nodup_divisors (n / p)))
+    intro d
+    rw [List.mem_filter, List.mem_filter, mem_divisors hnpos, mem_divisors hmpos]
+    constructor
+    · intro h
+      obtain ⟨hdn, hpd⟩ := h
+      refine ⟨?_, hpd⟩
+      have hgcd := gcd_prime_of_not_dvd hp (notdec_true hpd)
+      have h2 : d ∣ p * (n / p) := by
+        rw [hnp]
+        exact hdn
+      exact dvd_of_dvd_mul_coprime hgcd h2
+    · intro h
+      exact ⟨dvd_trans h.left (div_dvd_of_dvd' hpn), h.right⟩
+  -- divisors divisible by `p`: `d ↦ d/p` is a bijection onto the divisors of `n/p`
+  have hperm_dvd : Perm (((divisors n).filter (fun d => decide (p ∣ d))).map (fun d => d / p))
+      (divisors (n / p)) := by
+    apply perm_map_of_bijection (nodup_filter' _ (nodup_divisors n)) (nodup_divisors (n / p))
+    · intro d hd
+      rw [List.mem_filter, mem_divisors hnpos] at hd
+      have hpd : p ∣ d := of_decide_eq_true hd.right
+      rw [mem_divisors hmpos]
+      obtain ⟨e, he⟩ := dvd_iff.mp hpd
+      rw [he, mul_div_cancel_left' e hp0]
+      have h2 : p * e ∣ p * (n / p) := by
+        rw [← he, hnp]
+        exact hd.left
+      exact dvd_of_mul_dvd_mul_left' hp0 h2
+    · intro d₁ hd₁ d₂ hd₂ h
+      rw [List.mem_filter] at hd₁ hd₂
+      have h1 : p ∣ d₁ := of_decide_eq_true hd₁.right
+      have h2 : p ∣ d₂ := of_decide_eq_true hd₂.right
+      rw [← mul_div_cancel_of_dvd hp0 h1, ← mul_div_cancel_of_dvd hp0 h2]
+      show p * (d₁ / p) = p * (d₂ / p)
+      rw [h]
+    · intro e he
+      rw [mem_divisors hmpos] at he
+      refine ⟨p * e, ?_, mul_div_cancel_left' e hp0⟩
+      rw [List.mem_filter, mem_divisors hnpos]
+      refine ⟨dvd_trans (dvd_mul_mul (dvd_refl p) he) ?_, decide_eq_true_of (dvd_mul_right p e)⟩
+      rw [hnp]
+      exact dvd_refl n
+  -- the two halves are negatives of each other
+  have hsecond : sumZL (((divisors n).filter (fun d => decide (p ∣ d))).map mobius) =
+      -sumZL (((divisors (n / p)).filter (fun d => !decide (p ∣ d))).map mobius) := by
+    have step1 : sumZL (((divisors n).filter (fun d => decide (p ∣ d))).map mobius) =
+        sumZL ((divisors (n / p)).map (fun e => mobius (p * e))) := by
+      apply sum_map_reindex hperm_dvd
+      intro d hd
+      rw [List.mem_filter] at hd
+      have hpd : p ∣ d := of_decide_eq_true hd.right
+      show mobius d = mobius (p * (d / p))
+      rw [mul_div_cancel_of_dvd hp0 hpd]
+    have step2 : (divisors (n / p)).map (fun e => mobius (p * e)) =
+        (divisors (n / p)).map (fun e => if p ∣ e then (0 : Int) else -mobius e) :=
+      List.map_congr_left _ (fun e _ => mobius_mul_prime e p hp)
+    rw [step1, step2, sum_map_filter_partition (divisors (n / p)) (fun d => decide (p ∣ d))]
+    have hzero : sumZL (((divisors (n / p)).filter (fun d => decide (p ∣ d))).map
+        (fun e => if p ∣ e then (0 : Int) else -mobius e)) = 0 := by
+      apply sum_map_zero
+      intro e he
+      rw [List.mem_filter] at he
+      exact if_pos (of_decide_eq_true he.right)
+    have hneg : ((divisors (n / p)).filter (fun d => !decide (p ∣ d))).map
+          (fun e => if p ∣ e then (0 : Int) else -mobius e) =
+        ((divisors (n / p)).filter (fun d => !decide (p ∣ d))).map (fun e => -mobius e) := by
+      apply List.map_congr_left
+      intro e he
+      rw [List.mem_filter] at he
+      exact if_neg (notdec_true he.right)
+    rw [hzero, hneg, sum_map_neg]
+    ring
+  rw [divSum_eq, sum_map_filter_partition (divisors n) (fun d => decide (p ∣ d)) mobius, hsecond,
+    perm_sum mobius hperm_not]
+  ring
+
+/-! ## Divisor pairs and Möbius inversion -/
+
+/-- `flatMap` keeps lists duplicate-free when the fibres are duplicate-free and pairwise
+disjoint. -/
+theorem nodup_flatMap {α β : Type} [DecidableEq α] [DecidableEq β] {g : α → List β} :
+    {l : List α} → Nodup l → (∀ a, a ∈ l → Nodup (g a)) →
+    (∀ a, a ∈ l → ∀ b, b ∈ l → a ≠ b → ∀ x, x ∈ g a → ¬x ∈ g b) → Nodup (List.flatMap l g)
+  | [], _, _, _ => by
+    rw [flatMap_nil]
+    exact nodup_nil
+  | a :: l, hl, hg, hdisj => by
+    rw [flatMap_cons]
+    obtain ⟨ha, hl'⟩ := nodup_cons.mp hl
+    apply nodup_append' (hg a (List.mem_cons_self a l))
+      (nodup_flatMap hl' (fun x hx => hg x (List.mem_cons_of_mem a hx))
+        (fun x hx y hy hxy => hdisj x (List.mem_cons_of_mem a hx) y (List.mem_cons_of_mem a hy) hxy))
+    intro x hx hy
+    obtain ⟨b, hb, hxb⟩ := mem_flatMap.mp hy
+    have hab : a ≠ b := fun e => ha (by rw [e]; exact hb)
+    exact hdisj a (List.mem_cons_self a l) b (List.mem_cons_of_mem a hb) hab x hx hxb
+
+/-- Divisor pairs `(d, e)`: `d ∣ n` and `e ∣ n/d`. -/
+def divPairs (n : Nat) : List (Nat × Nat) :=
+  List.flatMap (divisors n) (fun d => (divisors (n / d)).map (fun e => (d, e)))
+
+theorem divPairs_eq (n : Nat) : divPairs n =
+    List.flatMap (divisors n) (fun d => (divisors (n / d)).map (fun e => (d, e)))
+    unfolding divPairs := rfl
+
+/-- `d ∣ n`, `0 < n` ⇒ `0 < n / d`. -/
+theorem div_pos_of_dvd {d n : Nat} (hn : 0 < n) (h : d ∣ n) : 0 < n / d := by
+  have hd : 0 < d := pos_of_dvd_of_pos h hn
+  have e := mul_div_cancel_of_dvd hd h
+  by_cases h0 : n / d = 0
+  · rw [h0, _root_.Nat.mul_zero] at e
+    omega
+  · omega
+
+theorem mem_pair_map {d d' e : Nat} {l : List Nat} (h : (d, e) ∈ l.map (fun x => (d', x))) :
+    d' = d ∧ e ∈ l := by
+  obtain ⟨x, hx, hxe⟩ := List.mem_map.mp h
+  have h1 : d' = d := congrArg Prod.fst hxe
+  have h2 : x = e := congrArg Prod.snd hxe
+  rw [← h2]
+  exact ⟨h1, hx⟩
+
+/-- Membership in `divPairs`. -/
+theorem mem_divPairs {n d e : Nat} (hn : 0 < n) : (d, e) ∈ divPairs n ↔ d ∣ n ∧ e ∣ n / d := by
+  rw [divPairs_eq]
+  constructor
+  · intro h
+    obtain ⟨d', hd', hmem⟩ := mem_flatMap.mp h
+    obtain ⟨hdd, he⟩ := mem_pair_map hmem
+    rw [hdd] at hd' he
+    exact ⟨dvd_of_mem_divisors hd', dvd_of_mem_divisors he⟩
+  · intro h
+    obtain ⟨hdn, hen⟩ := h
+    apply mem_flatMap.mpr
+    refine ⟨d, (mem_divisors hn).mpr hdn, ?_⟩
+    exact List.mem_map.mpr ⟨e, (mem_divisors (div_pos_of_dvd hn hdn)).mpr hen, rfl⟩
+
+theorem pair_fst_eq_of_mem {a b : Nat} {l₁ l₂ : List Nat} {x : Nat × Nat}
+    (h1 : x ∈ l₁.map (fun e => (a, e))) (h2 : x ∈ l₂.map (fun e => (b, e))) : a = b := by
+  obtain ⟨e₁, _, hx1⟩ := List.mem_map.mp h1
+  obtain ⟨e₂, _, hx2⟩ := List.mem_map.mp h2
+  exact congrArg Prod.fst (hx1.trans hx2.symm)
+
+theorem nodup_pair_map (a : Nat) {l : List Nat} (hl : Nodup l) : Nodup (l.map (fun e => (a, e))) :=
+  nodup_map_injOn hl (fun x _ y _ h => congrArg Prod.snd h)
+
+/-- The divisor-pair list has no duplicates. -/
+theorem nodup_divPairs (n : Nat) : Nodup (divPairs n) := by
+  rw [divPairs_eq]
+  exact nodup_flatMap (nodup_divisors n) (fun d _ => nodup_pair_map d (nodup_divisors (n / d)))
+    (fun a _ b _ hab x hx hxb => hab (pair_fst_eq_of_mem hx hxb))
+
+/-- The sum over divisor pairs `Σ_{d∣n} Σ_{e∣n/d} F(d, e)`. -/
+def pairSum (F : Nat → Nat → Int) (n : Nat) : Int := sumZL ((divPairs n).map (fun q => F q.1 q.2))
+
+theorem pairSum_def (F : Nat → Nat → Int) (n : Nat) :
+    pairSum F n = sumZL ((divPairs n).map (fun q => F q.1 q.2)) unfolding pairSum := rfl
+
+/-- The pair sum is the iterated divisor sum. -/
+theorem pairSum_eq (F : Nat → Nat → Int) (n : Nat) :
+    pairSum F n = divSum (fun d => divSum (F d) (n / d)) n := by
+  rw [pairSum_def, divPairs_eq, sum_map_bind, divSum_eq]
+  apply congrArg sumZL
+  apply List.map_congr_left
+  intro d _
+  show sumZL (((divisors (n / d)).map (fun e => (d, e))).map (fun q => F q.1 q.2))
+    = divSum (F d) (n / d)
+  rw [List.map_map, divSum_eq]
+  try rfl
+
+/-- Swapping a divisor pair: `(d, e) ∈ divPairs n ⇒ (e, d) ∈ divPairs n`. -/
+theorem mem_divPairs_swap {n d e : Nat} (hn : 0 < n) (h : (d, e) ∈ divPairs n) :
+    (e, d) ∈ divPairs n := by
+  rw [mem_divPairs hn] at h ⊢
+  obtain ⟨hdn, hen⟩ := h
+  have hdpos : 0 < d := pos_of_dvd_of_pos hdn hn
+  obtain ⟨a, ha⟩ := dvd_iff.mp hdn
+  obtain ⟨b, hb⟩ := dvd_iff.mp hen
+  have hnd : n / d = a := by rw [ha, mul_div_cancel_left' a hdpos]
+  rw [hnd] at hb
+  -- `n = e·(d·b)`, so `n/e = d·b`
+  have h1 : n = e * (d * b) := by
+    rw [ha, hb]
+    ring
+  have hepos : 0 < e := by
+    by_cases h0 : e = 0
+    · rw [h0, _root_.Nat.zero_mul] at h1
+      omega
+    · omega
+  refine ⟨dvd_intro (d * b) h1, ?_⟩
+  rw [h1, mul_div_cancel_left' (d * b) hepos]
+  exact dvd_mul_right d b
+
+/-- Swapping the order of a pair sum: `Σ_{d∣n} Σ_{e∣n/d} F(d,e) = Σ_{e∣n} Σ_{d∣n/e} F(d,e)`. -/
+theorem pairSum_swap (F : Nat → Nat → Int) {n : Nat} (hn : 0 < n) :
+    pairSum F n = pairSum (fun e d => F d e) n := by
+  have hperm : Perm ((divPairs n).map (fun q => (q.2, q.1))) (divPairs n) := by
+    apply perm_map_of_bijection (nodup_divPairs n) (nodup_divPairs n)
+    · intro q hq
+      obtain ⟨d, e⟩ := q
+      exact mem_divPairs_swap hn hq
+    · intro q _ r _ h
+      obtain ⟨d₁, e₁⟩ := q
+      obtain ⟨d₂, e₂⟩ := r
+      have h1 : e₁ = e₂ := congrArg Prod.fst h
+      have h2 : d₁ = d₂ := congrArg Prod.snd h
+      rw [h1, h2]
+    · intro q hq
+      obtain ⟨e, d⟩ := q
+      exact ⟨(d, e), mem_divPairs_swap hn hq, rfl⟩
+  rw [pairSum_def, pairSum_def]
+  exact sum_map_reindex hperm (fun q _ => rfl)
+
+/-- The key computation: `Σ_{d∣n} Σ_{e∣n/d} μ(d)·f(e) = f(n)` (swap, then `divSum_mobius`). -/
+theorem pairSum_mobius (f : Nat → Int) {n : Nat} (hn : 0 < n) :
+    pairSum (fun d e => mobius d * f e) n = f n := by
+  rw [pairSum_swap _ hn, pairSum_eq]
+  refine Eq.trans (divSum_congr (g := fun e => f e * (if n / e = 1 then (1 : Int) else 0)) ?_) ?_
+  · intro e _
+    show divSum (fun d => mobius d * f e) (n / e) = f e * (if n / e = 1 then (1 : Int) else 0)
+    have h1 : (divisors (n / e)).map (fun d => mobius d * f e)
+        = (divisors (n / e)).map (fun d => f e * mobius d) :=
+      List.map_congr_left _ (fun d _ => Int.mul_comm _ _)
+    rw [divSum_eq, h1, ← mul_sum_map, ← divSum_eq, divSum_mobius]
+  · rw [divSum_eq]
+    refine Eq.trans (sum_map_eq_single (a := n) (nodup_divisors n)
+      ((mem_divisors hn).mpr (dvd_refl n)) ?_) ?_
+    · intro x hx hxn
+      have hxd := dvd_of_mem_divisors hx
+      have hne : n / x ≠ 1 := by
+        intro h
+        apply hxn
+        have e := mul_div_cancel_of_dvd (pos_of_dvd_of_pos hxd hn) hxd
+        rw [h, _root_.Nat.mul_one] at e
+        exact e
+      show f x * (if n / x = 1 then (1 : Int) else 0) = 0
+      rw [if_neg hne]
+      ring
+    · show f n * (if n / n = 1 then (1 : Int) else 0) = f n
+      rw [div_self' hn, if_pos rfl]
+      ring
+
+/-- **Möbius inversion**: `Σ_{d∣n} μ(d)·(Σ_{e∣n/d} f(e)) = f(n)`. -/
+theorem mobius_inversion {f : Nat → Int} {n : Nat} (hn : 0 < n) :
+    divSum (fun d => mobius d * divSum f (n / d)) n = f n := by
+  rw [← pairSum_mobius f hn, pairSum_eq]
+  apply divSum_congr
+  intro d _
+  show mobius d * divSum f (n / d) = divSum (fun e => mobius d * f e) (n / d)
+  rw [divSum_eq, divSum_eq, mul_sum_map]
+
+/-- **Möbius inversion, other direction**: `g(n) = Σ_{d∣n} μ(d)·f(n/d)` ⇒ `Σ_{d∣n} g(d) = f(n)`. -/
+theorem mobius_inversion' {f g : Nat → Int}
+    (h : ∀ n, g n = divSum (fun d => mobius d * f (n / d)) n) {n : Nat} (hn : 0 < n) :
+    divSum g n = f n := by
+  -- expand the left side into a sum over pairs `(d, e)` with `d ∣ n`, `e ∣ d`
+  have hL : divSum g n =
+      sumZL ((List.flatMap (divisors n) (fun d => (divisors d).map (fun e => (d, e)))).map
+        (fun q => mobius q.2 * f (q.1 / q.2))) := by
+    rw [divSum_eq, sum_map_bind]
+    apply congrArg sumZL
+    apply List.map_congr_left
+    intro d _
+    show g d = sumZL (((divisors d).map (fun e => (d, e))).map
+      (fun q => mobius q.2 * f (q.1 / q.2)))
+    rw [h d, divSum_eq, List.map_map]
+    try rfl
+  have hmem' : ∀ d e : Nat,
+      (d, e) ∈ List.flatMap (divisors n) (fun d => (divisors d).map (fun e => (d, e))) ↔
+        d ∣ n ∧ e ∣ d := by
+    intro d e
+    constructor
+    · intro hp
+      obtain ⟨d', hd', hm⟩ := mem_flatMap.mp hp
+      obtain ⟨hdd, he⟩ := mem_pair_map hm
+      rw [hdd] at hd' he
+      exact ⟨dvd_of_mem_divisors hd', dvd_of_mem_divisors he⟩
+    · intro hp
+      obtain ⟨hdn, hed⟩ := hp
+      apply mem_flatMap.mpr
+      refine ⟨d, (mem_divisors hn).mpr hdn, ?_⟩
+      exact List.mem_map.mpr ⟨e, (mem_divisors (pos_of_dvd_of_pos hdn hn)).mpr hed, rfl⟩
+  have hnodup' : Nodup (List.flatMap (divisors n) (fun d => (divisors d).map (fun e => (d, e)))) :=
+    nodup_flatMap (nodup_divisors n) (fun d _ => nodup_pair_map d (nodup_divisors d))
+      (fun a _ b _ hab x hx hxb => hab (pair_fst_eq_of_mem hx hxb))
+  -- `(d, e) ↦ (e, d/e)` maps it bijectively onto `divPairs n`
+  have hperm : Perm ((List.flatMap (divisors n) (fun d => (divisors d).map (fun e => (d, e)))).map
+      (fun q => (q.2, q.1 / q.2))) (divPairs n) := by
+    apply perm_map_of_bijection hnodup' (nodup_divPairs n)
+    · intro q hq
+      obtain ⟨d, e⟩ := q
+      obtain ⟨hdn, hed⟩ := (hmem' d e).mp hq
+      show (e, d / e) ∈ divPairs n
+      rw [mem_divPairs hn]
+      have hdpos : 0 < d := pos_of_dvd_of_pos hdn hn
+      have hepos : 0 < e := pos_of_dvd_of_pos hed hdpos
+      obtain ⟨a, ha⟩ := dvd_iff.mp hdn
+      obtain ⟨b, hb⟩ := dvd_iff.mp hed
+      have h1 : n = e * (b * a) := by
+        rw [ha, hb]
+        ring
+      refine ⟨dvd_intro (b * a) h1, ?_⟩
+      rw [h1, mul_div_cancel_left' (b * a) hepos, hb, mul_div_cancel_left' b hepos]
+      exact dvd_mul_right b a
+    · intro q₁ hq₁ q₂ hq₂ hxy
+      obtain ⟨d₁, e₁⟩ := q₁
+      obtain ⟨d₂, e₂⟩ := q₂
+      obtain ⟨hd₁n, he₁⟩ := (hmem' d₁ e₁).mp hq₁
+      obtain ⟨hd₂n, he₂⟩ := (hmem' d₂ e₂).mp hq₂
+      have h1 : e₁ = e₂ := congrArg Prod.fst hxy
+      have h2 : d₁ / e₁ = d₂ / e₂ := congrArg Prod.snd hxy
+      have hp₁ : 0 < e₁ := pos_of_dvd_of_pos he₁ (pos_of_dvd_of_pos hd₁n hn)
+      have hp₂ : 0 < e₂ := pos_of_dvd_of_pos he₂ (pos_of_dvd_of_pos hd₂n hn)
+      have hd : d₁ = d₂ := by
+        rw [← mul_div_cancel_of_dvd hp₁ he₁, ← mul_div_cancel_of_dvd hp₂ he₂, h2, h1]
+      rw [hd, h1]
+    · intro q hq
+      obtain ⟨u, v⟩ := q
+      obtain ⟨hun, hvn⟩ := (mem_divPairs hn).mp hq
+      have hupos : 0 < u := pos_of_dvd_of_pos hun hn
+      refine ⟨(u * v, u), ?_, ?_⟩
+      · apply (hmem' (u * v) u).mpr
+        refine ⟨?_, dvd_mul_right u v⟩
+        rw [← mul_div_cancel_of_dvd hupos hun]
+        exact dvd_mul_mul (dvd_refl u) hvn
+      · show (u, u * v / u) = (u, v)
+        rw [mul_div_cancel_left' v hupos]
+  rw [hL, sum_map_reindex (h := fun q => mobius q.1 * f q.2) hperm (fun q _ => rfl)]
+  have := pairSum_mobius f hn
+  rw [pairSum_def] at this
+  exact this
+
+/-! ## Multiplicativity of φ -/
+
+/-- The cartesian product of two lists. -/
+def prodList (l₁ l₂ : List Nat) : List (Nat × Nat) :=
+  List.flatMap l₁ (fun a => l₂.map (fun b => (a, b)))
+
+theorem prodList_eq (l₁ l₂ : List Nat) :
+    prodList l₁ l₂ = List.flatMap l₁ (fun a => l₂.map (fun b => (a, b))) unfolding prodList := rfl
+
+/-- Membership in the cartesian product. -/
+theorem mem_prodList {l₁ l₂ : List Nat} {a b : Nat} : (a, b) ∈ prodList l₁ l₂ ↔ a ∈ l₁ ∧ b ∈ l₂ := by
+  rw [prodList_eq]
+  constructor
+  · intro h
+    obtain ⟨a', ha', hm⟩ := mem_flatMap.mp h
+    obtain ⟨haa, hb⟩ := mem_pair_map hm
+    rw [haa] at ha'
+    exact ⟨ha', hb⟩
+  · intro h
+    exact mem_flatMap.mpr ⟨a, h.left, List.mem_map.mpr ⟨b, h.right, rfl⟩⟩
+
+/-- The length of the product is the product of the lengths. -/
+theorem length_prodList (l₁ l₂ : List Nat) :
+    (prodList l₁ l₂).length = l₁.length * l₂.length := by
+  rw [prodList_eq]
+  induction l₁ with
+  | nil => rw [flatMap_nil, length_nil', length_nil', _root_.Nat.zero_mul]
+  | cons a l₁ ih =>
+    rw [flatMap_cons, List.length_append, List.length_map, ih, length_cons']
+    ring
+
+/-- The product of duplicate-free lists is duplicate-free. -/
+theorem nodup_prodList {l₁ l₂ : List Nat} (h₁ : Nodup l₁) (h₂ : Nodup l₂) :
+    Nodup (prodList l₁ l₂) := by
+  rw [prodList_eq]
+  exact nodup_flatMap h₁ (fun a _ => nodup_pair_map a h₂)
+    (fun a _ b _ hab x hx hxb => hab (pair_fst_eq_of_mem hx hxb))
+
+/-- The residues `k < n` coprime to `n` (`NumberTheory3`'s `coprimeL n n`). -/
+def coprimeList (n : Nat) : List Nat := coprimeL n n
+
+theorem coprimeList_eq (n : Nat) : coprimeList n = coprimeL n n unfolding coprimeList := rfl
+
+theorem mem_coprimeList {n k : Nat} : k ∈ coprimeList n ↔ k < n ∧ _root_.Nat.gcd k n = 1 := by
+  rw [coprimeList_eq]
+  exact mem_coprimeL n k n
+
+/-- `coprimeList n` has no duplicates. -/
+theorem nodup_coprimeList (n : Nat) : Nodup (coprimeList n) := by
+  rw [coprimeList_eq]
+  exact nodup_coprimeL n n
+
+theorem length_eraseL {α : Type} [DecidableEq α] {x : α} :
+    {l : List α} → x ∈ l → l.length = (eraseL l x).length + 1
+  | [], h => absurd h (List.not_mem_nil x)
+  | b :: l, h => by
+    rw [eraseL_cons]
+    by_cases e : b = x
+    · rw [if_pos e, length_cons']
+    · rw [if_neg e, length_cons', length_cons']
+      cases List.mem_cons.mp h with
+      | inl e2 => exact absurd e2.symm e
+      | inr hm => rw [length_eraseL hm]
+
+/-- Permutations have the same length. -/
+theorem perm_length {α : Type} [DecidableEq α] : {l₁ l₂ : List α} → Perm l₁ l₂ → l₁.length = l₂.length
+  | [], l₂, h => by rw [Perm.nil_eq h]
+  | x :: l₁, l₂, h => by
+    have hx : x ∈ l₂ := h.mem_iff.mp (List.mem_cons_self x l₁)
+    have h2 : Perm l₁ (eraseL l₂ x) := (h.trans (perm_cons_erase hx)).cons_inv
+    rw [length_cons', length_eraseL hx, perm_length h2]
+
+/-- Coprime `m`, `n` dividing `x` ⇒ `mn ∣ x`. -/
+theorem mul_dvd_of_coprime {m n x : Nat} (h : _root_.Nat.gcd m n = 1) (hm : m ∣ x) (hn : n ∣ x) :
+    m * n ∣ x := by
+  obtain ⟨c, hc⟩ := dvd_iff.mp hm
+  have h2 : n ∣ m * c := by
+    rw [← hc]
+    exact hn
+  obtain ⟨d, hd⟩ := dvd_iff.mp (dvd_of_dvd_mul_coprime h h2)
+  apply dvd_intro d
+  rw [hc, hd]
+  ring
+
+/-- `gcd k (mn) = 1` ⇒ `gcd k m = 1`. -/
+theorem coprime_of_coprime_mul {k m n : Nat} (h : _root_.Nat.gcd k (m * n) = 1) :
+    _root_.Nat.gcd k m = 1 := by
+  apply dvd_one
+  rw [← h]
+  exact dvd_gcd (gcd_dvd_left k m) (dvd_trans (gcd_dvd_right k m) (dvd_mul_right m n))
+
+/-- The Chinese remainder theorem with natural residues. -/
+theorem crt_nat {m n a b : Nat} (h : _root_.Nat.gcd m n = 1) (hm : 0 < m) (hn : 0 < n)
+    (ha : a < m) (hb : b < n) : ∃ k, k < m * n ∧ k % m = a ∧ k % n = b := by
+  by_cases hn1 : n = 1
+  · refine ⟨a, ?_, _root_.Nat.mod_eq_of_lt a m ha, ?_⟩
+    · rw [hn1, _root_.Nat.mul_one]
+      exact ha
+    · rw [hn1]
+      omega
+  · obtain ⟨c, hc⟩ := exists_inv_mod (show 2 ≤ n by omega) h
+    have hna : a ≤ n * a := by
+      have := _root_.Nat.mul_le_mul_right a (show 1 ≤ n by omega)
+      rw [_root_.Nat.one_mul] at this
+      exact this
+    have hs : a + (b + n * a - a) = n * a + b := by omega
+    refine ⟨(a + m * (c * (b + n * a - a))) % (m * n), ?_, ?_, ?_⟩
+    · exact _root_.Nat.mod_lt _ _ (_root_.Nat.mul_pos hm hn)
+    · rw [_root_.Nat.mod_mod_of_mul _ m n hm hn, _root_.Nat.add_comm, mul_add_mod,
+        _root_.Nat.mod_eq_of_lt a m ha]
+    · rw [_root_.Nat.mul_comm m n, _root_.Nat.mod_mod_of_mul _ n m hn hm, add_mod,
+        ← _root_.Nat.mul_assoc, ← mul_mod_left (m * c), hc, _root_.Nat.one_mul, ← add_mod, hs,
+        mul_add_mod, _root_.Nat.mod_eq_of_lt b n hb]
+
+/-- **φ is multiplicative**: `gcd(m, n) = 1` ⇒ `φ(mn) = φ(m)·φ(n)`; `k ↦ (k mod m, k mod n)` is
+the bijection of the Chinese remainder theorem. -/
+theorem totient_mul {m n : Nat} (hm : 0 < m) (hn : 0 < n)
+    (h : _root_.Nat.gcd m n = 1) : totient (m * n) = totient m * totient n := by
+  rw [totient_eq, totient_eq, totient_eq, ← coprimeList_eq, ← coprimeList_eq, ← coprimeList_eq,
+    ← length_prodList, ← List.length_map (fun k => (k % m, k % n))]
+  apply perm_length
+  apply perm_map_of_bijection (nodup_coprimeList (m * n))
+    (nodup_prodList (nodup_coprimeList m) (nodup_coprimeList n))
+  · -- into: `gcd(k mod m, m) = gcd(k, m) = 1`
+    intro k hk
+    have hk' := mem_coprimeList.mp hk
+    apply mem_prodList.mpr
+    constructor
+    · apply mem_coprimeList.mpr
+      refine ⟨_root_.Nat.mod_lt k m hm, ?_⟩
+      rw [← gcd_rec, gcd_comm]
+      exact coprime_of_coprime_mul hk'.right
+    · apply mem_coprimeList.mpr
+      refine ⟨_root_.Nat.mod_lt k n hn, ?_⟩
+      rw [← gcd_rec, gcd_comm]
+      rw [_root_.Nat.mul_comm m n] at hk'
+      exact coprime_of_coprime_mul hk'.right
+  · -- injective: congruent mod `m` and `n`, coprime ⇒ congruent mod `mn`; in range, so equal
+    intro k hk l hl hkl
+    have hk' := (mem_coprimeList.mp hk).left
+    have hl' := (mem_coprimeList.mp hl).left
+    have hkm : k % m = l % m := congrArg Prod.fst hkl
+    have hkn : k % n = l % n := congrArg Prod.snd hkl
+    have key : ∀ x y : Nat, x % m = y % m → x % n = y % n → x < m * n → y ≤ x → x = y := by
+      intro x y hm' hn' hy hyx
+      have hd := mul_dvd_of_coprime h (dvd_sub_of_mod_eq hm') (dvd_sub_of_mod_eq hn')
+      by_cases h0 : x - y = 0
+      · omega
+      · have := le_of_dvd (by omega) hd
+        omega
+    cases _root_.Nat.le_total l k with
+    | inl hlk => exact key k l hkm hkn hk' hlk
+    | inr hkl' => exact (key l k hkm.symm hkn.symm hl' hkl').symm
+  · -- surjective: the Chinese remainder theorem
+    intro q hq
+    obtain ⟨a, b⟩ := q
+    obtain ⟨ha, hb⟩ := mem_prodList.mp hq
+    obtain ⟨ham, hga⟩ := mem_coprimeList.mp ha
+    obtain ⟨hbn, hgb⟩ := mem_coprimeList.mp hb
+    obtain ⟨k, hklt, hkm, hkn⟩ := crt_nat h hm hn ham hbn
+    refine ⟨k, mem_coprimeList.mpr ⟨hklt, ?_⟩, ?_⟩
+    · have hg1 : _root_.Nat.gcd m k = 1 := by rw [gcd_rec, hkm]; exact hga
+      have hg2 : _root_.Nat.gcd n k = 1 := by rw [gcd_rec, hkn]; exact hgb
+      rw [gcd_comm]
+      exact coprime_mul hg1 hg2
+    · show (k % m, k % n) = (a, b)
+      rw [hkm, hkn]
+
+/-! ## `Σ_{d∣n} φ(d) = n` -/
+
+theorem notdec_false {P : Prop} [Decidable P] (h : P) : (!decide P) = false := by
+  rw [decide_eq_true_of h]
+  try rfl
+
+/-- Splitting the length of a list by a Boolean predicate. -/
+theorem length_filter_partition {β : Type} [DecidableEq β] (l : List Nat) (f : Nat → β) (b : β) :
+    l.length = (l.filter (fun x => decide (f x = b))).length +
+      (l.filter (fun x => !decide (f x = b))).length := by
+  induction l with
+  | nil => rw [List.filter_nil, List.filter_nil, length_nil']
+  | cons x l ih =>
+    by_cases hx : f x = b
+    · rw [List.filter_cons_of_pos (p := fun x => decide (f x = b)) l (decide_eq_true_of hx),
+        List.filter_cons_of_neg (p := fun x => !decide (f x = b)) l (notdec_false hx),
+        length_cons', length_cons', ih]
+      try omega
+    · rw [List.filter_cons_of_neg (p := fun x => decide (f x = b)) l (decide_eq_false_of hx),
+        List.filter_cons_of_pos (p := fun x => !decide (f x = b)) l (notdec_of hx),
+        length_cons', length_cons', ih]
+      try omega
+
+/-- Removing the fibre over `b` does not change the fibre over `b' ≠ b`. -/
+theorem filter_ne_filter_eq {β : Type} [DecidableEq β] (f : Nat → β) {b b' : β} (hne : b' ≠ b) :
+    (l : List Nat) → ((l.filter (fun z => !decide (f z = b))).filter (fun z => decide (f z = b')))
+      = l.filter (fun z => decide (f z = b'))
+  | [] => by
+    rw [List.filter_nil]
+    try rw [List.filter_nil]
+  | y :: l => by
+    have ih := filter_ne_filter_eq f hne l
+    by_cases h1 : f y = b'
+    · have h2 : f y ≠ b := fun e => hne (h1.symm.trans e)
+      rw [List.filter_cons_of_pos (p := fun z => !decide (f z = b)) l (notdec_of h2),
+        List.filter_cons_of_pos (p := fun z => decide (f z = b'))
+          (List.filter (fun z => !decide (f z = b)) l) (decide_eq_true_of h1),
+        List.filter_cons_of_pos (p := fun z => decide (f z = b')) l (decide_eq_true_of h1), ih]
+    · rw [List.filter_cons_of_neg (p := fun z => decide (f z = b')) l (decide_eq_false_of h1)]
+      by_cases h2 : f y = b
+      · rw [List.filter_cons_of_neg (p := fun z => !decide (f z = b)) l (notdec_false h2), ih]
+      · rw [List.filter_cons_of_pos (p := fun z => !decide (f z = b)) l (notdec_of h2),
+          List.filter_cons_of_neg (p := fun z => decide (f z = b'))
+          (List.filter (fun z => !decide (f z = b)) l) (decide_eq_false_of h1), ih]
+
+/-- Counting by fibres: sorting `l` by the value of `f` (in the duplicate-free `s`), the length is
+the sum of the fibre lengths. -/
+theorem length_eq_sum_filter {β : Type} [DecidableEq β] (l : List Nat) (s : List β)
+    (hs : Nodup s) (f : Nat → β) (h : ∀ x, x ∈ l → f x ∈ s) :
+    l.length = (s.map (fun b => (l.filter (fun x => decide (f x = b))).length)).sum := by
+  induction s generalizing l with
+  | nil =>
+    intro h
+    cases l with
+    | nil => rw [List.map_nil, List.sum_nil, length_nil']
+    | cons x l =>
+      have hx := h x (List.mem_cons_self x l)
+      exact absurd hx (List.not_mem_nil _)
+  | cons b s ih =>
+    intro h
+    obtain ⟨hb, hs'⟩ := nodup_cons.mp hs
+    have hl' : ∀ x, x ∈ l.filter (fun x => !decide (f x = b)) → f x ∈ s := by
+      intro x hx
+      have hx' := List.mem_filter.mp hx
+      cases List.mem_cons.mp (h x hx'.left) with
+      | inl e => exact absurd e (notdec_true hx'.right)
+      | inr e => exact e
+    rw [length_filter_partition l f b, ih hs' _ hl', List.map_cons, List.sum_cons]
+    have e : s.map (fun b' => ((l.filter (fun x => !decide (f x = b))).filter
+          (fun x => decide (f x = b'))).length)
+        = s.map (fun b' => (l.filter (fun x => decide (f x = b'))).length) := by
+      apply List.map_congr_left
+      intro b' hb'
+      have hne : b' ≠ b := fun e => hb (by rw [← e]; exact hb')
+      show ((l.filter (fun x => !decide (f x = b))).filter (fun x => decide (f x = b'))).length
+        = (l.filter (fun x => decide (f x = b'))).length
+      rw [filter_ne_filter_eq f hne l]
+    rw [e]
+
+/-- The numbers `n − 1, …, 0` (Lean's `List.range n`, reversed). -/
+def rangeN : Nat → List Nat
+  | 0 => []
+  | m + 1 => m :: rangeN m
+
+theorem rangeN_zero : rangeN 0 = [] unfolding rangeN := rfl
+
+theorem rangeN_succ (m : Nat) : rangeN (m + 1) = m :: rangeN m unfolding rangeN := rfl
+
+theorem mem_rangeN {k : Nat} : (m : Nat) → (k ∈ rangeN m ↔ k < m)
+  | 0 => by
+    rw [rangeN_zero]
+    constructor
+    · intro h
+      exact absurd h (List.not_mem_nil k)
+    · intro h
+      omega
+  | m + 1 => by
+    rw [rangeN_succ]
+    have ih := mem_rangeN (k := k) m
+    constructor
+    · intro h
+      cases List.mem_cons.mp h with
+      | inl e => omega
+      | inr h' =>
+        have := ih.mp h'
+        omega
+    · intro h
+      by_cases e : k = m
+      · rw [e]
+        exact List.mem_cons_self m _
+      · exact List.mem_cons_of_mem m (ih.mpr (by omega))
+
+theorem nodup_rangeN : (m : Nat) → Nodup (rangeN m)
+  | 0 => by
+    rw [rangeN_zero]
+    exact nodup_nil
+  | m + 1 => by
+    rw [rangeN_succ]
+    apply nodup_cons.mpr
+    refine ⟨fun h => ?_, nodup_rangeN m⟩
+    have := (mem_rangeN m).mp h
+    omega
+
+theorem length_rangeN : (m : Nat) → (rangeN m).length = m
+  | 0 => by rw [rangeN_zero, length_nil']
+  | m + 1 => by rw [rangeN_succ, length_cons', length_rangeN m]
+
+/-- `gcd(g·a, g·b) = g·gcd(a, b)`. -/
+theorem gcd_mul_left' (g a b : Nat) :
+    _root_.Nat.gcd (g * a) (g * b) = g * _root_.Nat.gcd a b := by
+  rw [_root_.Nat.mul_comm g a, _root_.Nat.mul_comm g b, _root_.Nat.gcd_mul_right,
+    _root_.Nat.mul_comm]
+
+theorem sum_map_eraseL_nat {α : Type} [DecidableEq α] (f : α → Nat) {x : α} :
+    {l : List α} → x ∈ l → (l.map f).sum = f x + ((eraseL l x).map f).sum
+  | [], h => absurd h (List.not_mem_nil x)
+  | b :: l, h => by
+    rw [eraseL_cons]
+    by_cases e : b = x
+    · rw [if_pos e, List.map_cons, List.sum_cons, e]
+    · rw [if_neg e, List.map_cons, List.map_cons, List.sum_cons, List.sum_cons]
+      cases List.mem_cons.mp h with
+      | inl e2 => exact absurd e2.symm e
+      | inr hm =>
+        rw [sum_map_eraseL_nat f hm]
+        omega
+
+/-- Permuting a list keeps the (natural) sum of any function of its entries. -/
+theorem perm_sum_nat {α : Type} [DecidableEq α] (f : α → Nat) :
+    {l₁ l₂ : List α} → Perm l₁ l₂ → (l₁.map f).sum = (l₂.map f).sum
+  | [], l₂, h => by rw [Perm.nil_eq h]
+  | x :: l₁, l₂, h => by
+    have hx : x ∈ l₂ := h.mem_iff.mp (List.mem_cons_self x l₁)
+    have h2 : Perm l₁ (eraseL l₂ x) := (h.trans (perm_cons_erase hx)).cons_inv
+    rw [List.map_cons, List.sum_cons, sum_map_eraseL_nat f hx, perm_sum_nat f h2]
+
+/-- **`Σ_{d∣n} φ(d) = n`** (`n ≥ 1`): sort `[0, n)` by `gcd(k, n)`; there are `φ(n/g)` numbers `k`
+with `gcd(k, n) = g`. -/
+theorem sum_totient_divisors {n : Nat} (hn : 0 < n) : ((divisors n).map totient).sum = n := by
+  have hfiber : n = ((divisors n).map (fun g =>
+      ((rangeN n).filter (fun k => decide (_root_.Nat.gcd k n = g))).length)).sum := by
+    have h1 := length_eq_sum_filter (rangeN n) (divisors n) (nodup_divisors n)
+      (fun k => _root_.Nat.gcd k n) (fun k _ => (mem_divisors hn).mpr (gcd_dvd_right k n))
+    rw [length_rangeN] at h1
+    exact h1
+  have hcount : ∀ g, g ∈ divisors n →
+      ((rangeN n).filter (fun k => decide (_root_.Nat.gcd k n = g))).length = totient (n / g) := by
+    intro g hg
+    have hgn := dvd_of_mem_divisors hg
+    have hgpos : 0 < g := pos_of_dvd_of_pos hgn hn
+    have hng : g * (n / g) = n := mul_div_cancel_of_dvd hgpos hgn
+    have hgcd : ∀ k, _root_.Nat.gcd (g * k) n = g * _root_.Nat.gcd k (n / g) := by
+      intro k
+      rw [← gcd_mul_left', hng]
+    rw [totient_eq, ← coprimeList_eq]
+    apply Eq.symm
+    rw [← List.length_map (fun k => g * k)]
+    apply perm_length
+    apply perm_map_of_bijection (nodup_coprimeList (n / g))
+      (nodup_filter' _ (nodup_rangeN n))
+    · intro k hk
+      obtain ⟨hk1, hk2⟩ := mem_coprimeList.mp hk
+      apply List.mem_filter.mpr
+      refine ⟨(mem_rangeN n).mpr ?_, decide_eq_true_of ?_⟩
+      · have := _root_.Nat.mul_lt_mul_of_lt g hgpos hk1
+        rw [_root_.Nat.mul_comm (n / g) g, hng, _root_.Nat.mul_comm] at this
+        exact this
+      · rw [hgcd, hk2, _root_.Nat.mul_one]
+    · intro k _ l _ hkl
+      exact mul_left_cancel' hgpos hkl
+    · intro k hk
+      have hk' := List.mem_filter.mp hk
+      have hkn := (mem_rangeN n).mp hk'.left
+      have hgk : _root_.Nat.gcd k n = g := of_decide_eq_true hk'.right
+      have hgk' : g ∣ k := by
+        rw [← hgk]
+        exact gcd_dvd_left k n
+      obtain ⟨k', hk''⟩ := dvd_iff.mp hgk'
+      refine ⟨k', mem_coprimeList.mpr ⟨?_, ?_⟩, hk''.symm⟩
+      · apply _root_.Nat.le_of_not_lt
+        intro hle
+        have := _root_.Nat.mul_le_mul_left g (show n / g ≤ k' by omega)
+        rw [hng, ← hk''] at this
+        omega
+      · have h1 := hgcd k'
+        rw [← hk'', hgk] at h1
+        apply mul_left_cancel' hgpos
+        rw [← h1, _root_.Nat.mul_one]
+  have hsum1 : n = ((divisors n).map (fun g => totient (n / g))).sum := by
+    rw [List.map_congr_left (divisors n) hcount] at hfiber
+    exact hfiber
+  -- the complementary reindexing `g ↦ n/g`
+  have hcomp : ∀ d, d ∣ n → n / (n / d) = d := by
+    intro d hd
+    have hdpos : 0 < d := pos_of_dvd_of_pos hd hn
+    have hq := div_pos_of_dvd hn hd
+    have e := mul_div_cancel_of_dvd hdpos hd
+    have e2 : (n / d) * d = n := by rw [_root_.Nat.mul_comm]; exact e
+    have e3 := mul_div_cancel_left' d hq
+    rw [e2] at e3
+    exact e3
+  have hperm : Perm ((divisors n).map (fun g => n / g)) (divisors n) := by
+    apply perm_map_of_bijection (nodup_divisors n) (nodup_divisors n)
+    · intro d hd
+      exact (mem_divisors hn).mpr (div_dvd_of_dvd' (dvd_of_mem_divisors hd))
+    · intro d₁ hd₁ d₂ hd₂ h
+      rw [← hcomp d₁ (dvd_of_mem_divisors hd₁), ← hcomp d₂ (dvd_of_mem_divisors hd₂)]
+      show n / (n / d₁) = n / (n / d₂)
+      rw [h]
+    · intro e he
+      have hen := dvd_of_mem_divisors he
+      exact ⟨n / e, (mem_divisors hn).mpr (div_dvd_of_dvd' hen), hcomp e hen⟩
+  have h2 := perm_sum_nat totient hperm
+  rw [List.map_map] at h2
+  rw [← h2]
+  exact hsum1.symm
+
+/-- **`φ(n) = Σ_{d∣n} μ(d)·(n/d)`** (from `sum_totient_divisors` and Möbius inversion). -/
+theorem totient_eq_divSum_mobius {n : Nat} (hn : 0 < n) :
+    (totient n : Int) = divSum (fun d => mobius d * ((n / d : Nat) : Int)) n := by
+  have h1 := mobius_inversion (f := fun e => (totient e : Int)) hn
+  refine Eq.trans h1.symm ?_
+  apply divSum_congr
+  intro d hd
+  show mobius d * divSum (fun e => (totient e : Int)) (n / d) = mobius d * ((n / d : Nat) : Int)
+  rw [divSum_eq, sum_map_natCast (divisors (n / d)) totient,
+    sum_totient_divisors (div_pos_of_dvd hn hd)]
+
+end NumberTheory
+
+end Leemath
