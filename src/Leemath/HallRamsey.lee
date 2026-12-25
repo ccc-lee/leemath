@@ -1,0 +1,790 @@
+/-! # Leemath.HallRamsey
+
+**Hall's marriage theorem and the Ramsey number `R(3,3) = 6`.** Only excluded middle
+(`Leemath.Logic`) and the standard axioms; no new axioms.
+
+Finite sets are `List Nat`; a family of sets is an index function `A : α → List Nat` with an
+index list `I : List α`. The union `unionOf A I` is a duplicate-free `List Nat`, and `cardUnion`
+is its length.
+
+- **`hall`**: Hall's condition (every subfamily's union is at least as large as the subfamily)
+  ⇒ a system of distinct representatives exists (an injective choice function `f`,
+  `f i ∈ A i`). Induction on `|I|`: with a tight subfamily (union size exactly the subfamily
+  size) split into the tight part and the rest; otherwise pick an element of one set, delete it
+  from the others and use the induction hypothesis.
+- **`hall_necessary`**: the converse: distinct representatives ⇒ Hall's condition.
+- **`hall_fin`**: the version indexed by `Fin n` (leemath's `Leemath.Fin`).
+- **`ramsey33_upper`**: every red/blue colouring of the edges of `K₆` has a monochromatic
+  triangle (pigeonhole: three of the five edges at vertex 0 share a colour). The colouring need
+  not even be symmetric.
+- **`cycleColor_no_mono`**: the 5-cycle colouring of `K₅` (cycle neighbours red) has no
+  monochromatic triangle, so `R(3,3) = 6` (**`ramsey33`**).
+
+Lean's `List.finRange` and its lemmas are defined here for `Leemath.Fin`; the finite checks over
+`Fin 5` are done with a Boolean checker `allBelow` and `decide`.
+-/
+import Leemath.ListBasic
+import Leemath.Finite
+
+namespace Leemath
+
+open List
+
+/-- **Same elements, no duplicates ⇒ same length** (the size of a finite set is well defined). -/
+theorem length_eq_of_nodup_mem {α : Type} {l m : List α} (hl : l.Nodup) (hm : m.Nodup)
+    (h : ∀ x, x ∈ l ↔ x ∈ m) : l.length = m.length :=
+  Nat.le_antisymm
+    (hl.length_le_of_subset (fun x hx => (h x).mp hx))
+    (hm.length_le_of_subset (fun x hx => (h x).mpr hx))
+
+/-- **A proper subset is smaller**: a duplicate-free `l ⊆ m` with an element of `m` outside
+`l` ⇒ `|l| < |m|`. -/
+theorem length_lt_of_nodup_subset {α : Type} {l m : List α} (hl : l.Nodup)
+    (hsub : ∀ x, x ∈ l → x ∈ m) {y : α} (hy : y ∈ m) (hyl : ¬y ∈ l) : l.length < m.length := by
+  have h1 : (y :: l).Nodup := Nodup.cons hyl hl
+  have hsub' : List.Subset (y :: l) m := by
+    intro x hx
+    cases mem_cons.mp hx with
+    | inl h =>
+      rw [h]
+      exact hy
+    | inr h => exact hsub x h
+  have h2 := h1.length_le_of_subset hsub'
+  rw [length_cons] at h2
+  omega
+
+/-- **Disjoint duplicate-free lists append to a duplicate-free list.** -/
+theorem nodup_append_of_disjoint {α : Type} {l m : List α} (hl : l.Nodup) (hm : m.Nodup)
+    (hdis : ∀ x, x ∈ l → ¬x ∈ m) : (l ++ m).Nodup :=
+  nodup_append.mpr ⟨hl, hm, fun a ha b hb hab => hdis a ha (by rw [hab]; exact hb)⟩
+
+/-- **A function injective on a list keeps it duplicate-free.** -/
+theorem nodup_map_on {α : Type} {f : α → Nat} {l : List α} (hl : l.Nodup)
+    (hinj : ∀ x, x ∈ l → ∀ y, y ∈ l → f x = f y → x = y) : (l.map f).Nodup := by
+  induction l with
+  | nil =>
+    rw [map_nil]
+    exact Nodup.nil
+  | cons a l ih =>
+    have hl' := nodup_cons.mp hl
+    rw [map_cons]
+    refine Nodup.cons ?_ (ih hl'.2 (fun x hx y hy h =>
+      hinj x (mem_cons_of_mem a hx) y (mem_cons_of_mem a hy) h))
+    intro h
+    obtain ⟨y, hy, hfy⟩ := mem_map.mp h
+    have : a = y := hinj a (mem_cons_self a l) y (mem_cons_of_mem a hy) hfy.symm
+    exact hl'.1 (by rw [this]; exact hy)
+
+/-- **The two halves of a filter add up**: `|filter p l| + |filter (¬p) l| = |l|`. -/
+theorem length_filter_add {α : Type} (p : α → Bool) (l : List α) :
+    (l.filter p).length + (l.filter (fun x => !p x)).length = l.length := by
+  induction l with
+  | nil => rw [filter_nil, filter_nil, length_nil]
+  | cons a l ih =>
+    cases hp : p a with
+    | true =>
+      have hnp : (!p a) = false := by rw [hp]; all_goals rfl
+      rw [filter_cons_of_pos l hp, filter_cons_of_neg (p := fun x => !p x) l hnp, length_cons,
+        length_cons]
+      all_goals omega
+    | false =>
+      have hnp : (!p a) = true := by rw [hp]; all_goals rfl
+      rw [filter_cons_of_neg l hp, filter_cons_of_pos (p := fun x => !p x) l hnp, length_cons,
+        length_cons]
+      all_goals omega
+
+/-- Insert `x` into the list (unchanged if already there): the basic step of a union without
+duplicates. -/
+def insertNew (x : Nat) (l : List Nat) : List Nat :=
+  if x ∈ l then l else x :: l
+
+/-- Membership in `insertNew`. -/
+theorem mem_insertNew {x y : Nat} {l : List Nat} : y ∈ insertNew x l ↔ y = x ∨ y ∈ l := by
+  unfold insertNew
+  by_cases h : x ∈ l
+  · rw [if_pos h]
+    constructor
+    · intro hy
+      exact Or.inr hy
+    · intro hy
+      cases hy with
+      | inl e =>
+        rw [e]
+        exact h
+      | inr hy => exact hy
+  · rw [if_neg h, mem_cons]
+
+/-- `insertNew` keeps a list duplicate-free. -/
+theorem nodup_insertNew {x : Nat} {l : List Nat} (hl : l.Nodup) : (insertNew x l).Nodup := by
+  unfold insertNew
+  by_cases h : x ∈ l
+  · rw [if_pos h]
+    exact hl
+  · rw [if_neg h]
+    exact Nodup.cons h hl
+
+/-- Membership after repeated `insertNew`. -/
+theorem mem_foldr_insertNew {x : Nat} {l acc : List Nat} :
+    x ∈ l.foldr insertNew acc ↔ x ∈ l ∨ x ∈ acc := by
+  induction l generalizing acc with
+  | nil =>
+    rw [foldr_nil]
+    exact ⟨Or.inr, fun h => h.elim (fun h => (not_mem_nil x h).elim) id⟩
+  | cons a l ih =>
+    rw [foldr_cons, mem_insertNew, ih, mem_cons]
+    constructor
+    · intro h
+      cases h with
+      | inl h => exact Or.inl (Or.inl h)
+      | inr h =>
+        cases h with
+        | inl h => exact Or.inl (Or.inr h)
+        | inr h => exact Or.inr h
+    · intro h
+      cases h with
+      | inl h =>
+        cases h with
+        | inl h => exact Or.inl h
+        | inr h => exact Or.inr (Or.inl h)
+      | inr h => exact Or.inr (Or.inr h)
+
+/-- Repeated `insertNew` keeps a list duplicate-free. -/
+theorem nodup_foldr_insertNew {l acc : List Nat} (hacc : acc.Nodup) :
+    (l.foldr insertNew acc).Nodup := by
+  induction l with
+  | nil =>
+    rw [foldr_nil]
+    exact hacc
+  | cons a l ih =>
+    rw [foldr_cons]
+    exact nodup_insertNew ih
+
+/-- **The union of a family of sets** (as a `List Nat` without duplicates). -/
+def unionOf {α : Type} (A : α → List Nat) : List α → List Nat
+  | [] => []
+  | i :: I => (A i).foldr insertNew (unionOf A I)
+
+theorem unionOf_nil {α : Type} (A : α → List Nat) : unionOf A [] = [] unfolding unionOf := rfl
+
+theorem unionOf_cons {α : Type} (A : α → List Nat) (i : α) (I : List α) :
+    unionOf A (i :: I) = (A i).foldr insertNew (unionOf A I) unfolding unionOf := rfl
+
+/-- Membership in the union: `x ∈ ⋃_{i∈I} A i ↔ ∃ i ∈ I, x ∈ A i`. -/
+theorem mem_unionOf {α : Type} {A : α → List Nat} {I : List α} {x : Nat} :
+    x ∈ unionOf A I ↔ ∃ i, i ∈ I ∧ x ∈ A i := by
+  induction I with
+  | nil =>
+    rw [unionOf_nil]
+    exact ⟨fun h => (not_mem_nil x h).elim, fun h => by
+      obtain ⟨i, hi, _⟩ := h
+      exact (not_mem_nil i hi).elim⟩
+  | cons a I ih =>
+    rw [unionOf_cons, mem_foldr_insertNew, ih]
+    constructor
+    · intro h
+      cases h with
+      | inl h => exact ⟨a, mem_cons_self a I, h⟩
+      | inr h =>
+        obtain ⟨i, hi, hx⟩ := h
+        exact ⟨i, mem_cons_of_mem a hi, hx⟩
+    · intro h
+      obtain ⟨i, hi, hx⟩ := h
+      cases mem_cons.mp hi with
+      | inl h =>
+        rw [h] at hx
+        exact Or.inl hx
+      | inr h => exact Or.inr ⟨i, h, hx⟩
+
+/-- The union has no duplicates. -/
+theorem nodup_unionOf {α : Type} (A : α → List Nat) (I : List α) : (unionOf A I).Nodup := by
+  induction I with
+  | nil =>
+    rw [unionOf_nil]
+    exact Nodup.nil
+  | cons a I ih =>
+    rw [unionOf_cons]
+    exact nodup_foldr_insertNew ih
+
+/-- **The size of the union.** -/
+def cardUnion {α : Type} (A : α → List Nat) (I : List α) : Nat := (unionOf A I).length
+
+theorem cardUnion_def {α : Type} (A : α → List Nat) (I : List α) :
+    cardUnion A I = (unionOf A I).length unfolding cardUnion := rfl
+
+/-- **Removing the union of a subfamily**: after deleting `⋃_J A` from every `A i`, the union
+size over `L` plus `|⋃_J A|` is `|⋃_{J∪L} A|`. -/
+theorem cardUnion_filter_not_mem {α : Type} (A : α → List Nat) (J L : List α) :
+    cardUnion (fun i => (A i).filter (fun y => decide (¬y ∈ unionOf A J))) L
+      + cardUnion A J = cardUnion A (J ++ L) := by
+  have hexV : ∃ V, V = unionOf A J := ⟨_, rfl⟩
+  obtain ⟨V, hV⟩ := hexV
+  have hexU : ∃ U, U = unionOf A (J ++ L) := ⟨_, rfl⟩
+  obtain ⟨U, hU⟩ := hexU
+  have hexW : ∃ W, W = unionOf (fun i => (A i).filter (fun y => decide (¬y ∈ V))) L := ⟨_, rfl⟩
+  obtain ⟨W, hW⟩ := hexW
+  have hVnodup : V.Nodup := by rw [hV]; exact nodup_unionOf A J
+  have hUnodup : U.Nodup := by rw [hU]; exact nodup_unionOf A (J ++ L)
+  have hWnodup : W.Nodup := by rw [hW]; exact nodup_unionOf _ L
+  have hmemW : ∀ x, x ∈ W ↔ x ∈ U ∧ ¬x ∈ V := by
+    intro x
+    constructor
+    · intro hx
+      rw [hW, mem_unionOf] at hx
+      obtain ⟨i, hiL, hxAi⟩ := hx
+      have hxAi' := mem_filter.mp hxAi
+      refine ⟨?_, of_decide_eq_true hxAi'.2⟩
+      rw [hU, mem_unionOf]
+      exact ⟨i, mem_append_right J hiL, hxAi'.1⟩
+    · intro hx
+      obtain ⟨hxU, hxV⟩ := hx
+      rw [hU, mem_unionOf] at hxU
+      obtain ⟨i, hiJL, hxAi⟩ := hxU
+      cases mem_append.mp hiJL with
+      | inl hiJ =>
+        have hxV' : x ∈ V := by
+          rw [hV]
+          exact mem_unionOf.mpr ⟨i, hiJ, hxAi⟩
+        exact (hxV hxV').elim
+      | inr hiL =>
+        rw [hW, mem_unionOf]
+        exact ⟨i, hiL, mem_filter.mpr ⟨hxAi, decide_eq_true_of hxV⟩⟩
+  have hWlen : W.length = (U.filter (fun y => decide (¬y ∈ V))).length := by
+    apply length_eq_of_nodup_mem hWnodup (Nodup.filter _ hUnodup)
+    intro x
+    rw [hmemW, mem_filter]
+    exact ⟨fun h => ⟨h.1, decide_eq_true_of h.2⟩, fun h => ⟨h.1, of_decide_eq_true h.2⟩⟩
+  have hVlen : V.length = (U.filter (fun y => decide (y ∈ V))).length := by
+    apply length_eq_of_nodup_mem hVnodup (Nodup.filter _ hUnodup)
+    intro x
+    rw [mem_filter]
+    constructor
+    · intro hx
+      refine ⟨?_, decide_eq_true_of hx⟩
+      have hx' := hx
+      rw [hV, mem_unionOf] at hx'
+      obtain ⟨i, hiJ, hxAi⟩ := hx'
+      rw [hU, mem_unionOf]
+      exact ⟨i, mem_append_left L hiJ, hxAi⟩
+    · intro hx
+      exact of_decide_eq_true hx.2
+  have hsum := length_filter_add (fun y => decide (¬y ∈ V)) U
+  have hfun : (fun y => !decide (¬y ∈ V)) = (fun y => decide (y ∈ V)) := by
+    apply funext
+    intro y
+    rw [decide_not]
+    cases decide (y ∈ V) with
+    | true => rfl
+    | false => rfl
+  rw [hfun] at hsum
+  rw [cardUnion_def, cardUnion_def, cardUnion_def, ← hV, ← hW, ← hU]
+  omega
+
+/-- **Deleting one element from every set lowers the union size by at most one.** -/
+theorem cardUnion_le_filter_ne_add_one {α : Type} (A : α → List Nat) (J : List α) (x : Nat) :
+    cardUnion A J ≤ cardUnion (fun i => (A i).filter (fun y => decide (y ≠ x))) J + 1 := by
+  have hsub : List.Subset (unionOf A J)
+      (x :: unionOf (fun i => (A i).filter (fun y => decide (y ≠ x))) J) := by
+    intro y hy
+    by_cases hyx : y = x
+    · rw [hyx]
+      exact mem_cons_self _ _
+    · rw [mem_unionOf] at hy
+      obtain ⟨i, hiJ, hyAi⟩ := hy
+      exact mem_cons_of_mem x (mem_unionOf.mpr
+        ⟨i, hiJ, mem_filter.mpr ⟨hyAi, decide_eq_true_of hyx⟩⟩)
+  have h := (nodup_unionOf A J).length_le_of_subset hsub
+  rw [length_cons] at h
+  rw [cardUnion_def, cardUnion_def]
+  exact h
+
+/-- Hall's condition: every subfamily's union is at least as large as the subfamily. -/
+abbrev HallCond {α : Type} (A : α → List Nat) (I : List α) : Prop :=
+  ∀ J : List α, J.Nodup → (∀ i, i ∈ J → i ∈ I) → J.length ≤ cardUnion A J
+
+/-- **Tight case of Hall's proof**: with a nonempty proper tight subfamily `J`
+(`|⋃_J A| = |J|`), use the induction hypothesis on `J` and on the other indices, whose sets
+first lose `⋃_J A` so that the representatives stay distinct. -/
+theorem hall_tight_case {α : Type} [DecidableEq α] {n : Nat}
+    (ih : ∀ (A : α → List Nat) (I : List α), I.length ≤ n → I.Nodup →
+      HallCond A I →
+      ∃ f : α → Nat, (∀ i, i ∈ I → f i ∈ A i) ∧
+        ∀ i, i ∈ I → ∀ j, j ∈ I → f i = f j → i = j)
+    {A : α → List Nat} {a : α} {I' : List α} (hlen : I'.length ≤ n)
+    (haI' : ¬a ∈ I') (hI' : I'.Nodup) (hHall : HallCond A (a :: I'))
+    {J : List α} (hJ : J.Nodup) (hJI : ∀ i, i ∈ J → i ∈ a :: I')
+    (hJne : J ≠ []) (hJlt : J.length < (a :: I').length)
+    (hJcard : cardUnion A J = J.length) :
+    ∃ f : α → Nat, (∀ i, i ∈ a :: I' → f i ∈ A i) ∧
+        ∀ i, i ∈ a :: I' → ∀ j, j ∈ a :: I' → f i = f j → i = j := by
+  -- the other indices `K = I \ J`, their sets minus `⋃_J A`
+  have hexK : ∃ K, K = (a :: I').filter (fun i => decide (¬i ∈ J)) := ⟨_, rfl⟩
+  obtain ⟨K, hK⟩ := hexK
+  have hKnodup : K.Nodup := by
+    rw [hK]
+    exact Nodup.filter _ (Nodup.cons haI' hI')
+  have hKI : ∀ i, i ∈ K → i ∈ a :: I' := by
+    intro i hi
+    rw [hK] at hi
+    exact mem_of_mem_filter hi
+  have hKnotJ : ∀ i, i ∈ K → ¬i ∈ J := by
+    intro i hi
+    rw [hK] at hi
+    exact of_decide_eq_true (mem_filter.mp hi).2
+  have hmemK : ∀ i, i ∈ a :: I' → ¬i ∈ J → i ∈ K := by
+    intro i hi hiJ
+    rw [hK]
+    exact mem_filter.mpr ⟨hi, decide_eq_true_of hiJ⟩
+  obtain ⟨j0, J0, hJ0⟩ := exists_cons_of_ne_nil hJne
+  have hj0J : j0 ∈ J := by rw [hJ0]; exact mem_cons_self _ _
+  have hKlt : K.length < (a :: I').length :=
+    length_lt_of_nodup_subset hKnodup hKI (hJI j0 hj0J) (fun hj0K => hKnotJ j0 hj0K hj0J)
+  have hlenI : (a :: I').length = I'.length + 1 := length_cons a I'
+  obtain ⟨fJ, hfJmem, hfJinj⟩ := ih A J (by omega) hJ
+    (fun L hL hLJ => hHall L hL (fun i hi => hJI i (hLJ i hi)))
+  obtain ⟨fK, hfKmem, hfKinj⟩ := ih
+    (fun i => (A i).filter (fun y => decide (¬y ∈ unionOf A J))) K
+    (by omega) hKnodup (by
+      intro L hL hLK
+      have hJLnodup : (J ++ L).Nodup :=
+        nodup_append_of_disjoint hJ hL (fun x hxJ hxL => hKnotJ x (hLK x hxL) hxJ)
+      have hJL := hHall (J ++ L) hJLnodup (fun i hi => by
+        cases mem_append.mp hi with
+        | inl hi => exact hJI i hi
+        | inr hi => exact hKI i (hLK i hi))
+      rw [length_append] at hJL
+      have hcard := cardUnion_filter_not_mem A J L
+      omega)
+  have hnotU : ∀ j, j ∈ K → ¬fK j ∈ unionOf A J := fun j hj =>
+    of_decide_eq_true (mem_filter.mp (hfKmem j hj)).2
+  refine ⟨fun i => if i ∈ J then fJ i else fK i, ?_, ?_⟩
+  · intro i hi
+    show (if i ∈ J then fJ i else fK i) ∈ A i
+    by_cases hiJ : i ∈ J
+    · rw [if_pos hiJ]
+      exact hfJmem i hiJ
+    · rw [if_neg hiJ]
+      exact mem_of_mem_filter (hfKmem i (hmemK i hi hiJ))
+  · intro i hi j hj hEq
+    have hEq' : (if i ∈ J then fJ i else fK i) = (if j ∈ J then fJ j else fK j) := hEq
+    by_cases hiJ : i ∈ J
+    · by_cases hjJ : j ∈ J
+      · rw [if_pos hiJ, if_pos hjJ] at hEq'
+        exact hfJinj i hiJ j hjJ hEq'
+      · -- `fJ i ∈ ⋃_J A` but `fK j ∉ ⋃_J A`
+        rw [if_pos hiJ, if_neg hjJ] at hEq'
+        have h1 : fJ i ∈ unionOf A J := mem_unionOf.mpr ⟨i, hiJ, hfJmem i hiJ⟩
+        rw [hEq'] at h1
+        exact (hnotU j (hmemK j hj hjJ) h1).elim
+    · by_cases hjJ : j ∈ J
+      · rw [if_neg hiJ, if_pos hjJ] at hEq'
+        have h1 : fJ j ∈ unionOf A J := mem_unionOf.mpr ⟨j, hjJ, hfJmem j hjJ⟩
+        rw [← hEq'] at h1
+        exact (hnotU i (hmemK i hi hiJ) h1).elim
+      · rw [if_neg hiJ, if_neg hjJ] at hEq'
+        exact hfKinj i (hmemK i hi hiJ) j (hmemK j hj hjJ) hEq'
+
+/-- **Slack case of Hall's proof**: when every nonempty proper subfamily has room to spare,
+take `x ∈ A a`, delete `x` from the other sets and use the induction hypothesis. -/
+theorem hall_slack_case {α : Type} [DecidableEq α] {n : Nat}
+    (ih : ∀ (A : α → List Nat) (I : List α), I.length ≤ n → I.Nodup →
+      HallCond A I →
+      ∃ f : α → Nat, (∀ i, i ∈ I → f i ∈ A i) ∧
+        ∀ i, i ∈ I → ∀ j, j ∈ I → f i = f j → i = j)
+    {A : α → List Nat} {a : α} {I' : List α} (hlen : I'.length ≤ n)
+    (hI' : I'.Nodup) (hHall : HallCond A (a :: I'))
+    (hNoTight : ¬∃ J : List α, J.Nodup ∧ (∀ i, i ∈ J → i ∈ a :: I') ∧
+      J ≠ [] ∧ J.length < (a :: I').length ∧ cardUnion A J = J.length) :
+    ∃ f : α → Nat, (∀ i, i ∈ a :: I' → f i ∈ A i) ∧
+        ∀ i, i ∈ a :: I' → ∀ j, j ∈ a :: I' → f i = f j → i = j := by
+  -- no tight subfamily: `A a` is nonempty; take `x ∈ A a` and delete it from the other sets
+  have hAa : ∃ x, x ∈ A a := by
+    have h1 := hHall [a] (Nodup.cons (not_mem_nil a) Nodup.nil) (fun i hi => by
+      cases mem_cons.mp hi with
+      | inl h =>
+        rw [h]
+        exact mem_cons_self _ _
+      | inr h => exact (not_mem_nil i h).elim)
+    rw [length_cons, length_nil, cardUnion_def, unionOf_cons, unionOf_nil] at h1
+    cases hA : A a with
+    | nil =>
+      rw [hA, foldr_nil, length_nil] at h1
+      omega
+    | cons x xs => exact ⟨x, mem_cons_self _ _⟩
+  obtain ⟨x, hxAa⟩ := hAa
+  have hlenI : (a :: I').length = I'.length + 1 := length_cons a I'
+  obtain ⟨f', hf'mem, hf'inj⟩ := ih
+    (fun i => (A i).filter (fun y => decide (y ≠ x))) I'
+    (by omega) hI' (by
+      intro J hJ hJI'
+      cases J with
+      | nil =>
+        rw [length_nil]
+        exact Nat.zero_le _
+      | cons b J =>
+        have hJlen : (b :: J).length ≤ I'.length := hJ.length_le_of_subset (fun i hi => hJI' i hi)
+        have hHallJ := hHall (b :: J) hJ (fun i hi => mem_cons_of_mem a (hJI' i hi))
+        have hne : cardUnion A (b :: J) ≠ (b :: J).length := by
+          intro heq
+          exact hNoTight ⟨b :: J, hJ, fun i hi => mem_cons_of_mem a (hJI' i hi),
+            cons_ne_nil _ _, by omega, heq⟩
+        have hle := cardUnion_le_filter_ne_add_one A (b :: J) x
+        omega)
+  have hne : ∀ j, j ∈ I' → f' j ≠ x := fun j hj => of_decide_eq_true (mem_filter.mp (hf'mem j hj)).2
+  refine ⟨fun i => if i = a then x else f' i, ?_, ?_⟩
+  · intro i hi
+    show (if i = a then x else f' i) ∈ A i
+    by_cases hia : i = a
+    · rw [if_pos hia, hia]
+      exact hxAa
+    · rw [if_neg hia]
+      cases mem_cons.mp hi with
+      | inl h => exact (hia h).elim
+      | inr hi => exact mem_of_mem_filter (hf'mem i hi)
+  · intro i hi j hj hEq
+    have hEq' : (if i = a then x else f' i) = (if j = a then x else f' j) := hEq
+    by_cases hia : i = a
+    · by_cases hja : j = a
+      · rw [hia, hja]
+      · rw [if_pos hia, if_neg hja] at hEq'
+        cases mem_cons.mp hj with
+        | inl h => exact (hja h).elim
+        | inr hj => exact (hne j hj hEq'.symm).elim
+    · by_cases hja : j = a
+      · rw [if_neg hia, if_pos hja] at hEq'
+        cases mem_cons.mp hi with
+        | inl h => exact (hia h).elim
+        | inr hi => exact (hne i hi hEq').elim
+      · rw [if_neg hia, if_neg hja] at hEq'
+        cases mem_cons.mp hi with
+        | inl h => exact (hia h).elim
+        | inr hi =>
+          cases mem_cons.mp hj with
+          | inl h => exact (hja h).elim
+          | inr hj => exact hf'inj i hi j hj hEq'
+
+/-- **Hall's marriage theorem** (auxiliary form, by induction on `|I|`): Hall's condition ⇒
+a system of distinct representatives. -/
+theorem hall_aux {α : Type} [DecidableEq α] (n : Nat) :
+    ∀ (A : α → List Nat) (I : List α), I.length ≤ n → I.Nodup →
+      HallCond A I →
+      ∃ f : α → Nat, (∀ i, i ∈ I → f i ∈ A i) ∧
+        ∀ i, i ∈ I → ∀ j, j ∈ I → f i = f j → i = j := by
+  induction n with
+  | zero =>
+    intro A I hlen _ _
+    have hI : I = [] := eq_nil_of_length_eq_zero (by omega)
+    rw [hI]
+    exact ⟨fun _ => 0, fun i hi => (not_mem_nil i hi).elim, fun i hi => (not_mem_nil i hi).elim⟩
+  | succ n ih =>
+    intro A I hlen hI hHall
+    cases I with
+    | nil =>
+      exact ⟨fun _ => 0, fun i hi => (not_mem_nil i hi).elim, fun i hi => (not_mem_nil i hi).elim⟩
+    | cons a I' =>
+      obtain ⟨haI', hI'⟩ := nodup_cons.mp hI
+      rw [length_cons] at hlen
+      -- is there a nonempty proper tight subfamily?
+      by_cases hTight : ∃ J : List α, J.Nodup ∧ (∀ i, i ∈ J → i ∈ a :: I') ∧
+          J ≠ [] ∧ J.length < (a :: I').length ∧ cardUnion A J = J.length
+      · obtain ⟨J, hJ, hJI, hJne, hJlt, hJcard⟩ := hTight
+        exact hall_tight_case ih (by omega) haI' hI' hHall hJ hJI hJne hJlt hJcard
+      · exact hall_slack_case ih (by omega) hI' hHall hTight
+
+/-- **Hall's marriage theorem**: a finite family `A` (index list `I`) satisfying Hall's
+condition (every subfamily `J` has `|J| ≤ |⋃_{i∈J} A i|`) has a system of distinct
+representatives: an injective choice function `f` with every `f i ∈ A i`. -/
+theorem hall {α : Type} [DecidableEq α] (A : α → List Nat) (I : List α)
+    (hI : I.Nodup) (hHall : HallCond A I) :
+    ∃ f : α → Nat, (∀ i, i ∈ I → f i ∈ A i) ∧
+      ∀ i, i ∈ I → ∀ j, j ∈ I → f i = f j → i = j :=
+  hall_aux I.length A I (Nat.le_refl _) hI hHall
+
+/-- **Hall's condition is necessary**: distinct representatives ⇒ Hall's condition. -/
+theorem hall_necessary {α : Type} (A : α → List Nat) (I : List α)
+    (f : α → Nat) (hfmem : ∀ i, i ∈ I → f i ∈ A i)
+    (hfinj : ∀ i, i ∈ I → ∀ j, j ∈ I → f i = f j → i = j) : HallCond A I := by
+  intro J hJ hJI
+  have hnodup : (J.map f).Nodup :=
+    nodup_map_on hJ (fun x hx y hy h => hfinj x (hJI x hx) y (hJI y hy) h)
+  have hsub : List.Subset (J.map f) (unionOf A J) := by
+    intro y hy
+    obtain ⟨i, hiJ, e⟩ := mem_map.mp hy
+    rw [← e]
+    exact mem_unionOf.mpr ⟨i, hiJ, hfmem i (hJI i hiJ)⟩
+  have h := hnodup.length_le_of_subset hsub
+  rw [length_map] at h
+  rw [cardUnion_def]
+  exact h
+
+/-! ## `Fin n`: decidable equality and the list of all elements -/
+
+/-- Equality on `Fin n` is decidable. -/
+instance Fin.decEq' {n : Nat} (a b : Fin n) : Decidable (a = b) :=
+  if h : a.val = b.val then .isTrue (Fin.ext h) else .isFalse (fun e => h (by rw [e]))
+
+/-- `[n - k, …, n - 1]` as elements of `Fin n`. -/
+def finRangeAux (n : Nat) : (k : Nat) → k ≤ n → List (Fin n)
+  | 0, _ => []
+  | k + 1, h => ⟨n - (k + 1), by omega⟩ :: finRangeAux n k (by omega)
+
+theorem finRangeAux_zero (n : Nat) (h : 0 ≤ n) : finRangeAux n 0 h = [] unfolding finRangeAux :=
+  rfl
+
+theorem finRangeAux_succ (n k : Nat) (h : k + 1 ≤ n) :
+    finRangeAux n (k + 1) h = ⟨n - (k + 1), by omega⟩ :: finRangeAux n k (by omega)
+    unfolding finRangeAux := rfl
+
+theorem mem_finRangeAux (n : Nat) : (k : Nat) → (h : k ≤ n) → (i : Fin n) →
+    (i ∈ finRangeAux n k h ↔ n - k ≤ i.val)
+  | 0, h, i => by
+    rw [finRangeAux_zero]
+    have := i.isLt
+    exact ⟨fun hm => (not_mem_nil i hm).elim, fun hle => by omega⟩
+  | k + 1, h, i => by
+    rw [finRangeAux_succ, mem_cons, mem_finRangeAux n k (by omega) i]
+    have := i.isLt
+    constructor
+    · intro hm
+      cases hm with
+      | inl e =>
+        rw [e]
+        show n - (k + 1) ≤ n - (k + 1)
+        omega
+      | inr hm => omega
+    · intro hle
+      by_cases e : i.val = n - (k + 1)
+      · exact Or.inl (Fin.ext e)
+      · exact Or.inr (by omega)
+
+theorem nodup_finRangeAux (n : Nat) : (k : Nat) → (h : k ≤ n) → (finRangeAux n k h).Nodup
+  | 0, h => by
+    rw [finRangeAux_zero]
+    exact Nodup.nil
+  | k + 1, h => by
+    rw [finRangeAux_succ]
+    refine Nodup.cons ?_ (nodup_finRangeAux n k (by omega))
+    intro hm
+    have := (mem_finRangeAux n k (by omega) _).mp hm
+    have e : (Fin.mk (n - (k + 1)) (by omega) : Fin n).val = n - (k + 1) := rfl
+    omega
+
+/-- All elements of `Fin n`. -/
+def List.finRange (n : Nat) : List (Fin n) := finRangeAux n n (Nat.le_refl n)
+
+theorem List.nodup_finRange (n : Nat) : (List.finRange n).Nodup unfolding List.finRange :=
+  nodup_finRangeAux n n (Nat.le_refl n)
+
+theorem List.mem_finRange {n : Nat} (i : Fin n) : i ∈ List.finRange n unfolding List.finRange :=
+  (mem_finRangeAux n n (Nat.le_refl n) i).mpr (by omega)
+
+/-- **Hall's theorem (`Fin n` version)**: `n` finite sets satisfying Hall's condition have an
+injective choice function `f : Fin n → Nat` with `f i ∈ A i`. -/
+theorem hall_fin {n : Nat} (A : Fin n → List Nat)
+    (hHall : ∀ J : List (Fin n), J.Nodup → J.length ≤ cardUnion A J) :
+    ∃ f : Fin n → Nat, (∀ i, f i ∈ A i) ∧ ∀ i j, f i = f j → i = j := by
+  obtain ⟨f, hfmem, hfinj⟩ := hall A (List.finRange n) (List.nodup_finRange n)
+    (fun J hJ _ => hHall J hJ)
+  exact ⟨f, fun i => hfmem i (List.mem_finRange i),
+    fun i j h => hfinj i (List.mem_finRange i) j (List.mem_finRange j) h⟩
+
+/-! ## Ramsey `R(3,3) = 6` -/
+
+/-- A monochromatic triangle: three distinct vertices, all three edges of one colour (`true`
+red, `false` blue). -/
+abbrev MonoTriangle (c : Nat → Nat → Bool) (a b d : Nat) : Prop :=
+  a ≠ b ∧ a ≠ d ∧ b ≠ d ∧
+    ((c a b = true ∧ c a d = true ∧ c b d = true) ∨
+     (c a b = false ∧ c a d = false ∧ c b d = false))
+
+/-- Monochromatic triangles are decidable (for the finite check on `K₅`). -/
+instance decidableMonoTriangle (c : Nat → Nat → Bool) (a b d : Nat) :
+    Decidable (MonoTriangle c a b d) :=
+  inferInstanceAs (Decidable (a ≠ b ∧ a ≠ d ∧ b ≠ d ∧
+    ((c a b = true ∧ c a d = true ∧ c b d = true) ∨
+     (c a b = false ∧ c a d = false ∧ c b d = false))))
+
+/-- A duplicate-free list of length ≥ 3 has three distinct elements. -/
+theorem exists_three_of_length_ge {l : List Nat} (hl : l.Nodup) (h : 3 ≤ l.length) :
+    ∃ x y z, x ∈ l ∧ y ∈ l ∧ z ∈ l ∧ x ≠ y ∧ x ≠ z ∧ y ≠ z := by
+  cases l with
+  | nil =>
+    rw [length_nil] at h
+    omega
+  | cons x l =>
+    cases l with
+    | nil =>
+      rw [length_cons, length_nil] at h
+      omega
+    | cons y l =>
+      cases l with
+      | nil =>
+        rw [length_cons, length_cons, length_nil] at h
+        omega
+      | cons z l =>
+        obtain ⟨hx, hl⟩ := nodup_cons.mp hl
+        obtain ⟨hy, _⟩ := nodup_cons.mp hl
+        refine ⟨x, y, z, mem_cons_self _ _, mem_cons_of_mem x (mem_cons_self _ _),
+          mem_cons_of_mem x (mem_cons_of_mem y (mem_cons_self _ _)), ?_, ?_, ?_⟩
+        · intro e
+          apply hx
+          rw [e]
+          exact mem_cons_self _ _
+        · intro e
+          apply hx
+          rw [e]
+          exact mem_cons_of_mem y (mem_cons_self _ _)
+        · intro e
+          apply hy
+          rw [e]
+          exact mem_cons_self _ _
+
+/-- **Pigeonhole step**: if the edges from vertex 0 to `x`, `y`, `z` have one colour, then
+`{0, x, y, z}` contains a monochromatic triangle. -/
+theorem exists_mono_of_same_color {c : Nat → Nat → Bool} {col : Bool}
+    {x y z : Nat} (hx : x < 6) (hy : y < 6) (hz : z < 6)
+    (hx0 : x ≠ 0) (hy0 : y ≠ 0) (hz0 : z ≠ 0)
+    (hxy : x ≠ y) (hxz : x ≠ z) (hyz : y ≠ z)
+    (h0x : c 0 x = col) (h0y : c 0 y = col) (h0z : c 0 z = col) :
+    ∃ a b d, a < 6 ∧ b < 6 ∧ d < 6 ∧ MonoTriangle c a b d := by
+  cases col <;> cases hxy' : c x y <;> cases hxz' : c x z <;> cases hyz' : c y z <;>
+    first
+      | exact ⟨0, x, y, by omega, hx, hy,
+          Ne.symm hx0, Ne.symm hy0, hxy, Or.inl ⟨h0x, h0y, hxy'⟩⟩
+      | exact ⟨0, x, y, by omega, hx, hy,
+          Ne.symm hx0, Ne.symm hy0, hxy, Or.inr ⟨h0x, h0y, hxy'⟩⟩
+      | exact ⟨0, x, z, by omega, hx, hz,
+          Ne.symm hx0, Ne.symm hz0, hxz, Or.inl ⟨h0x, h0z, hxz'⟩⟩
+      | exact ⟨0, x, z, by omega, hx, hz,
+          Ne.symm hx0, Ne.symm hz0, hxz, Or.inr ⟨h0x, h0z, hxz'⟩⟩
+      | exact ⟨0, y, z, by omega, hy, hz,
+          Ne.symm hy0, Ne.symm hz0, hyz, Or.inl ⟨h0y, h0z, hyz'⟩⟩
+      | exact ⟨0, y, z, by omega, hy, hz,
+          Ne.symm hy0, Ne.symm hz0, hyz, Or.inr ⟨h0y, h0z, hyz'⟩⟩
+      | exact ⟨x, y, z, hx, hy, hz,
+          hxy, hxz, hyz, Or.inl ⟨hxy', hxz', hyz'⟩⟩
+      | exact ⟨x, y, z, hx, hy, hz,
+          hxy, hxz, hyz, Or.inr ⟨hxy', hxz', hyz'⟩⟩
+
+theorem mem_one_to_five {v : Nat} (h : v ∈ [1, 2, 3, 4, 5]) : v < 6 ∧ v ≠ 0 := by
+  rcases mem_cons.mp h with h | h
+  · rw [h]; exact ⟨by omega, by omega⟩
+  rcases mem_cons.mp h with h | h
+  · rw [h]; exact ⟨by omega, by omega⟩
+  rcases mem_cons.mp h with h | h
+  · rw [h]; exact ⟨by omega, by omega⟩
+  rcases mem_cons.mp h with h | h
+  · rw [h]; exact ⟨by omega, by omega⟩
+  rcases mem_cons.mp h with h | h
+  · rw [h]; exact ⟨by omega, by omega⟩
+  exact (not_mem_nil v h).elim
+
+theorem nodup_one_to_five : ([1, 2, 3, 4, 5] : List Nat).Nodup :=
+  Nodup.cons (by decide) (Nodup.cons (by decide) (Nodup.cons (by decide)
+    (Nodup.cons (by decide) (Nodup.cons (by decide) Nodup.nil))))
+
+/-- **Ramsey upper bound `R(3,3) ≤ 6`**: every red/blue colouring of the edges of `K₆` (not even
+required to be symmetric) has a monochromatic triangle. -/
+theorem ramsey33_upper (c : Nat → Nat → Bool) :
+    ∃ a b d, a < 6 ∧ b < 6 ∧ d < 6 ∧ MonoTriangle c a b d := by
+  have hsum := length_filter_add (fun v => c 0 v) [1, 2, 3, 4, 5]
+  have h5 : ([1, 2, 3, 4, 5] : List Nat).length = 5 := by decide
+  rw [h5] at hsum
+  by_cases hred : 3 ≤ ([1, 2, 3, 4, 5].filter (fun v => c 0 v)).length
+  · obtain ⟨x, y, z, hx, hy, hz, hxy, hxz, hyz⟩ :=
+      exists_three_of_length_ge (Nodup.filter _ nodup_one_to_five) hred
+    have hmem : ∀ v, v ∈ [1, 2, 3, 4, 5].filter (fun v => c 0 v) →
+        v < 6 ∧ v ≠ 0 ∧ c 0 v = true := by
+      intro v hv
+      have hv' := mem_filter.mp hv
+      have h6 := mem_one_to_five hv'.1
+      exact ⟨h6.1, h6.2, hv'.2⟩
+    obtain ⟨hx6, hx0, hcx⟩ := hmem x hx
+    obtain ⟨hy6, hy0, hcy⟩ := hmem y hy
+    obtain ⟨hz6, hz0, hcz⟩ := hmem z hz
+    exact exists_mono_of_same_color hx6 hy6 hz6 hx0 hy0 hz0 hxy hxz hyz hcx hcy hcz
+  · have hbluelen : 3 ≤ ([1, 2, 3, 4, 5].filter (fun v => !(c 0 v))).length := by omega
+    obtain ⟨x, y, z, hx, hy, hz, hxy, hxz, hyz⟩ :=
+      exists_three_of_length_ge (Nodup.filter _ nodup_one_to_five) hbluelen
+    have hmem : ∀ v, v ∈ [1, 2, 3, 4, 5].filter (fun v => !(c 0 v)) →
+        v < 6 ∧ v ≠ 0 ∧ c 0 v = false := by
+      intro v hv
+      have hv' := mem_filter.mp hv
+      have h6 := mem_one_to_five hv'.1
+      refine ⟨h6.1, h6.2, ?_⟩
+      have hcv : (!(c 0 v)) = true := hv'.2
+      cases h : c 0 v with
+      | true =>
+        rw [h] at hcv
+        exact (Bool.false_ne_true hcv).elim
+      | false => rfl
+    obtain ⟨hx6, hx0, hcx⟩ := hmem x hx
+    obtain ⟨hy6, hy0, hcy⟩ := hmem y hy
+    obtain ⟨hz6, hz0, hcz⟩ := hmem z hz
+    exact exists_mono_of_same_color hx6 hy6 hz6 hx0 hy0 hz0 hxy hxz hyz hcx hcy hcz
+
+/-- **The 5-cycle colouring of `K₅`**: cycle neighbours (difference `±1 mod 5`) red, the rest
+(difference `±2 mod 5`, another 5-cycle) blue. -/
+def cycleColor (u v : Nat) : Bool :=
+  decide ((v + 5 - u) % 5 = 1 ∨ (v + 5 - u) % 5 = 4)
+
+/-- `p k` for every `k < n`, as a Boolean (for finite checks by `decide`). -/
+def allBelow (p : Nat → Bool) : Nat → Bool
+  | 0 => true
+  | n + 1 => p n && allBelow p n
+
+theorem allBelow_spec (p : Nat → Bool) : (n : Nat) → allBelow p n = true → ∀ k, k < n → p k = true
+  | 0, _, k, hk => by omega
+  | n + 1, h, k, hk => by
+    rw [allBelow] at h
+    cases hp : p n with
+    | false =>
+      rw [hp] at h
+      exact (Bool.false_ne_true h).elim
+    | true =>
+      rw [hp] at h
+      by_cases e : k = n
+      · rw [e]
+        exact hp
+      · exact allBelow_spec p n h k (by omega)
+
+theorem cycleColor_symm_check :
+    allBelow (fun u => allBelow (fun v => decide (cycleColor u v = cycleColor v u)) 5) 5 = true
+    unfolding allBelow cycleColor := by decide
+
+theorem cycleColor_no_mono_check :
+    allBelow (fun a => allBelow (fun b => allBelow (fun d =>
+      !decide (MonoTriangle cycleColor a b d)) 5) 5) 5 = true
+    unfolding allBelow cycleColor := by decide
+
+/-- The 5-cycle colouring is symmetric on `K₅`. -/
+theorem cycleColor_symm {u v : Nat} (hu : u < 5) (hv : v < 5) :
+    cycleColor u v = cycleColor v u :=
+  of_decide_eq_true (allBelow_spec _ 5
+    (allBelow_spec _ 5 cycleColor_symm_check u hu) v hv)
+
+/-- **The 5-cycle colouring of `K₅` has no monochromatic triangle** (a finite check). -/
+theorem cycleColor_no_mono {a b d : Nat} (ha : a < 5) (hb : b < 5) (hd : d < 5) :
+    ¬MonoTriangle cycleColor a b d := by
+  have h := allBelow_spec _ 5 (allBelow_spec _ 5
+    (allBelow_spec _ 5 cycleColor_no_mono_check a ha) b hb) d hd
+  apply of_decide_eq_false
+  cases hm : decide (MonoTriangle cycleColor a b d) with
+  | false => rfl
+  | true =>
+    have h' : (!decide (MonoTriangle cycleColor a b d)) = true := h
+    rw [hm] at h'
+    exact (Bool.false_ne_true h').elim
+
+/-- **The Ramsey number `R(3,3) = 6`**: every red/blue colouring of `K₆` has a monochromatic
+triangle, and `K₅` has a symmetric colouring without one. -/
+theorem ramsey33 :
+    (∀ c : Nat → Nat → Bool,
+      ∃ a b d, a < 6 ∧ b < 6 ∧ d < 6 ∧ MonoTriangle c a b d) ∧
+    ∃ c : Nat → Nat → Bool,
+      (∀ u v, u < 5 → v < 5 → c u v = c v u) ∧
+      ∀ a b d, a < 5 → b < 5 → d < 5 → ¬MonoTriangle c a b d :=
+  ⟨ramsey33_upper, cycleColor,
+    fun _u _v hu hv => cycleColor_symm hu hv,
+    fun _a _b _d ha hb hd => cycleColor_no_mono ha hb hd⟩
+
+end Leemath

@@ -123,3 +123,134 @@ To reproduce: replace `exact cassini_step _ _` in `src/Leemath/Fibonacci.lee` wi
 **Workaround.** A separate lemma over plain `Int` variables (`Fibonacci.cassini_step`).
 
 **Status.** requested 2026-12-25.
+
+## 9. `omega` cannot combine parity facts with an order fact
+
+```lean
+import Std.Arith
+theorem t {a b : Nat} (h1 : a % 2 = 1) (h2 : b % 2 = 0) (h3 : a ≤ b) : a < b := by omega
+-- error: `omega` could not prove the goal (too many case splits)
+```
+
+Same message for `a = b + c → a % 2 = 0 → b % 2 = 0 → c % 2 = 0` when `a`, `b`, `c` are
+compound terms (`countInc L v`), and for goals with `(0 + 1) % 2` on one side.
+**Workaround**: `by_cases e : a = b` (then `rw [e] at h1; omega` / `omega`), and stating the
+arithmetic as small lemmas over variables (`Graph.lt_of_odd_of_even`, `Graph.even_of_add_eq`).
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 10. `rw` closes the goal by evaluation, so the next tactic fails with "no goals left"
+
+```lean
+import Std.Arith
+theorem t (l : List Nat) (h : l.length = 3) : l.length + 1 - 1 = 3 := by
+  rw [h]
+  omega   -- error: no goals left
+```
+
+`rw`'s closing `rfl` decides closed arithmetic (and `List.length (a :: l) = …` after
+`unfolding`), unlike Lean's `rw`, whose `rfl` only uses reducible unfolding. Whether a proof
+needs the next tactic depends on this, which makes ported proofs brittle.
+**Workaround**: `all_goals omega` (or `all_goals rfl`) after such a `rw`.
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 11. `induction … with | @step y w _ h ih`: no way to name a constructor's implicit fields
+
+```lean
+inductive R : Nat → Nat → Prop where
+  | refl (u : Nat) : R u u
+  | step {u v w : Nat} : R u v → v + 1 = w → R u w
+theorem t {u w : Nat} (h : R u w) : u ≤ w := by
+  induction h with
+  | refl => exact Nat.le_refl _
+  | @step x y z _ e ih => exact Nat.le_trans ih (by rw [← e]; exact Nat.le_succ y)
+-- error: expected a name, found `@`
+```
+
+The implicit indices stay inaccessible (`v✝`), so they cannot be mentioned in `have`/`by_cases`.
+**Workaround**: move the step into a separate lemma taking the hypotheses (implicit arguments are
+then unified): `Graph.reach_erase_leaf_step`, `Graph.exists_unused_incident_step`.
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 12. `obtain ⟨a, -, b⟩` (clear pattern `-`) is not supported
+
+```lean
+theorem t (h : ∃ a b : Nat, a = b) : True := by
+  obtain ⟨a, -, _⟩ := h   -- error: expected a name, found `-`
+  trivial
+```
+
+**Workaround**: `_`.
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 13. Multi-line structure instances need commas
+
+```lean
+structure P where
+  a : Nat
+  b : Nat
+def p : P :=
+  { a := 1
+    b := 2 }   -- error: expected `}`, found `:=`
+```
+
+Lean accepts fields separated by newlines. **Workaround**: `{ a := 1, b := 2 }` with commas.
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 14. `instance : DecidableEq T` is refused
+
+```lean
+inductive C where
+  | a | b
+instance : DecidableEq C := fun x y => by
+  cases x <;> cases y
+  · exact .isTrue rfl
+  · exact .isFalse (fun h => by cases h)
+  · exact .isFalse (fun h => by cases h)
+  · exact .isTrue rfl
+-- error: `DecidableEq` is not a class
+```
+
+**Workaround**: `instance (x y : C) : Decidable (x = y) := …` (`Prod.decEq'`, `Fin.decEq'`).
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 15. Elaborator `rfl` has no structure eta for pairs
+
+```lean
+theorem eta (e : Nat × Nat) : (e.1, e.2) = e := rfl   -- error: type mismatch
+```
+
+The kernel has structure eta (SKILL.md), the elaborator's unifier does not.
+**Workaround**: `by cases e with | mk a b => rfl` (`Leemath.pair_eta`).
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 16. Core list library gaps (extends lee-requests #3)
+
+Missing in Lee's core/`Std.List`, now in `src/Leemath/ListBasic.lee`: `List.Nodup` (with
+`nodup_cons`, `nodup_append`, `Nodup.filter`, `Nodup.erase`, `Nodup.not_mem_erase`,
+`Nodup.length_le_of_subset`), list inclusion `List.Subset` (leemath's global `⊆` is for
+`Set`), `List.Perm` (`symm`, `length_eq`, `mem_iff`, `subset`, `filter`, `perm_cons_erase`),
+`Decidable (a ∈ l)` for `DecidableEq α`, `DecidableEq (α × β)`, `mem_filter`,
+`filter_cons_of_pos/neg`, `length_cons`/`head?_cons`/`tail_cons`/`foldr_cons` equations,
+`getLast?` lemmas, `sum_cons` (`List.sum` is a `foldl`), `map_congr_left`, `length_pos_of_mem`.
+`List.erase` is defined with `BEq` and there is no `LawfulBEq`, so every `erase` lemma needs a
+lawful-`==` assumption (`Leemath.LawfulBEq`, with `Nat` and pair instances). Wanted: these
+in `Std.List`, and a `LawfulBEq` class (or `erase` over `DecidableEq`).
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+
+## 17. `decide` cannot range over `Fin n` (no `Fintype`/bounded-∀ decidability)
+
+Lean proves `cycleColor_no_mono` by `decide` on `∀ x y z : Fin 5, ¬MonoTriangle …`. Lee has no
+`Decidable (∀ x : Fin n, p x)` (nor `∀ x, x < n → p x`).
+**Workaround**: a Boolean checker `allBelow p n` with `allBelow_spec`, then
+`by decide` on `allBelow … = true` with `unfolding allBelow cycleColor`
+(`HallRamsey.cycleColor_no_mono_check`).
+
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).

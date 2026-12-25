@@ -1,0 +1,601 @@
+/-! # Leemath.ListBasic
+
+Generic `List` facts that lean-minilib takes from Lean core and that Lee's core and `Std.List`
+do not have: `Nodup`, list inclusion, `Perm`, membership decidability, `filter`/`erase`/`sum`/
+`getLast?` lemmas. Names follow Lean's.
+
+`List.erase` uses `BEq`; the lemmas about it assume `Leemath.LawfulBEq α` (`==` is `=`), with
+instances for `Nat` and pairs.
+-/
+import Std.Arith
+import Std.List
+import Std.Classical
+
+namespace Leemath
+
+/-- `==` decides `=`. -/
+class LawfulBEq (α : Type u) [BEq α] : Prop where
+  eq_of_beq : ∀ a b : α, (a == b) = true → a = b
+  beq_rfl : ∀ a : α, (a == a) = true
+
+instance : LawfulBEq Nat := ⟨fun a b h => Nat.eq_of_beq_eq_true a b h, fun a => Nat.beq_refl a⟩
+
+theorem prod_beq_def {α : Type u} {β : Type v} [BEq α] [BEq β] (a b : α × β) :
+    (a == b) = (a.1 == b.1 && a.2 == b.2) := rfl
+
+instance {α : Type u} {β : Type v} [BEq α] [BEq β] [ha : LawfulBEq α] [hb : LawfulBEq β] :
+    LawfulBEq (α × β) where
+  eq_of_beq := fun a b h => by
+    cases a with
+    | mk a1 a2 =>
+      cases b with
+      | mk b1 b2 =>
+        rw [prod_beq_def] at h
+        cases h1 : (a1 == b1) with
+        | false =>
+          rw [h1] at h
+          exact (Bool.false_ne_true h).elim
+        | true =>
+          rw [h1] at h
+          have h2 : (a2 == b2) = true := h
+          have e1 := LawfulBEq.eq_of_beq a1 b1 h1
+          have e2 := LawfulBEq.eq_of_beq a2 b2 h2
+          rw [e1, e2]
+  beq_rfl := fun a => by
+    rw [prod_beq_def, LawfulBEq.beq_rfl a.1, LawfulBEq.beq_rfl a.2]
+
+theorem beq_eq_true_iff {α : Type u} [BEq α] [h : LawfulBEq α] (a b : α) :
+    (a == b) = true ↔ a = b :=
+  ⟨LawfulBEq.eq_of_beq a b, fun e => by rw [e]; exact LawfulBEq.beq_rfl b⟩
+
+theorem beq_eq_false_of_ne {α : Type u} [BEq α] [h : LawfulBEq α] {a b : α} (hne : a ≠ b) :
+    (a == b) = false := by
+  cases hb : (a == b) with
+  | false => rfl
+  | true => exact (hne (LawfulBEq.eq_of_beq a b hb)).elim
+
+theorem decide_eq_true_of {p : Prop} [inst : Decidable p] (h : p) : decide p = true := by
+  cases inst with
+  | isTrue _ => rfl
+  | isFalse hn => exact (hn h).elim
+
+theorem decide_eq_false_of {p : Prop} [inst : Decidable p] (h : ¬p) : decide p = false := by
+  cases inst with
+  | isTrue hp => exact (h hp).elim
+  | isFalse _ => rfl
+
+theorem of_decide_eq_false {p : Prop} [inst : Decidable p] (h : decide p = false) : ¬p := by
+  intro hp
+  rw [decide_eq_true_of hp] at h
+  exact Bool.true_ne_false h
+
+theorem decide_not {p : Prop} [inst : Decidable p] : decide (¬p) = !decide p := by
+  cases inst with
+  | isTrue h => exact decide_eq_false_of (fun hn => hn h)
+  | isFalse h => exact decide_eq_true_of h
+
+/-- `if p then 1 else 0` is `1` or `0`. -/
+theorem ite_01 (p : Prop) [Decidable p] :
+    (p ∧ (if p then 1 else 0) = 1) ∨ (¬p ∧ (if p then 1 else 0) = 0) := by
+  by_cases h : p
+  · exact Or.inl ⟨h, if_pos h⟩
+  · exact Or.inr ⟨h, if_neg h⟩
+
+/-- Pair eta. -/
+theorem pair_eta {α : Type u} {β : Type v} (e : α × β) : (e.1, e.2) = e := by
+  cases e with
+  | mk a b => rfl
+
+end Leemath
+
+/-- Equality of pairs is decidable. -/
+instance Prod.decEq' {α : Type u} {β : Type v} [da : DecidableEq α] [db : DecidableEq β] :
+    (a b : α × β) → Decidable (a = b) := fun a b =>
+  match a, b with
+  | (a1, a2), (b1, b2) =>
+    match da a1 b1, db a2 b2 with
+    | .isTrue h1, .isTrue h2 => .isTrue (by rw [h1, h2])
+    | .isFalse h1, _ => .isFalse (fun h => h1 (congrArg Prod.fst h))
+    | _, .isFalse h2 => .isFalse (fun h => h2 (congrArg Prod.snd h))
+
+namespace List
+
+open Leemath
+
+/-- Membership in a list is decidable. -/
+instance decMem {α : Type u} [DecidableEq α] (a : α) : (l : List α) → Decidable (a ∈ l)
+  | [] => .isFalse (List.not_mem_nil a)
+  | b :: l =>
+    if h : a = b then .isTrue (List.mem_cons.mpr (Or.inl h))
+    else match decMem a l with
+      | .isTrue h' => .isTrue (List.mem_cons_of_mem b h')
+      | .isFalse h' => .isFalse (fun hm => (List.mem_cons.mp hm).elim h h')
+
+/-! ## Basic equations -/
+
+theorem length_nil {α : Type u} : ([] : List α).length = 0 unfolding List.length := rfl
+theorem length_cons {α : Type u} (a : α) (l : List α) : (a :: l).length = l.length + 1
+    unfolding List.length := rfl
+theorem head?_nil {α : Type u} : ([] : List α).head? = none unfolding List.head? := rfl
+theorem head?_cons {α : Type u} (a : α) (l : List α) : (a :: l).head? = some a
+    unfolding List.head? := rfl
+theorem tail_nil {α : Type u} : ([] : List α).tail = [] unfolding List.tail := rfl
+theorem tail_cons {α : Type u} (a : α) (l : List α) : (a :: l).tail = l unfolding List.tail := rfl
+theorem getLast?_nil {α : Type u} : ([] : List α).getLast? = none unfolding List.getLast? := rfl
+theorem getLast?_singleton {α : Type u} (a : α) : [a].getLast? = some a
+    unfolding List.getLast? := rfl
+theorem getLast?_cons_cons {α : Type u} (a b : α) (l : List α) :
+    (a :: b :: l).getLast? = (b :: l).getLast? unfolding List.getLast? := rfl
+theorem foldr_nil {α : Type u} {β : Type v} (f : α → β → β) (b : β) : ([] : List α).foldr f b = b
+    unfolding List.foldr := rfl
+theorem foldr_cons {α : Type u} {β : Type v} (f : α → β → β) (b : β) (a : α) (l : List α) :
+    (a :: l).foldr f b = f a (l.foldr f b) unfolding List.foldr := rfl
+
+theorem length_pos_of_mem {α : Type u} {a : α} {l : List α} (h : a ∈ l) : 0 < l.length := by
+  cases l with
+  | nil => exact (not_mem_nil a h).elim
+  | cons b l =>
+    rw [length_cons]
+    omega
+
+theorem exists_mem_of_length_pos {α : Type u} {l : List α} (h : 0 < l.length) : ∃ a, a ∈ l := by
+  cases l with
+  | nil =>
+    rw [length_nil] at h
+    omega
+  | cons b l => exact ⟨b, mem_cons_self b l⟩
+
+theorem eq_nil_of_length_eq_zero {α : Type u} {l : List α} (h : l.length = 0) : l = [] := by
+  cases l with
+  | nil => rfl
+  | cons b l =>
+    rw [length_cons] at h
+    omega
+
+theorem eq_of_mem_of_length_one {α : Type u} {l : List α} (h : l.length = 1) {a b : α}
+    (ha : a ∈ l) (hb : b ∈ l) : a = b := by
+  cases l with
+  | nil => exact (not_mem_nil a ha).elim
+  | cons x l =>
+    cases l with
+    | cons y l =>
+      rw [length_cons, length_cons] at h
+      omega
+    | nil =>
+      have h1 : a = x := by
+        cases mem_cons.mp ha with
+        | inl e => exact e
+        | inr e => exact (not_mem_nil a e).elim
+      have h2 : b = x := by
+        cases mem_cons.mp hb with
+        | inl e => exact e
+        | inr e => exact (not_mem_nil b e).elim
+      rw [h1, h2]
+
+theorem exists_cons_of_ne_nil {α : Type u} {l : List α} (h : l ≠ []) : ∃ b L, l = b :: L := by
+  cases l with
+  | nil => exact (h rfl).elim
+  | cons b l => exact ⟨b, l, rfl⟩
+
+theorem cons_ne_nil {α : Type u} (a : α) (l : List α) : a :: l ≠ [] := fun h => by cases h
+
+theorem append_ne_nil_of_right {α : Type u} (l : List α) {m : List α} (h : m ≠ []) : l ++ m ≠ [] := by
+  cases l with
+  | nil =>
+    rw [nil_append]
+    exact h
+  | cons a l =>
+    rw [cons_append]
+    exact cons_ne_nil a (l ++ m)
+
+theorem getLast?_cons_of_ne_nil {α : Type u} (a : α) {l : List α} (h : l ≠ []) :
+    (a :: l).getLast? = l.getLast? := by
+  cases l with
+  | nil => exact (h rfl).elim
+  | cons b l => exact getLast?_cons_cons a b l
+
+/-- The last element of `l ++ m` is that of `m` when `m ≠ []`. -/
+theorem getLast?_append_of_ne_nil {α : Type u} (l : List α) {m : List α} (h : m ≠ []) :
+    (l ++ m).getLast? = m.getLast? := by
+  induction l with
+  | nil => rw [nil_append]
+  | cons a l ih =>
+    rw [cons_append, getLast?_cons_of_ne_nil a (append_ne_nil_of_right l h), ih]
+
+theorem getLast?_eq_none {α : Type u} : {l : List α} → l.getLast? = none → l = []
+  | [], _ => rfl
+  | [a], h => by
+    rw [getLast?_singleton] at h
+    cases h
+  | a :: b :: l, h => by
+    rw [getLast?_cons_cons] at h
+    have := getLast?_eq_none h
+    cases this
+
+theorem map_congr_left {α : Type u} {β : Type v} {f g : α → β} :
+    (l : List α) → (∀ a, a ∈ l → f a = g a) → l.map f = l.map g
+  | [], _ => by rw [map_nil, map_nil]
+  | a :: l, h => by
+    rw [map_cons, map_cons, h a (mem_cons_self a l),
+      map_congr_left l (fun x hx => h x (mem_cons_of_mem a hx))]
+
+/-! ## Sums -/
+
+theorem foldl_add_acc : (l : List Nat) → (a : Nat) → l.foldl (· + ·) a = a + l.foldl (· + ·) 0
+    unfolding List.foldl
+  | [], a => by
+    show a = a + 0
+    omega
+  | b :: l, a => by
+    show l.foldl (· + ·) (a + b) = a + l.foldl (· + ·) (0 + b)
+    rw [foldl_add_acc l (a + b), foldl_add_acc l (0 + b)]
+    omega
+
+theorem sum_nil : ([] : List Nat).sum = 0 unfolding List.sum List.foldl := rfl
+
+theorem sum_cons (a : Nat) (l : List Nat) : (a :: l).sum = a + l.sum unfolding List.sum List.foldl := by
+  show List.foldl (· + ·) (0 + a) l = a + List.foldl (· + ·) 0 l
+  rw [foldl_add_acc l (0 + a)]
+  omega
+
+/-! ## Filter -/
+
+theorem filter_nil {α : Type u} (p : α → Bool) : ([] : List α).filter p = [] unfolding List.filter :=
+  rfl
+
+theorem filter_cons_of_pos {α : Type u} {p : α → Bool} {a : α} (l : List α) (h : p a = true) :
+    (a :: l).filter p = a :: l.filter p := by
+  rw [List.filter, h]
+
+theorem filter_cons_of_neg {α : Type u} {p : α → Bool} {a : α} (l : List α) (h : p a = false) :
+    (a :: l).filter p = l.filter p := by
+  rw [List.filter, h]
+
+theorem mem_filter {α : Type u} {p : α → Bool} {a : α} {l : List α} :
+    a ∈ l.filter p ↔ a ∈ l ∧ p a = true := by
+  induction l with
+  | nil =>
+    rw [filter_nil]
+    exact ⟨fun h => (not_mem_nil a h).elim, fun h => (not_mem_nil a h.1).elim⟩
+  | cons b l ih =>
+    cases hb : p b with
+    | true =>
+      rw [filter_cons_of_pos l hb, mem_cons, mem_cons, ih]
+      constructor
+      · intro h
+        cases h with
+        | inl h => exact ⟨Or.inl h, by rw [h]; exact hb⟩
+        | inr h => exact ⟨Or.inr h.1, h.2⟩
+      · intro h
+        cases h.1 with
+        | inl e => exact Or.inl e
+        | inr hl => exact Or.inr ⟨hl, h.2⟩
+    | false =>
+      rw [filter_cons_of_neg l hb, mem_cons, ih]
+      constructor
+      · intro h
+        exact ⟨Or.inr h.1, h.2⟩
+      · intro h
+        cases h.1 with
+        | inl e =>
+          rw [e, hb] at h
+          exact (Bool.false_ne_true h.2).elim
+        | inr hl => exact ⟨hl, h.2⟩
+
+theorem mem_of_mem_filter {α : Type u} {p : α → Bool} {a : α} {l : List α} (h : a ∈ l.filter p) :
+    a ∈ l := (mem_filter.mp h).1
+
+theorem length_filter_le {α : Type u} (p : α → Bool) : (l : List α) → (l.filter p).length ≤ l.length
+  | [] => by rw [filter_nil]; exact Nat.le_refl _
+  | a :: l => by
+    have ih := length_filter_le p l
+    cases h : p a with
+    | true =>
+      rw [filter_cons_of_pos l h, length_cons, length_cons]
+      omega
+    | false =>
+      rw [filter_cons_of_neg l h, length_cons]
+      omega
+
+/-! ## Inclusion -/
+
+/-- `l₁ ⊆ l₂` (Lean's list inclusion; written `List.Subset l₁ l₂`, since leemath's `⊆` is for sets). -/
+abbrev Subset {α : Type u} (l₁ l₂ : List α) : Prop := ∀ a, a ∈ l₁ → a ∈ l₂
+
+/-! ## No duplicates -/
+
+/-- No element occurs twice. -/
+inductive Nodup {α : Type u} : List α → Prop where
+  | nil : Nodup ([] : List α)
+  | cons {a : α} {l : List α} : ¬a ∈ l → Nodup l → Nodup (a :: l)
+
+theorem nodup_nil {α : Type u} : ([] : List α).Nodup := Nodup.nil
+
+theorem nodup_cons {α : Type u} {a : α} {l : List α} : (a :: l).Nodup ↔ ¬a ∈ l ∧ l.Nodup :=
+  ⟨fun h => by
+    cases h with
+    | cons h1 h2 => exact ⟨h1, h2⟩,
+   fun h => Nodup.cons h.1 h.2⟩
+
+theorem Nodup.filter {α : Type u} (p : α → Bool) : {l : List α} → l.Nodup → (l.filter p).Nodup
+  | [], _ => by rw [filter_nil]; exact Nodup.nil
+  | a :: l, h => by
+    have h' := nodup_cons.mp h
+    cases hp : p a with
+    | true =>
+      rw [filter_cons_of_pos l hp]
+      exact Nodup.cons (fun hm => h'.1 (mem_of_mem_filter hm)) (Nodup.filter p h'.2)
+    | false =>
+      rw [filter_cons_of_neg l hp]
+      exact Nodup.filter p h'.2
+
+theorem nodup_append {α : Type u} {l₁ l₂ : List α} :
+    (l₁ ++ l₂).Nodup ↔ l₁.Nodup ∧ l₂.Nodup ∧ ∀ a, a ∈ l₁ → ∀ b, b ∈ l₂ → a ≠ b := by
+  induction l₁ with
+  | nil =>
+    rw [nil_append]
+    exact ⟨fun h => ⟨Nodup.nil, h, fun a ha => (not_mem_nil a ha).elim⟩, fun h => h.2.1⟩
+  | cons x l ih =>
+    rw [cons_append, nodup_cons, nodup_cons, ih]
+    constructor
+    · intro h
+      refine ⟨⟨fun hx => h.1 (mem_append_left l₂ hx), h.2.1⟩, h.2.2.1, ?_⟩
+      intro a ha b hb hab
+      cases mem_cons.mp ha with
+      | inl e =>
+        rw [e] at hab
+        rw [← hab] at hb
+        exact h.1 (mem_append_right l hb)
+      | inr ha => exact h.2.2.2 a ha b hb hab
+    · intro h
+      refine ⟨?_, h.1.2, h.2.1, fun a ha b hb => h.2.2 a (mem_cons_of_mem x ha) b hb⟩
+      intro hx
+      cases mem_append.mp hx with
+      | inl hx => exact h.1.1 hx
+      | inr hx => exact h.2.2 x (mem_cons_self x l) x hx rfl
+
+/-! ## Erase (with a lawful `==`) -/
+
+theorem erase_nil {α : Type u} [BEq α] (b : α) : ([] : List α).erase b = [] unfolding List.erase :=
+  rfl
+
+theorem erase_cons_of_eq {α : Type u} [BEq α] [LawfulBEq α] {a b : α} (l : List α) (h : a = b) :
+    (a :: l).erase b = l unfolding List.erase := by
+  show cond (a == b) l (a :: l.erase b) = l
+  rw [(beq_eq_true_iff a b).mpr h]
+
+theorem erase_cons_of_ne {α : Type u} [BEq α] [LawfulBEq α] {a b : α} (l : List α) (h : a ≠ b) :
+    (a :: l).erase b = a :: l.erase b unfolding List.erase := by
+  show cond (a == b) l (a :: l.erase b) = a :: l.erase b
+  rw [beq_eq_false_of_ne h]
+
+theorem erase_subset {α : Type u} [BEq α] [LawfulBEq α] {b : α} :
+    {l : List α} → Subset (l.erase b) l
+  | [], a, h => by
+    rw [erase_nil] at h
+    exact h
+  | x :: l, a, h => by
+    by_cases e : x = b
+    · rw [erase_cons_of_eq l e] at h
+      exact mem_cons_of_mem x h
+    · rw [erase_cons_of_ne l e] at h
+      cases mem_cons.mp h with
+      | inl h => rw [h]; exact mem_cons_self x l
+      | inr h => exact mem_cons_of_mem x (erase_subset a h)
+
+theorem mem_erase_of_ne {α : Type u} [BEq α] [LawfulBEq α] {a b : α} (hne : a ≠ b) :
+    {l : List α} → (a ∈ l.erase b ↔ a ∈ l)
+  | [] => by rw [erase_nil]
+  | x :: l => by
+    by_cases e : x = b
+    · rw [erase_cons_of_eq l e]
+      constructor
+      · exact mem_cons_of_mem x
+      · intro h
+        cases mem_cons.mp h with
+        | inl h => exact (hne (h.trans e)).elim
+        | inr h => exact h
+    · rw [erase_cons_of_ne l e, mem_cons, mem_cons, mem_erase_of_ne hne]
+
+theorem length_erase_of_mem {α : Type u} [BEq α] [LawfulBEq α] {a : α} :
+    {l : List α} → a ∈ l → (l.erase a).length = l.length - 1
+  | [], h => (not_mem_nil a h).elim
+  | x :: l, h => by
+    by_cases e : x = a
+    · rw [erase_cons_of_eq l e, length_cons]
+      all_goals omega
+    · rw [erase_cons_of_ne l e, length_cons, length_cons]
+      have h' : a ∈ l := by
+        cases mem_cons.mp h with
+        | inl h => exact (e h.symm).elim
+        | inr h => exact h
+      rw [length_erase_of_mem h']
+      have := length_pos_of_mem h'
+      omega
+
+theorem Nodup.erase {α : Type u} [BEq α] [LawfulBEq α] (b : α) :
+    {l : List α} → l.Nodup → (l.erase b).Nodup
+  | [], _ => by rw [erase_nil]; exact Nodup.nil
+  | x :: l, h => by
+    have h' := nodup_cons.mp h
+    by_cases e : x = b
+    · rw [erase_cons_of_eq l e]
+      exact h'.2
+    · rw [erase_cons_of_ne l e]
+      exact Nodup.cons (fun hm => h'.1 (erase_subset x hm)) (Nodup.erase b h'.2)
+
+theorem Nodup.not_mem_erase {α : Type u} [BEq α] [LawfulBEq α] {a : α} :
+    {l : List α} → l.Nodup → ¬a ∈ l.erase a
+  | [], _, hm => by
+    rw [erase_nil] at hm
+    exact not_mem_nil a hm
+  | x :: l, h, hm => by
+    have h' := nodup_cons.mp h
+    by_cases e : x = a
+    · rw [erase_cons_of_eq l e] at hm
+      rw [e] at h'
+      exact h'.1 hm
+    · rw [erase_cons_of_ne l e] at hm
+      cases mem_cons.mp hm with
+      | inl hm => exact e hm.symm
+      | inr hm => exact Nodup.not_mem_erase h'.2 hm
+
+section
+open Classical
+
+theorem filter_eq_self_of_all {α : Type u} {p : α → Bool} :
+    {l : List α} → (∀ x, x ∈ l → p x = true) → l.filter p = l
+  | [], _ => filter_nil p
+  | a :: l, h => by
+    rw [filter_cons_of_pos l (h a (mem_cons_self a l)),
+      filter_eq_self_of_all (fun x hx => h x (mem_cons_of_mem a hx))]
+
+/-- Dropping one present element of a list without duplicates shortens it by one. -/
+theorem length_filter_ne_add_one {α : Type u} {b : α} :
+    {l : List α} → l.Nodup → b ∈ l → (l.filter (fun x => decide (x ≠ b))).length + 1 = l.length
+  | [], _, hb => (not_mem_nil b hb).elim
+  | a :: l, h, hb => by
+    have h' := nodup_cons.mp h
+    by_cases e : a = b
+    · rw [filter_cons_of_neg l (decide_eq_false_of (fun hn : a ≠ b => hn e))]
+      rw [filter_eq_self_of_all (fun x hx => decide_eq_true_of (fun hxb : x = b => h'.1 (by
+        rw [e, ← hxb]
+        exact hx)))]
+      rw [length_cons]
+    · rw [filter_cons_of_pos l (decide_eq_true_of e), length_cons, length_cons]
+      have hb' : b ∈ l := by
+        cases mem_cons.mp hb with
+        | inl hb => exact (e hb.symm).elim
+        | inr hb => exact hb
+      rw [length_filter_ne_add_one h'.2 hb']
+
+/-- A list without duplicates inside another is no longer. -/
+theorem Nodup.length_le_of_subset {α : Type u} :
+    {l₁ l₂ : List α} → l₁.Nodup → Subset l₁ l₂ → l₁.length ≤ l₂.length
+  | l₁, [], _, hsub => by
+    cases l₁ with
+    | nil => exact Nat.le_refl _
+    | cons a l => exact (not_mem_nil a (hsub a (mem_cons_self a l))).elim
+  | l₁, b :: l₂, h, hsub => by
+    rw [length_cons]
+    by_cases hb : b ∈ l₁
+    · have hsub' : Subset (l₁.filter (fun x => decide (x ≠ b))) l₂ := by
+        intro x hx
+        have hx' := mem_filter.mp hx
+        cases mem_cons.mp (hsub x hx'.1) with
+        | inl e => exact ((of_decide_eq_true hx'.2) e).elim
+        | inr e => exact e
+      have ih := Nodup.length_le_of_subset (Nodup.filter _ h) hsub'
+      have := length_filter_ne_add_one h hb
+      omega
+    · have hsub' : Subset l₁ l₂ := by
+        intro x hx
+        cases mem_cons.mp (hsub x hx) with
+        | inl e => exact (hb (by rw [← e]; exact hx)).elim
+        | inr e => exact e
+      have ih := Nodup.length_le_of_subset h hsub'
+      omega
+
+end
+
+/-! ## Permutations -/
+
+/-- `l₁` is a permutation of `l₂`. -/
+inductive Perm {α : Type u} : List α → List α → Prop where
+  | nil : Perm ([] : List α) []
+  | cons (x : α) {l₁ l₂ : List α} : Perm l₁ l₂ → Perm (x :: l₁) (x :: l₂)
+  | swap (x y : α) (l : List α) : Perm (y :: x :: l) (x :: y :: l)
+  | trans {l₁ l₂ l₃ : List α} : Perm l₁ l₂ → Perm l₂ l₃ → Perm l₁ l₃
+
+theorem Perm.refl {α : Type u} : (l : List α) → Perm l l
+  | [] => Perm.nil
+  | a :: l => Perm.cons a (Perm.refl l)
+
+theorem Perm.symm {α : Type u} {l₁ l₂ : List α} (h : Perm l₁ l₂) : Perm l₂ l₁ := by
+  induction h with
+  | nil => exact Perm.nil
+  | cons x _ ih => exact Perm.cons x ih
+  | swap x y l => exact Perm.swap y x l
+  | trans _ _ ih1 ih2 => exact Perm.trans ih2 ih1
+
+theorem Perm.length_eq {α : Type u} {l₁ l₂ : List α} (h : Perm l₁ l₂) : l₁.length = l₂.length := by
+  induction h with
+  | nil => rfl
+  | cons x _ ih => rw [length_cons, length_cons, ih]
+  | swap x y l => rw [length_cons, length_cons, length_cons, length_cons]
+  | trans _ _ ih1 ih2 => exact ih1.trans ih2
+
+theorem Perm.mem_iff {α : Type u} {l₁ l₂ : List α} (h : Perm l₁ l₂) {a : α} : a ∈ l₁ ↔ a ∈ l₂ := by
+  induction h with
+  | nil => exact Iff.rfl
+  | cons x _ ih => rw [mem_cons, mem_cons, ih]
+  | swap x y l =>
+    rw [mem_cons, mem_cons, mem_cons, mem_cons]
+    constructor
+    · intro h
+      rcases h with h | h | h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inl h
+      · exact Or.inr (Or.inr h)
+    · intro h
+      rcases h with h | h | h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inl h
+      · exact Or.inr (Or.inr h)
+  | trans _ _ ih1 ih2 => exact ih1.trans ih2
+
+theorem Perm.subset {α : Type u} {l₁ l₂ : List α} (h : Perm l₁ l₂) : Subset l₁ l₂ :=
+  fun _ hx => h.mem_iff.mp hx
+
+theorem Perm.filter {α : Type u} (p : α → Bool) {l₁ l₂ : List α} (h : Perm l₁ l₂) :
+    Perm (l₁.filter p) (l₂.filter p) := by
+  induction h with
+  | nil => rw [filter_nil]; exact Perm.nil
+  | cons x _ ih =>
+    cases hx : p x with
+    | true =>
+      rw [filter_cons_of_pos _ hx, filter_cons_of_pos _ hx]
+      exact Perm.cons x ih
+    | false =>
+      rw [filter_cons_of_neg _ hx, filter_cons_of_neg _ hx]
+      exact ih
+  | swap x y l =>
+    cases hx : p x with
+    | true =>
+      cases hy : p y with
+      | true =>
+        rw [filter_cons_of_pos _ hy, filter_cons_of_pos _ hx, filter_cons_of_pos _ hx,
+          filter_cons_of_pos _ hy]
+        exact Perm.swap x y _
+      | false =>
+        rw [filter_cons_of_neg _ hy, filter_cons_of_pos _ hx, filter_cons_of_pos _ hx,
+          filter_cons_of_neg _ hy]
+        exact Perm.refl _
+    | false =>
+      cases hy : p y with
+      | true =>
+        rw [filter_cons_of_pos _ hy, filter_cons_of_neg _ hx, filter_cons_of_neg _ hx,
+          filter_cons_of_pos _ hy]
+        exact Perm.refl _
+      | false =>
+        rw [filter_cons_of_neg _ hy, filter_cons_of_neg _ hx, filter_cons_of_neg _ hx,
+          filter_cons_of_neg _ hy]
+        exact Perm.refl _
+  | trans _ _ ih1 ih2 => exact Perm.trans ih1 ih2
+
+/-- `l` is a permutation of `a :: l.erase a` when `a ∈ l`. -/
+theorem perm_cons_erase {α : Type u} [BEq α] [LawfulBEq α] {a : α} :
+    {l : List α} → a ∈ l → Perm l (a :: l.erase a)
+  | [], h => (not_mem_nil a h).elim
+  | x :: l, h => by
+    by_cases e : x = a
+    · rw [erase_cons_of_eq l e, e]
+      exact Perm.refl _
+    · rw [erase_cons_of_ne l e]
+      have h' : a ∈ l := by
+        cases mem_cons.mp h with
+        | inl h => exact (e h.symm).elim
+        | inr h => exact h
+      exact Perm.trans (Perm.cons x (perm_cons_erase h')) (Perm.swap a x _)
+
+end List

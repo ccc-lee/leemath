@@ -26,6 +26,9 @@ import Leemath.FermatNumbers
 import Leemath.Mersenne
 import Leemath.GroupHom
 import Leemath.RingHom
+import Leemath.ListBasic
+import Leemath.Graph
+import Leemath.HallRamsey
 import Leemath.ChooseIdent
 import Leemath.Vandermonde
 import Leemath.CentralBinom

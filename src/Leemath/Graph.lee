@@ -1,0 +1,1722 @@
+/-! # Leemath.Graph
+
+**Basic graph theory: the handshake lemma, a tree has `n − 1` edges, the Euler circuit criterion.**
+
+A finite simple graph is a list of vertices and a list of edges; an edge `(u, v)` is stored in
+normal form `u < v`, without repetition. A trail is a list of directed edges in which
+consecutive edges meet end to start.
+
+- **`handshake`**: `Σ_v deg v = 2|E|`.
+- **`tree_edges`**: connected and acyclic ⇒ `|E| + 1 = |V|` (the ends of a longest path are
+  leaves; remove leaves one by one).
+- **`euler_of_even_connected`**: connected with every degree even ⇒ an Euler circuit exists
+  (take a longest closed trail; if an edge is unused, the remaining graph still has even
+  degrees, and a closed trail of it can be spliced in: a contradiction).
+- **`euler_even`**, **`euler_connected`**: the converse: an Euler circuit ⇒ all degrees even,
+  and vertices with edges reach each other.
+
+Lean's list inclusion `l₁ ⊆ l₂` is written `List.Subset l₁ l₂` (`∀ a, a ∈ l₁ → a ∈ l₂`).
+`Adj`, `AdjOf`, `Connected`, `Acyclic`, `IsTrail` and `IsEulerCircuit` are `abbrev`s.
+-/
+import Leemath.ListBasic
+import Leemath.Logic
+
+namespace Leemath
+
+open List
+
+/-- A finite simple graph: vertex and edge lists; edges in normal form `u < v`, no repetition,
+no loops. -/
+structure Graph where
+  verts : List Nat
+  edges : List (Nat × Nat)
+  verts_nodup : verts.Nodup
+  edges_nodup : edges.Nodup
+  edge_lt : ∀ e, e ∈ edges → e.1 < e.2
+  edge_mem : ∀ e, e ∈ edges → e.1 ∈ verts ∧ e.2 ∈ verts
+
+namespace Graph
+
+/-- Normal form of an edge: the smaller end first. -/
+def canon (e : Nat × Nat) : Nat × Nat := (Nat.min e.1 e.2, Nat.max e.1 e.2)
+
+theorem canon_of_le {e : Nat × Nat} (h : e.1 ≤ e.2) : canon e = (e.1, e.2)
+    unfolding canon Nat.min Nat.max := by
+  show (ite (e.1 ≤ e.2) e.1 e.2, ite (e.1 ≤ e.2) e.2 e.1) = (e.1, e.2)
+  rw [if_pos h, if_pos h]
+
+theorem canon_of_gt {e : Nat × Nat} (h : e.2 < e.1) : canon e = (e.2, e.1)
+    unfolding canon Nat.min Nat.max := by
+  have h' : ¬e.1 ≤ e.2 := by omega
+  show (ite (e.1 ≤ e.2) e.1 e.2, ite (e.1 ≤ e.2) e.2 e.1) = (e.2, e.1)
+  rw [if_neg h', if_neg h']
+
+/-- The two shapes of `canon e`. -/
+theorem canon_spec (e : Nat × Nat) :
+    (e.1 ≤ e.2 ∧ canon e = (e.1, e.2)) ∨ (e.2 < e.1 ∧ canon e = (e.2, e.1)) := by
+  by_cases h : e.1 ≤ e.2
+  · exact Or.inl ⟨h, canon_of_le h⟩
+  · have h' : e.2 < e.1 := by omega
+    exact Or.inr ⟨h', canon_of_gt h'⟩
+
+theorem pair_eq {a b c d : Nat} (h : (a, b) = (c, d)) : a = c ∧ b = d :=
+  ⟨congrArg Prod.fst h, congrArg Prod.snd h⟩
+
+/-- Two edges with the same normal form have the same ends. -/
+theorem canon_eq_canon {a b c d : Nat} (h : canon (a, b) = canon (c, d)) :
+    (a = c ∧ b = d) ∨ (a = d ∧ b = c) := by
+  cases canon_spec (a, b) with
+  | inl h1 =>
+    rw [h1.2] at h
+    cases canon_spec (c, d) with
+    | inl h2 =>
+      rw [h2.2] at h
+      exact Or.inl (pair_eq h)
+    | inr h2 =>
+      rw [h2.2] at h
+      have := pair_eq h
+      exact Or.inr ⟨this.1, this.2⟩
+  | inr h1 =>
+    rw [h1.2] at h
+    cases canon_spec (c, d) with
+    | inl h2 =>
+      rw [h2.2] at h
+      have := pair_eq h
+      exact Or.inr ⟨this.2, this.1⟩
+    | inr h2 =>
+      rw [h2.2] at h
+      have := pair_eq h
+      exact Or.inl ⟨this.2, this.1⟩
+
+/-- The first end of a normal form is at most the second. -/
+theorem canon_fst_le (e : Nat × Nat) : (canon e).1 ≤ (canon e).2 := by
+  cases canon_spec e with
+  | inl h =>
+    rw [h.2]
+    exact h.1
+  | inr h =>
+    rw [h.2]
+    show e.2 ≤ e.1
+    omega
+
+/-- An edge already in normal form is unchanged. -/
+theorem canon_eq_of_lt {e : Nat × Nat} (h : e.1 < e.2) : canon e = e := by
+  rw [canon_of_le (e := e) (by omega), pair_eta]
+
+/-- The normal form does not depend on the order of the ends. -/
+theorem canon_swap (a b : Nat) : canon (b, a) = canon (a, b) := by
+  cases canon_spec (a, b) with
+  | inl h =>
+    have h1 : a ≤ b := h.1
+    rw [h.2]
+    by_cases h2 : b ≤ a
+    · have e : a = b := by omega
+      rw [canon_of_le (e := (b, a)) h2, e]
+    · rw [canon_of_gt (e := (b, a)) (by show a < b; omega)]
+  | inr h =>
+    have h1 : b < a := h.1
+    rw [h.2, canon_of_le (e := (b, a)) (by show b ≤ a; omega)]
+
+/-- Distinct ends give a strict normal form. -/
+theorem canon_ne_of_ne {e : Nat × Nat} (h : e.1 ≠ e.2) : (canon e).1 < (canon e).2 := by
+  cases canon_spec e with
+  | inl h' =>
+    rw [h'.2]
+    show e.1 < e.2
+    omega
+  | inr h' =>
+    rw [h'.2]
+    exact h'.1
+
+/-- The ends of `canon e` are those of `e`. -/
+theorem canon_ends (e : Nat × Nat) :
+    ((canon e).1 = e.1 ∧ (canon e).2 = e.2) ∨ ((canon e).1 = e.2 ∧ (canon e).2 = e.1) := by
+  cases canon_spec e with
+  | inl h =>
+    rw [h.2]
+    exact Or.inl ⟨rfl, rfl⟩
+  | inr h =>
+    rw [h.2]
+    exact Or.inr ⟨rfl, rfl⟩
+
+/-- Adjacency: `{u, v}` is an edge of the graph. -/
+abbrev Adj (G : Graph) (u v : Nat) : Prop := (u, v) ∈ G.edges ∨ (v, u) ∈ G.edges
+
+/-- Adjacency is symmetric. -/
+theorem adj_symm {G : Graph} {u v : Nat} (h : G.Adj u v) : G.Adj v u := Or.symm h
+
+theorem adj_ne {G : Graph} {u v : Nat} (h : G.Adj u v) : u ≠ v := by
+  cases h with
+  | inl h =>
+    have : u < v := G.edge_lt _ h
+    omega
+  | inr h =>
+    have : v < u := G.edge_lt _ h
+    omega
+
+/-- Adjacent vertices are in the vertex list. -/
+theorem adj_mem {G : Graph} {u v : Nat} (h : G.Adj u v) : u ∈ G.verts ∧ v ∈ G.verts := by
+  cases h with
+  | inl h => exact G.edge_mem _ h
+  | inr h => exact ⟨(G.edge_mem _ h).2, (G.edge_mem _ h).1⟩
+
+/-- The normal form of an adjacent pair is an edge. -/
+theorem canon_mem_of_adj {G : Graph} {u v : Nat} (h : G.Adj u v) : canon (u, v) ∈ G.edges := by
+  cases h with
+  | inl h =>
+    rw [canon_eq_of_lt (G.edge_lt _ h)]
+    exact h
+  | inr h =>
+    have hlt := G.edge_lt _ h
+    rw [canon_swap, canon_eq_of_lt hlt]
+    exact h
+
+/-- A normal form in the edge list ⇒ adjacent. -/
+theorem adj_of_canon_mem {G : Graph} {u v : Nat} (h : canon (u, v) ∈ G.edges) : G.Adj u v := by
+  cases canon_spec (u, v) with
+  | inl h' =>
+    rw [h'.2] at h
+    exact Or.inl h
+  | inr h' =>
+    rw [h'.2] at h
+    exact Or.inr h
+
+/-- How many edges of the list touch `v`. -/
+def countInc (L : List (Nat × Nat)) (v : Nat) : Nat :=
+  (L.filter fun e => decide (e.1 = v ∨ e.2 = v)).length
+
+/-- The degree of a vertex. -/
+def deg (G : Graph) (v : Nat) : Nat := countInc G.edges v
+
+theorem deg_def (G : Graph) (v : Nat) : G.deg v = countInc G.edges v unfolding deg := rfl
+
+theorem countInc_def (L : List (Nat × Nat)) (v : Nat) :
+    countInc L v = (L.filter fun e => decide (e.1 = v ∨ e.2 = v)).length unfolding countInc := rfl
+
+/-- The empty edge list touches nothing. -/
+theorem countInc_nil (v : Nat) : countInc [] v = 0 := by
+  rw [countInc_def, filter_nil, length_nil]
+
+theorem countInc_cons (e : Nat × Nat) (L : List (Nat × Nat)) (v : Nat) :
+    countInc (e :: L) v = countInc L v + (if e.1 = v ∨ e.2 = v then 1 else 0) := by
+  rw [countInc_def, countInc_def]
+  by_cases h : e.1 = v ∨ e.2 = v
+  · rw [filter_cons_of_pos L (decide_eq_true_of h), length_cons, if_pos h]
+  · rw [filter_cons_of_neg L (decide_eq_false_of h), if_neg h]
+
+/-- Normalizing does not change incidence counts. -/
+theorem countInc_map_canon (L : List (Nat × Nat)) (v : Nat) :
+    countInc (L.map canon) v = countInc L v := by
+  induction L with
+  | nil => rw [map_nil]
+  | cons e L ih =>
+    rw [map_cons, countInc_cons, countInc_cons, ih]
+    have hiff : ((canon e).1 = v ∨ (canon e).2 = v) ↔ (e.1 = v ∨ e.2 = v) := by
+      cases canon_ends e with
+      | inl h =>
+        rw [h.1, h.2]
+      | inr h =>
+        rw [h.1, h.2]
+        exact ⟨Or.symm, Or.symm⟩
+    by_cases h : e.1 = v ∨ e.2 = v
+    · rw [if_pos h, if_pos (hiff.mpr h)]
+    · rw [if_neg h, if_neg (fun h' => h (hiff.mp h'))]
+
+/-- A sum distributes over a pointwise sum. -/
+theorem sum_map_add (verts : List Nat) (f g : Nat → Nat) :
+    (verts.map fun v => f v + g v).sum = (verts.map f).sum + (verts.map g).sum := by
+  induction verts with
+  | nil =>
+    rw [map_nil, map_nil, map_nil, sum_nil]
+  | cons v verts ih =>
+    rw [map_cons, map_cons, map_cons, sum_cons, sum_cons, sum_cons, ih]
+    omega
+
+/-- Pointwise zero sums to zero. -/
+theorem sum_map_zero {l : List Nat} {f : Nat → Nat} (h : ∀ x, x ∈ l → f x = 0) :
+    (l.map f).sum = 0 := by
+  induction l with
+  | nil => rw [map_nil, sum_nil]
+  | cons y ys ih =>
+    rw [map_cons, sum_cons, h y (mem_cons_self y ys), ih (fun x hx => h x (mem_cons_of_mem y hx))]
+
+/-- On a list without duplicates, the indicator of one member sums to one. -/
+theorem sum_ind_single (verts : List Nat) (hnd : verts.Nodup) {a : Nat} (ha : a ∈ verts) :
+    (verts.map fun v => if a = v then 1 else 0).sum = 1 := by
+  induction verts with
+  | nil => exact (not_mem_nil a ha).elim
+  | cons v verts ih =>
+    have hnd' := nodup_cons.mp hnd
+    rw [map_cons, sum_cons]
+    by_cases hv : v = a
+    · have h0 : (verts.map fun x => if a = x then 1 else 0).sum = 0 :=
+        sum_map_zero (fun x hx => if_neg (fun h : a = x => hnd'.1 (by rw [hv, h]; exact hx)))
+      rw [h0, if_pos hv.symm]
+    · have ha' : a ∈ verts := by
+        cases mem_cons.mp ha with
+        | inl h => exact (hv h.symm).elim
+        | inr h => exact h
+      rw [if_neg (fun h : a = v => hv h.symm), ih hnd'.2 ha']
+
+/-- The indicator of two distinct members sums to two. -/
+theorem sum_indicator (verts : List Nat) (hnd : verts.Nodup) {a b : Nat} (ha : a ∈ verts)
+    (hb : b ∈ verts) (hab : a ≠ b) :
+    (verts.map fun v => if a = v ∨ b = v then 1 else 0).sum = 2 := by
+  have hmap : verts.map (fun v => if a = v ∨ b = v then 1 else 0) =
+      verts.map fun v => (if a = v then 1 else 0) + (if b = v then 1 else 0) := by
+    apply map_congr_left
+    intro v _
+    by_cases h1 : a = v
+    · have h2 : ¬b = v := fun h => hab (h1.trans h.symm)
+      rw [if_pos (Or.inl h1), if_pos h1, if_neg h2]
+    · by_cases h2 : b = v
+      · rw [if_pos (Or.inr h2), if_neg h1, if_pos h2]
+      · rw [if_neg (fun h : a = v ∨ b = v => h.elim h1 h2), if_neg h1, if_neg h2]
+  rw [hmap, sum_map_add, sum_ind_single verts hnd ha, sum_ind_single verts hnd hb]
+
+/-- The inductive core of the handshake lemma. -/
+theorem handshake_aux (verts : List Nat) (hnd : verts.Nodup) :
+    ∀ edges : List (Nat × Nat), (∀ e, e ∈ edges → e.1 ∈ verts ∧ e.2 ∈ verts ∧ e.1 ≠ e.2) →
+      (verts.map (countInc edges)).sum = 2 * edges.length := by
+  intro edges
+  induction edges with
+  | nil =>
+    intro _
+    rw [sum_map_zero (fun v _ => countInc_nil v), length_nil]
+  | cons e edges ih =>
+    intro h
+    have he := h e (mem_cons_self e edges)
+    have hrest : ∀ e', e' ∈ edges → e'.1 ∈ verts ∧ e'.2 ∈ verts ∧ e'.1 ≠ e'.2 :=
+      fun e' he' => h e' (mem_cons_of_mem e he')
+    have hmap : verts.map (countInc (e :: edges)) =
+        verts.map fun v => countInc edges v + (if e.1 = v ∨ e.2 = v then 1 else 0) := by
+      apply map_congr_left
+      intro v _
+      rw [countInc_cons]
+    rw [hmap, sum_map_add, ih hrest, sum_indicator verts hnd he.1 he.2.1 he.2.2, length_cons]
+    all_goals omega
+
+/-- **Handshake lemma**: the degrees sum to twice the number of edges. -/
+theorem handshake (G : Graph) : (G.verts.map G.deg).sum = 2 * G.edges.length := by
+  have h := handshake_aux G.verts G.verts_nodup G.edges
+    (fun e he => ⟨(G.edge_mem e he).1, (G.edge_mem e he).2, by
+      have hlt := G.edge_lt e he
+      omega⟩)
+  have hmap : G.verts.map G.deg = G.verts.map (countInc G.edges) :=
+    map_congr_left G.verts (fun v _ => deg_def G v)
+  rw [hmap]
+  exact h
+
+/-- Adjacency on an edge list (not necessarily that of a graph). -/
+abbrev AdjOf (edges : List (Nat × Nat)) (u v : Nat) : Prop := (u, v) ∈ edges ∨ (v, u) ∈ edges
+
+/-- Reachability: the transitive closure of walking along edges. -/
+inductive Reach (edges : List (Nat × Nat)) : Nat → Nat → Prop where
+  | refl (u : Nat) : Reach edges u u
+  | step {u v w : Nat} : Reach edges u v → AdjOf edges v w → Reach edges u w
+
+/-- Reachability survives enlarging the edge list. -/
+theorem reach_mono {edges edges' : List (Nat × Nat)} (hsub : List.Subset edges edges')
+    {u v : Nat} (h : Reach edges u v) : Reach edges' u v := by
+  induction h with
+  | refl => exact Reach.refl _
+  | step _ hadj ih =>
+    refine Reach.step ih ?_
+    cases hadj with
+    | inl h => exact Or.inl (hsub _ h)
+    | inr h => exact Or.inr (hsub _ h)
+
+/-- Reachability is transitive. -/
+theorem reach_trans {edges : List (Nat × Nat)} {u v w : Nat} (h1 : Reach edges u v)
+    (h2 : Reach edges v w) : Reach edges u w := by
+  induction h2 with
+  | refl => exact h1
+  | step _ hadj ih => exact Reach.step (ih h1) hadj
+
+/-- Adjacent ⇒ reachable. -/
+theorem reach_adj {edges : List (Nat × Nat)} {u v : Nat} (h : AdjOf edges u v) : Reach edges u v :=
+  Reach.step (Reach.refl u) h
+
+/-- Reachability is symmetric. -/
+theorem reach_symm {edges : List (Nat × Nat)} {u v : Nat} (h : Reach edges u v) :
+    Reach edges v u := by
+  induction h with
+  | refl => exact Reach.refl _
+  | step _ hadj ih => exact reach_trans (reach_adj (Or.symm hadj)) ih
+
+/-- Connected: nonempty, and any two vertices reach each other. -/
+abbrev Connected (G : Graph) : Prop :=
+  G.verts ≠ [] ∧ ∀ u, u ∈ G.verts → ∀ v, v ∈ G.verts → Reach G.edges u v
+
+/-- Acyclic: the ends of each edge do not reach each other once that edge is removed (no cycle
+contains the edge). -/
+abbrev Acyclic (G : Graph) : Prop := ∀ e, e ∈ G.edges → ¬Reach (G.edges.erase e) e.1 e.2
+
+/-- Consecutive edges meet end to start. -/
+def Chain : List (Nat × Nat) → Prop
+  | [] => True
+  | [_] => True
+  | e :: f :: rest => e.2 = f.1 ∧ Chain (f :: rest)
+
+theorem chain_nil : Chain [] unfolding Chain := trivial
+
+theorem chain_single (e : Nat × Nat) : Chain [e] unfolding Chain := trivial
+
+theorem chain_cons_cons {e f : Nat × Nat} {rest : List (Nat × Nat)} :
+    Chain (e :: f :: rest) ↔ e.2 = f.1 ∧ Chain (f :: rest) unfolding Chain := Iff.rfl
+
+/-- The tail of a chain is a chain. -/
+theorem chain_cons {e : Nat × Nat} {L : List (Nat × Nat)} (h : Chain (e :: L)) : Chain L := by
+  cases L with
+  | nil => exact chain_nil
+  | cons f rest => exact (chain_cons_cons.mp h).2
+
+/-- The first two edges of a chain meet. -/
+theorem chain_head {e f : Nat × Nat} {L : List (Nat × Nat)} (h : Chain (e :: f :: L)) : e.2 = f.1 :=
+  (chain_cons_cons.mp h).1
+
+/-- A trail: a chain of directed edges, each with its normal form in the graph, starting at `s`. -/
+abbrev IsTrail (G : Graph) (s : Nat) (L : List (Nat × Nat)) : Prop :=
+  Chain L ∧ (∀ e, e ∈ L → canon e ∈ G.edges) ∧ (∀ e, L.head? = some e → e.1 = s)
+
+/-- The vertices a trail visits (the start, then the end of each edge). -/
+abbrev trailVerts (s : Nat) (L : List (Nat × Nat)) : List Nat := s :: L.map Prod.snd
+
+/-- The end of a trail. -/
+def endOf (s : Nat) (L : List (Nat × Nat)) : Nat := (L.getLast?.map Prod.snd).getD s
+
+theorem endOf_def (s : Nat) (L : List (Nat × Nat)) :
+    endOf s L = (L.getLast?.map Prod.snd).getD s unfolding endOf := rfl
+
+theorem option_map_getD_some (a : Nat × Nat) (s : Nat) :
+    ((some a).map Prod.snd).getD s = a.2 unfolding Option.map Option.getD := rfl
+
+theorem option_map_getD_none (s : Nat) :
+    ((none : Option (Nat × Nat)).map Prod.snd).getD s = s unfolding Option.map Option.getD := rfl
+
+/-- The end of the empty trail is its start. -/
+theorem endOf_nil (s : Nat) : endOf s [] = s := by
+  rw [endOf_def, getLast?_nil, option_map_getD_none]
+
+/-- The end of a nonempty trail does not depend on its start. -/
+theorem endOf_eq_of_ne_nil (s t : Nat) {L : List (Nat × Nat)} (h : L ≠ []) : endOf s L = endOf t L := by
+  rw [endOf_def, endOf_def]
+  cases hl : L.getLast? with
+  | none => exact (h (getLast?_eq_none hl)).elim
+  | some a => rw [option_map_getD_some, option_map_getD_some]
+
+theorem endOf_cons (s : Nat) (e : Nat × Nat) (L : List (Nat × Nat)) :
+    endOf s (e :: L) = endOf e.2 L := by
+  cases L with
+  | nil =>
+    rw [endOf_nil, endOf_def, getLast?_singleton, option_map_getD_some]
+  | cons f rest =>
+    rw [endOf_def, getLast?_cons_cons, ← endOf_def]
+    exact endOf_eq_of_ne_nil s e.2 (cons_ne_nil f rest)
+
+/-- Inverting a trail: its first edge starts at `s`, and its tail is a trail. -/
+theorem isTrail_cons_inv {G : Graph} {s : Nat} {e : Nat × Nat} {L : List (Nat × Nat)}
+    (h : IsTrail G s (e :: L)) : e.1 = s ∧ IsTrail G e.2 L := by
+  refine ⟨h.2.2 e (head?_cons e L), chain_cons h.1, fun f hf => h.2.1 f (mem_cons_of_mem e hf), ?_⟩
+  intro f hf
+  cases L with
+  | nil =>
+    rw [head?_nil] at hf
+    cases hf
+  | cons g rest =>
+    rw [head?_cons] at hf
+    cases hf
+    exact (chain_head h.1).symm
+
+/-- A normal form in the list ⇒ adjacent in that list. -/
+theorem adjOf_of_canon_mem {l : List (Nat × Nat)} {a b : Nat} (h : canon (a, b) ∈ l) : AdjOf l a b := by
+  cases canon_spec (a, b) with
+  | inl h' =>
+    rw [h'.2] at h
+    exact Or.inl h
+  | inr h' =>
+    rw [h'.2] at h
+    exact Or.inr h
+
+/-- A normal form in the graph ⇒ both ends are vertices. -/
+theorem mem_verts_of_canon_mem {G : Graph} {e : Nat × Nat} (h : canon e ∈ G.edges) :
+    e.1 ∈ G.verts ∧ e.2 ∈ G.verts := by
+  have hm := G.edge_mem _ h
+  cases canon_ends e with
+  | inl h' =>
+    rw [h'.1, h'.2] at hm
+    exact hm
+  | inr h' =>
+    rw [h'.1, h'.2] at hm
+    exact ⟨hm.2, hm.1⟩
+
+/-- `canon e ∈ l` for a directed edge starting at `s`: `s` is adjacent to its end. -/
+theorem adjOf_of_canon_mem' {l : List (Nat × Nat)} {e : Nat × Nat} {s : Nat} (hs : e.1 = s)
+    (h : canon e ∈ l) : AdjOf l s e.2 := by
+  apply adjOf_of_canon_mem
+  rw [← hs, pair_eta]
+  exact h
+
+/-- The start of a trail reaches its end. -/
+theorem reach_of_trail {G : Graph} {s : Nat} {L : List (Nat × Nat)} (h : IsTrail G s L) :
+    Reach G.edges s (endOf s L) := by
+  induction L generalizing s with
+  | nil =>
+    intro _
+    rw [endOf_nil]
+    exact Reach.refl _
+  | cons e rest ih =>
+    intro h
+    have he : canon e ∈ G.edges := h.2.1 e (mem_cons_self e rest)
+    have hinv := isTrail_cons_inv h
+    rw [endOf_cons]
+    exact reach_trans (reach_adj (adjOf_of_canon_mem' hinv.1 he)) (ih hinv.2)
+
+/-- Along a trail the start reaches every visited vertex (in any edge list holding the trail's
+edges). -/
+theorem reach_to_mem_trail {G : Graph} {s : Nat} {L : List (Nat × Nat)} {l : List (Nat × Nat)}
+    (h : IsTrail G s L) (hmem : ∀ f, f ∈ L → canon f ∈ l) {w : Nat} (hw : w ∈ trailVerts s L) :
+    Reach l s w := by
+  induction L generalizing s with
+  | nil =>
+    intro _ hw
+    cases mem_cons.mp hw with
+    | inl hw =>
+      rw [hw]
+      exact Reach.refl _
+    | inr hw =>
+      rw [map_nil] at hw
+      exact (not_mem_nil w hw).elim
+  | cons e rest ih =>
+    intro h hw
+    have hinv := isTrail_cons_inv h
+    cases mem_cons.mp hw with
+    | inl hw =>
+      rw [hw]
+      exact Reach.refl _
+    | inr hw =>
+      rw [map_cons] at hw
+      have hreach := ih (fun f hf => hmem f (mem_cons_of_mem e hf)) hinv.2 hw
+      exact reach_trans (reach_adj (adjOf_of_canon_mem' hinv.1 (hmem e (mem_cons_self e rest))))
+        hreach
+
+/-- A bounded nonempty set of naturals has a greatest element (classically). -/
+theorem exists_max_le {P : Nat → Prop} : ∀ B : Nat, (∃ k, P k) → (∀ k, P k → k ≤ B) →
+    ∃ k, P k ∧ ∀ j, P j → j ≤ k := by
+  intro B
+  induction B with
+  | zero =>
+    intro hex hB
+    obtain ⟨k, hk⟩ := hex
+    exact ⟨k, hk, fun j hj => by
+      have h1 := hB j hj
+      have h2 := hB k hk
+      omega⟩
+  | succ B ih =>
+    intro hex hB
+    by_cases htop : P (B + 1)
+    · exact ⟨B + 1, htop, fun j hj => hB j hj⟩
+    · exact ih hex (fun k hk => by
+        have h1 := hB k hk
+        have h2 : k ≠ B + 1 := fun h => htop (by rw [← h]; exact hk)
+        omega)
+
+/-- A nonempty predicate with bounded length has a longest witness. -/
+theorem exists_maximal {α : Type} (len : α → Nat) (P : α → Prop) (B : Nat) (hex : ∃ x, P x)
+    (hB : ∀ x, P x → len x ≤ B) : ∃ x, P x ∧ ∀ y, P y → len y ≤ len x := by
+  obtain ⟨x0, hx0⟩ := hex
+  obtain ⟨k, hk, hmax⟩ := exists_max_le (P := fun k => ∃ x, P x ∧ len x = k) B
+    ⟨len x0, x0, hx0, rfl⟩
+    (fun k hk => by
+      obtain ⟨x, hx, e⟩ := hk
+      rw [← e]
+      exact hB x hx)
+  obtain ⟨x, hx, e⟩ := hk
+  refine ⟨x, hx, fun y hy => ?_⟩
+  rw [e]
+  exact hmax (len y) ⟨y, hy, rfl⟩
+
+/-- In a chain, the start of every edge but the first is the end of an earlier one. -/
+theorem tail_fst_mem_map_snd : ∀ {L : List (Nat × Nat)}, Chain L → ∀ {f : Nat × Nat},
+    f ∈ L.tail → f.1 ∈ L.map Prod.snd := by
+  intro L
+  induction L with
+  | nil =>
+    intro _ f hf
+    rw [tail_nil] at hf
+    exact (not_mem_nil f hf).elim
+  | cons e rest ih =>
+    intro hchain f hf
+    rw [tail_cons] at hf
+    cases rest with
+    | nil => exact (not_mem_nil f hf).elim
+    | cons g rest' =>
+      rw [map_cons]
+      cases mem_cons.mp hf with
+      | inl hf =>
+        rw [hf, ← chain_head hchain]
+        exact mem_cons_self _ _
+      | inr hf =>
+        have := ih (chain_cons hchain) (f := f) (by rw [tail_cons]; exact hf)
+        exact mem_cons_of_mem _ this
+
+/-- The incidence filter at `v`. -/
+abbrev incFilter (L : List (Nat × Nat)) (v : Nat) : List (Nat × Nat) :=
+  L.filter fun e => decide (e.1 = v ∨ e.2 = v)
+
+theorem mem_incFilter {L : List (Nat × Nat)} {v : Nat} {e : Nat × Nat} :
+    e ∈ incFilter L v ↔ e ∈ L ∧ (e.1 = v ∨ e.2 = v) := by
+  rw [mem_filter]
+  exact ⟨fun h => ⟨h.1, of_decide_eq_true h.2⟩, fun h => ⟨h.1, decide_eq_true_of h.2⟩⟩
+
+theorem countInc_eq_length (L : List (Nat × Nat)) (v : Nat) :
+    countInc L v = (incFilter L v).length := countInc_def L v
+
+/-- A vertex of degree 1 has only one neighbour. -/
+theorem neighbor_unique_of_deg_one {G : Graph} {v x y : Nat} (hdeg : G.deg v = 1) (hx : G.Adj v x)
+    (hy : G.Adj v y) : y = x := by
+  have hmem : ∀ z, G.Adj v z → canon (v, z) ∈ incFilter G.edges v := by
+    intro z hz
+    refine mem_incFilter.mpr ⟨canon_mem_of_adj hz, ?_⟩
+    cases canon_ends (v, z) with
+    | inl h => exact Or.inl h.1
+    | inr h => exact Or.inr h.2
+  have hlen : (incFilter G.edges v).length = 1 := by
+    rw [← countInc_eq_length, ← deg_def]
+    exact hdeg
+  have heq := eq_of_mem_of_length_one hlen (hmem y hy) (hmem x hx)
+  cases canon_eq_canon heq with
+  | inl h => exact h.2
+  | inr h =>
+    have := adj_ne hx
+    exact (this h.1).elim
+
+/-- Reaching a different vertex ⇒ some edge touches the target. -/
+theorem exists_incident_of_reach {l : List (Nat × Nat)} {u w : Nat} (h : Reach l u w) (hne : u ≠ w) :
+    ∃ e, e ∈ l ∧ (e.1 = w ∨ e.2 = w) := by
+  cases h with
+  | refl => exact (hne rfl).elim
+  | step _ hadj =>
+    cases hadj with
+    | inl h => exact ⟨_, h, Or.inr rfl⟩
+    | inr h => exact ⟨_, h, Or.inl rfl⟩
+
+theorem length_trailVerts (s : Nat) (L : List (Nat × Nat)) :
+    (trailVerts s L).length = L.length + 1 := by
+  rw [length_cons, length_map]
+
+/-- The vertices of a trail are vertices of the graph. -/
+theorem trailVerts_subset_verts {G : Graph} {s : Nat} {L : List (Nat × Nat)} (h : IsTrail G s L)
+    (hs : s ∈ G.verts) : List.Subset (trailVerts s L) G.verts := by
+  intro z hz
+  cases mem_cons.mp hz with
+  | inl hz =>
+    rw [hz]
+    exact hs
+  | inr hz =>
+    obtain ⟨f, hf, e⟩ := mem_map.mp hz
+    rw [← e]
+    exact (mem_verts_of_canon_mem (h.2.1 f hf)).2
+
+/-- The start of a nonempty trail is a vertex. -/
+theorem start_mem_verts {G : Graph} {s : Nat} {e : Nat × Nat} {L : List (Nat × Nat)}
+    (h : IsTrail G s (e :: L)) : s ∈ G.verts := by
+  have hs : e.1 = s := h.2.2 e (head?_cons e L)
+  rw [← hs]
+  exact (mem_verts_of_canon_mem (h.2.1 e (mem_cons_self e L))).1
+
+/-- An edge touching `s` gives a neighbour of `s`. -/
+theorem adj_of_incident {G : Graph} {e : Nat × Nat} (he : e ∈ G.edges) {s : Nat}
+    (hinc : e.1 = s ∨ e.2 = s) : G.Adj s (if e.1 = s then e.2 else e.1) := by
+  cases hinc with
+  | inl h1 =>
+    rw [if_pos h1, ← h1]
+    exact Or.inl (by rw [pair_eta]; exact he)
+  | inr h2 =>
+    have hne : e.1 ≠ s := by
+      have := G.edge_lt _ he
+      omega
+    rw [if_neg hne, ← h2]
+    exact Or.inr (by rw [pair_eta]; exact he)
+
+/-- The normal form of the edge from `s` along an incident edge `e` is `e`. -/
+theorem canon_incident {G : Graph} {e : Nat × Nat} (he : e ∈ G.edges) {s : Nat}
+    (hinc : e.1 = s ∨ e.2 = s) : canon (s, if e.1 = s then e.2 else e.1) = e := by
+  cases hinc with
+  | inl h1 =>
+    rw [if_pos h1, ← h1, pair_eta]
+    exact canon_eq_of_lt (G.edge_lt _ he)
+  | inr h2 =>
+    have hne : e.1 ≠ s := by
+      have := G.edge_lt _ he
+      omega
+    rw [if_neg hne, ← h2, canon_swap, pair_eta]
+    exact canon_eq_of_lt (G.edge_lt _ he)
+
+/-- Two different vertices in a list without duplicates of length at least 2. -/
+theorem exists_two_of_length {l : List Nat} (hnd : l.Nodup) (h2 : 2 ≤ l.length) :
+    ∃ u, u ∈ l ∧ ∃ w, w ∈ l ∧ u ≠ w := by
+  cases l with
+  | nil =>
+    rw [length_nil] at h2
+    omega
+  | cons a rest =>
+    cases rest with
+    | nil =>
+      rw [length_cons, length_nil] at h2
+      omega
+    | cons b rest' =>
+      refine ⟨a, mem_cons_self _ _, b, mem_cons_of_mem a (mem_cons_self _ _), ?_⟩
+      intro hab
+      have hnd' := nodup_cons.mp hnd
+      apply hnd'.1
+      rw [hab]
+      exact mem_cons_self _ _
+
+/-- A connected acyclic graph with at least two vertices has a leaf (a vertex of degree 1):
+take a longest trail without repeated vertices; the neighbours of its start can only be the
+trail's second vertex. -/
+theorem exists_leaf {G : Graph} (hconn : G.Connected) (hacyc : G.Acyclic)
+    (h2 : 2 ≤ G.verts.length) : ∃ v x, v ∈ G.verts ∧ G.Adj v x ∧ G.deg v = 1 := by
+  -- an edge
+  obtain ⟨u, hu, w, hw, huw⟩ := exists_two_of_length G.verts_nodup h2
+  obtain ⟨e0, he0, _⟩ := exists_incident_of_reach (hconn.2 u hu w hw) huw
+  have hlt0 := G.edge_lt _ he0
+  -- a longest trail without repeated vertices
+  obtain ⟨L, ⟨s, htrail, hnd, hne⟩, hmax⟩ := exists_maximal List.length
+    (fun L => ∃ s, IsTrail G s L ∧ (trailVerts s L).Nodup ∧ L ≠ [])
+    G.verts.length
+    ⟨[e0], e0.1, ⟨chain_single e0, fun f hf => by
+        cases mem_cons.mp hf with
+        | inl hf =>
+          rw [hf, canon_eq_of_lt hlt0]
+          exact he0
+        | inr hf => exact (not_mem_nil f hf).elim,
+      fun f hf => by
+        rw [head?_cons] at hf
+        cases hf
+        rfl⟩,
+      by
+        show (e0.1 :: [e0].map Prod.snd).Nodup
+        rw [map_cons, map_nil]
+        refine Nodup.cons ?_ (Nodup.cons (not_mem_nil _) Nodup.nil)
+        intro h
+        cases mem_cons.mp h with
+        | inl h => omega
+        | inr h => exact not_mem_nil _ h,
+      cons_ne_nil _ _⟩
+    (fun L hL => by
+      obtain ⟨s, htrail, hnd, hne⟩ := hL
+      obtain ⟨e, rest, hL⟩ := exists_cons_of_ne_nil hne
+      rw [hL] at htrail hnd
+      have hle := hnd.length_le_of_subset (trailVerts_subset_verts htrail (start_mem_verts htrail))
+      rw [length_trailVerts] at hle
+      rw [hL]
+      omega)
+  obtain ⟨e, rest, hL⟩ := exists_cons_of_ne_nil hne
+  rw [hL] at htrail hnd hmax
+  have hs : e.1 = s := htrail.2.2 e (head?_cons e rest)
+  have he : canon e ∈ G.edges := htrail.2.1 e (mem_cons_self e rest)
+  have hadj : G.Adj e.1 e.2 := by
+    apply adj_of_canon_mem
+    rw [pair_eta]
+    exact he
+  have hne12 : e.1 ≠ e.2 := adj_ne hadj
+  have hndt := nodup_cons.mp hnd
+  rw [map_cons] at hndt
+  have hs_notin : ¬s ∈ rest.map Prod.snd := fun h => hndt.1 (mem_cons_of_mem _ h)
+  refine ⟨e.1, e.2, (mem_verts_of_canon_mem he).1, hadj, ?_⟩
+  -- the only neighbour of `e.1` is `e.2`
+  have hneigh : ∀ w, G.Adj e.1 w → w = e.2 := by
+    intro w hw
+    apply by_contra
+    intro hwne
+    by_cases hwmem : w ∈ trailVerts s (e :: rest)
+    · -- `w` is on the trail but not its second vertex: a cycle
+      have hreach : Reach (G.edges.erase (canon (e.1, w))) s w := by
+        refine reach_to_mem_trail htrail (fun f hf => ?_) hwmem
+        refine (mem_erase_of_ne ?_).mpr (htrail.2.1 f hf)
+        intro hcanon
+        rw [← pair_eta f] at hcanon
+        cases mem_cons.mp hf with
+        | inl hf =>
+          rw [hf] at hcanon
+          cases canon_eq_canon hcanon with
+          | inl h => exact hwne h.2.symm
+          | inr h => exact (adj_ne hw) h.1
+        | inr hf =>
+          have hf2 : f.2 ≠ s := fun h => hs_notin (by rw [← h]; exact mem_map_of_mem hf)
+          have hf1 : f.1 ≠ s := by
+            intro h
+            have hmem := tail_fst_mem_map_snd htrail.1 (f := f) (by rw [tail_cons]; exact hf)
+            rw [map_cons, h] at hmem
+            cases mem_cons.mp hmem with
+            | inl hm => exact hne12 (hs.trans hm)
+            | inr hm => exact hs_notin hm
+          cases canon_eq_canon hcanon with
+          | inl h => exact hf1 (h.1.trans hs)
+          | inr h => exact hf2 (h.2.trans hs)
+      rw [← hs] at hreach
+      have hew : canon (e.1, w) ∈ G.edges := canon_mem_of_adj hw
+      apply hacyc _ hew
+      cases canon_spec (e.1, w) with
+      | inl h =>
+        rw [h.2]
+        rw [h.2] at hreach
+        exact hreach
+      | inr h =>
+        rw [h.2]
+        rw [h.2] at hreach
+        exact reach_symm hreach
+    · -- `w` is not on the trail: the trail extends, against maximality
+      have hlonger := hmax ((w, e.1) :: e :: rest)
+        ⟨w, ⟨(chain_cons_cons.mpr ⟨rfl, htrail.1⟩), fun f hf => by
+            cases mem_cons.mp hf with
+            | inl hf =>
+              rw [hf, canon_swap]
+              exact canon_mem_of_adj hw
+            | inr hf => exact htrail.2.1 f hf,
+          fun f hf => by
+            rw [head?_cons] at hf
+            cases hf
+            rfl⟩,
+          by
+            show (w :: ((w, e.1) :: e :: rest).map Prod.snd).Nodup
+            rw [map_cons]
+            show (w :: e.1 :: (e :: rest).map Prod.snd).Nodup
+            rw [hs]
+            exact Nodup.cons hwmem hnd,
+          cons_ne_nil _ _⟩
+      rw [length_cons, length_cons] at hlonger
+      omega
+  -- the degree is exactly 1
+  have hmem : canon (e.1, e.2) ∈ incFilter G.edges e.1 := by
+    refine mem_incFilter.mpr ⟨canon_mem_of_adj hadj, ?_⟩
+    cases canon_ends (e.1, e.2) with
+    | inl h => exact Or.inl h.1
+    | inr h => exact Or.inr h.2
+  have hall : ∀ f, f ∈ incFilter G.edges e.1 → f = canon (e.1, e.2) := by
+    intro f hf
+    have hf' := mem_incFilter.mp hf
+    have hlt := G.edge_lt _ hf'.1
+    cases hf'.2 with
+    | inl h =>
+      have hadj' : G.Adj e.1 f.2 := Or.inl (by rw [← h, pair_eta]; exact hf'.1)
+      rw [← hneigh f.2 hadj', ← h, pair_eta]
+      exact (canon_eq_of_lt hlt).symm
+    | inr h =>
+      have hadj' : G.Adj e.1 f.1 := Or.inr (by rw [← h, pair_eta]; exact hf'.1)
+      rw [← hneigh f.1 hadj', ← h, canon_swap, pair_eta]
+      exact (canon_eq_of_lt hlt).symm
+  have hndf : (incFilter G.edges e.1).Nodup := Nodup.filter _ G.edges_nodup
+  have hsub1 : List.Subset (incFilter G.edges e.1) [canon (e.1, e.2)] := fun f hf => by
+    rw [hall f hf]
+    exact mem_cons_self _ _
+  have hle := hndf.length_le_of_subset hsub1
+  have hpos := length_pos_of_mem hmem
+  rw [length_cons, length_nil] at hle
+  rw [deg_def, countInc_eq_length]
+  omega
+
+/-- At a vertex of degree 1 with neighbour `x`, every incident edge is `canon (v, x)`. -/
+theorem incident_eq_canon {G : Graph} {v x : Nat} (hdeg : G.deg v = 1) (hx : G.Adj v x)
+    {e : Nat × Nat} (he : e ∈ G.edges) (hinc : e.1 = v ∨ e.2 = v) : e = canon (v, x) := by
+  have hother := neighbor_unique_of_deg_one hdeg hx (adj_of_incident he hinc)
+  have hc := canon_incident he hinc
+  rw [hother] at hc
+  exact hc.symm
+
+/-- One step of `reach_erase_leaf`. -/
+theorem reach_erase_leaf_step {G : Graph} {v x : Nat} (hdeg : G.deg v = 1) (hx : G.Adj v x)
+    {u y w : Nat} (hu : u ≠ v) (hadj : AdjOf G.edges y w)
+    (ih : Reach (G.edges.erase (canon (v, x))) u y ∨
+      (y = v ∧ Reach (G.edges.erase (canon (v, x))) u x)) :
+    Reach (G.edges.erase (canon (v, x))) u w ∨
+      (w = v ∧ Reach (G.edges.erase (canon (v, x))) u x) := by
+  have hadjG : G.Adj y w := hadj
+  cases ih with
+  | inl ih =>
+    by_cases hw : w = v
+    · refine Or.inr ⟨hw, ?_⟩
+      have hyx : y = x := neighbor_unique_of_deg_one hdeg hx (by rw [← hw]; exact adj_symm hadjG)
+      rw [hyx] at ih
+      exact ih
+    · by_cases hy : y = v
+      · exfalso
+        obtain ⟨e, he, hinc⟩ := exists_incident_of_reach ih (by rw [hy]; exact hu)
+        have heG : e ∈ G.edges := erase_subset e he
+        have heq := incident_eq_canon hdeg hx heG (by rw [← hy]; exact hinc)
+        rw [heq] at he
+        exact G.edges_nodup.not_mem_erase he
+      · refine Or.inl (Reach.step ih ?_)
+        have hcanon : canon (y, w) ∈ G.edges := canon_mem_of_adj hadjG
+        have hne : canon (y, w) ≠ canon (v, x) := by
+          intro h
+          cases canon_eq_canon h with
+          | inl h => exact hy h.1
+          | inr h => exact hw h.2
+        exact adjOf_of_canon_mem ((mem_erase_of_ne hne).mpr hcanon)
+  | inr ih =>
+    have hvw : G.Adj v w := by
+      rw [← ih.1]
+      exact hadjG
+    have hwx : w = x := neighbor_unique_of_deg_one hdeg hx hvw
+    rw [hwx]
+    exact Or.inl ih.2
+
+/-- Removing a leaf's only edge keeps reachability between the other vertices. -/
+theorem reach_erase_leaf {G : Graph} {v x : Nat} (hdeg : G.deg v = 1) (hx : G.Adj v x) {u w : Nat}
+    (hu : u ≠ v) (h : Reach G.edges u w) :
+    Reach (G.edges.erase (canon (v, x))) u w ∨
+      (w = v ∧ Reach (G.edges.erase (canon (v, x))) u x) := by
+  induction h with
+  | refl => exact Or.inl (Reach.refl _)
+  | step _ hadj ih => exact reach_erase_leaf_step hdeg hx hu hadj (ih hu)
+
+/-- The edges left after removing a leaf avoid the leaf. -/
+theorem removeLeaf_edge_mem {G : Graph} {v x : Nat} (hdeg : G.deg v = 1) (hx : G.Adj v x)
+    {e : Nat × Nat} (he : e ∈ G.edges.erase (canon (v, x))) :
+    e.1 ∈ G.verts.erase v ∧ e.2 ∈ G.verts.erase v := by
+  have heG := erase_subset e he
+  have hm := G.edge_mem e heG
+  have hev : e.1 ≠ v ∧ e.2 ≠ v := by
+    constructor
+    · intro h1
+      have heq := incident_eq_canon hdeg hx heG (Or.inl h1)
+      rw [heq] at he
+      exact G.edges_nodup.not_mem_erase he
+    · intro h2
+      have heq := incident_eq_canon hdeg hx heG (Or.inr h2)
+      rw [heq] at he
+      exact G.edges_nodup.not_mem_erase he
+  exact ⟨(mem_erase_of_ne hev.1).mpr hm.1, (mem_erase_of_ne hev.2).mpr hm.2⟩
+
+/-- The graph without the leaf `v` and its only edge. -/
+def removeLeaf (G : Graph) (v x : Nat) (hdeg : G.deg v = 1) (hx : G.Adj v x) : Graph :=
+  { verts := G.verts.erase v,
+    edges := G.edges.erase (canon (v, x)),
+    verts_nodup := Nodup.erase v G.verts_nodup,
+    edges_nodup := Nodup.erase _ G.edges_nodup,
+    edge_lt := fun e he => G.edge_lt e (erase_subset e he),
+    edge_mem := fun _ he => removeLeaf_edge_mem hdeg hx he }
+
+theorem removeLeaf_verts (G : Graph) (v x : Nat) (hdeg : G.deg v = 1) (hx : G.Adj v x) :
+    (removeLeaf G v x hdeg hx).verts = G.verts.erase v unfolding removeLeaf := rfl
+
+theorem removeLeaf_edges (G : Graph) (v x : Nat) (hdeg : G.deg v = 1) (hx : G.Adj v x) :
+    (removeLeaf G v x hdeg hx).edges = G.edges.erase (canon (v, x)) unfolding removeLeaf := rfl
+
+/-- A graph with one vertex has no edges. -/
+theorem edges_eq_nil_of_one {G : Graph} (h1 : G.verts.length = 1) : G.edges = [] := by
+  cases he : G.edges with
+  | nil => rfl
+  | cons e rest =>
+    exfalso
+    have hmem := G.edge_mem e (by rw [he]; exact mem_cons_self _ _)
+    have hlt := G.edge_lt e (by rw [he]; exact mem_cons_self _ _)
+    have hsame : ∀ a b, a ∈ G.verts → b ∈ G.verts → a = b := fun a b ha hb =>
+      eq_of_mem_of_length_one h1 ha hb
+    have := hsame _ _ hmem.1 hmem.2
+    omega
+
+/-- **Edges of a tree**: a connected acyclic graph has `|E| + 1 = |V|`. -/
+theorem tree_edges (G : Graph) (hconn : G.Connected) (hacyc : G.Acyclic) :
+    G.edges.length + 1 = G.verts.length := by
+  have key : ∀ n : Nat, ∀ G : Graph, G.verts.length ≤ n → G.Connected → G.Acyclic →
+      G.edges.length + 1 = G.verts.length := by
+    intro n
+    induction n with
+    | zero =>
+      intro G hn hconn _
+      exfalso
+      apply hconn.1
+      exact eq_nil_of_length_eq_zero (by omega)
+    | succ n ih =>
+      intro G hn hconn hacyc
+      by_cases h1 : G.verts.length = 1
+      · rw [edges_eq_nil_of_one h1, length_nil, h1]
+      · have h2 : 2 ≤ G.verts.length := by
+          have hpos : G.verts.length ≠ 0 := fun h => hconn.1 (eq_nil_of_length_eq_zero h)
+          omega
+        obtain ⟨v, x, hv, hx, hdeg⟩ := exists_leaf hconn hacyc h2
+        have he0 : canon (v, x) ∈ G.edges := canon_mem_of_adj hx
+        have hlenv : (removeLeaf G v x hdeg hx).verts.length = G.verts.length - 1 := by
+          rw [removeLeaf_verts]
+          exact length_erase_of_mem hv
+        have hlene : (removeLeaf G v x hdeg hx).edges.length = G.edges.length - 1 := by
+          rw [removeLeaf_edges]
+          exact length_erase_of_mem he0
+        have hconn' : (removeLeaf G v x hdeg hx).Connected := by
+          constructor
+          · intro hempty
+            rw [hempty, length_nil] at hlenv
+            omega
+          · intro u hu w hw
+            rw [removeLeaf_verts] at hu hw
+            rw [removeLeaf_edges]
+            have huG : u ∈ G.verts := erase_subset u hu
+            have hwG : w ∈ G.verts := erase_subset w hw
+            have huv : u ≠ v := fun h => G.verts_nodup.not_mem_erase (by rw [← h] at hu; rw [h] at hu; exact hu)
+            have hwv : w ≠ v := fun h => G.verts_nodup.not_mem_erase (by rw [h] at hw; exact hw)
+            cases reach_erase_leaf hdeg hx huv (hconn.2 u huG w hwG) with
+            | inl h => exact h
+            | inr h => exact (hwv h.1).elim
+        have hacyc' : (removeLeaf G v x hdeg hx).Acyclic := by
+          intro e he hreach
+          have hnd' := (removeLeaf G v x hdeg hx).edges_nodup
+          rw [removeLeaf_edges] at he hreach hnd'
+          have heG : e ∈ G.edges := erase_subset e he
+          have hsub : List.Subset ((G.edges.erase (canon (v, x))).erase e) (G.edges.erase e) := by
+            intro f hf
+            have hfe : f ≠ e := by
+              intro h
+              rw [h] at hf
+              exact hnd'.not_mem_erase hf
+            exact (mem_erase_of_ne hfe).mpr (erase_subset f (erase_subset f hf))
+          exact hacyc e heG (reach_mono hsub hreach)
+        have := ih _ (by omega) hconn' hacyc'
+        have hpos := length_pos_of_mem he0
+        omega
+  exact key _ G (Nat.le_refl _) hconn hacyc
+
+/-- Two chains joined where they meet form a chain. -/
+theorem chain_append {L M : List (Nat × Nat)} (hL : Chain L) (hM : Chain M)
+    (hj : ∀ e f, L.getLast? = some e → M.head? = some f → e.2 = f.1) : Chain (L ++ M) := by
+  induction L with
+  | nil =>
+    rw [nil_append]
+    exact hM
+  | cons e rest ih =>
+    cases rest with
+    | nil =>
+      cases M with
+      | nil =>
+        rw [append_nil]
+        exact chain_single e
+      | cons f M' =>
+        rw [cons_append, nil_append]
+        exact chain_cons_cons.mpr ⟨hj e f (getLast?_singleton e) (head?_cons f M'), hM⟩
+    | cons g rest' =>
+      rw [cons_append, cons_append]
+      refine chain_cons_cons.mpr ⟨chain_head hL, ?_⟩
+      rw [← cons_append]
+      exact ih (chain_cons hL) (fun a b ha hb => hj a b (by rw [getLast?_cons_cons]; exact ha) hb)
+
+/-- Two trails joined end to start form a trail. -/
+theorem isTrail_append {G : Graph} {s : Nat} {L M : List (Nat × Nat)}
+    (hL : IsTrail G s L) (hM : IsTrail G (endOf s L) M) : IsTrail G s (L ++ M) := by
+  refine ⟨chain_append hL.1 hM.1 (fun e f he hf => ?_), fun g hg => ?_, fun g hg => ?_⟩
+  · have hhead : f.1 = endOf s L := hM.2.2 f hf
+    rw [hhead, endOf_def, he, option_map_getD_some]
+  · cases mem_append.mp hg with
+    | inl hg => exact hL.2.1 g hg
+    | inr hg => exact hM.2.1 g hg
+  · cases L with
+    | nil =>
+      rw [nil_append] at hg
+      have := hM.2.2 g hg
+      rw [endOf_nil] at this
+      exact this
+    | cons e rest =>
+      rw [cons_append, head?_cons] at hg
+      cases hg
+      exact hL.2.2 e (head?_cons e rest)
+
+/-- The end of a joined trail is the end of its second part. -/
+theorem endOf_append {s t : Nat} {L M : List (Nat × Nat)} (hM : M ≠ []) :
+    endOf s (L ++ M) = endOf t M := by
+  rw [endOf_def, getLast?_append_of_ne_nil L hM, ← endOf_def]
+  exact endOf_eq_of_ne_nil s t hM
+
+/-- Parity of the edges of a trail touching `v`: inner vertices get an even count, each end 1. -/
+theorem countInc_trail_parity {G : Graph} {s : Nat} {L : List (Nat × Nat)}
+    (h : IsTrail G s L) (v : Nat) :
+    countInc L v % 2 = ((if v = s then 1 else 0) + (if v = endOf s L then 1 else 0)) % 2 := by
+  induction L generalizing s with
+  | nil =>
+    intro _
+    rw [countInc_nil, endOf_nil]
+    cases ite_01 (v = s) with
+    | inl h => rw [h.2]
+    | inr h => rw [h.2]
+  | cons e rest ih =>
+    intro h
+    obtain ⟨hs, htrail⟩ := isTrail_cons_inv h
+    have hne : e.1 ≠ e.2 := by
+      have hlt := canon_fst_le e
+      have hc := h.2.1 e (mem_cons_self e rest)
+      have hlt2 := G.edge_lt _ hc
+      intro heq
+      cases canon_ends e with
+      | inl h' =>
+        rw [h'.1, h'.2] at hlt2
+        omega
+      | inr h' =>
+        rw [h'.1, h'.2] at hlt2
+        omega
+    have hih := ih htrail
+    rw [countInc_cons, endOf_cons, ← hs]
+    cases ite_01 (v = endOf e.2 rest) with
+    | inl hE =>
+      rw [hE.2] at hih ⊢
+      by_cases h1 : v = e.1
+      · have h2 : ¬v = e.2 := fun h => hne (h1.symm.trans h)
+        rw [if_pos (Or.inl h1.symm), if_pos h1]
+        rw [if_neg h2] at hih
+        omega
+      · rw [if_neg h1]
+        by_cases h2 : v = e.2
+        · rw [if_pos (Or.inr h2.symm)]
+          rw [if_pos h2] at hih
+          omega
+        · rw [if_neg (fun h : e.1 = v ∨ e.2 = v => h.elim (fun h => h1 h.symm) (fun h => h2 h.symm))]
+          rw [if_neg h2] at hih
+          omega
+    | inr hE =>
+      rw [hE.2] at hih ⊢
+      by_cases h1 : v = e.1
+      · have h2 : ¬v = e.2 := fun h => hne (h1.symm.trans h)
+        rw [if_pos (Or.inl h1.symm), if_pos h1]
+        rw [if_neg h2] at hih
+        omega
+      · rw [if_neg h1]
+        by_cases h2 : v = e.2
+        · rw [if_pos (Or.inr h2.symm)]
+          rw [if_pos h2] at hih
+          omega
+        · rw [if_neg (fun h : e.1 = v ∨ e.2 = v => h.elim (fun h => h1 h.symm) (fun h => h2 h.symm))]
+          rw [if_neg h2] at hih
+          omega
+
+/-- A duplicate-free sublist touches `v` no more often. -/
+theorem countInc_le_of_nodup_subset {l₁ l₂ : List (Nat × Nat)} (hnd : l₁.Nodup)
+    (hsub : List.Subset l₁ l₂) (v : Nat) : countInc l₁ v ≤ countInc l₂ v := by
+  rw [countInc_eq_length, countInc_eq_length]
+  have hsub' : List.Subset (incFilter l₁ v) (incFilter l₂ v) := fun e he =>
+    mem_incFilter.mpr ⟨hsub e (mem_incFilter.mp he).1, (mem_incFilter.mp he).2⟩
+  exact (Nodup.filter _ hnd).length_le_of_subset hsub'
+
+/-- Permuting does not change incidence counts. -/
+theorem countInc_eq_of_perm {l₁ l₂ : List (Nat × Nat)} (h : Perm l₁ l₂) (v : Nat) :
+    countInc l₁ v = countInc l₂ v := by
+  rw [countInc_def, countInc_def]
+  exact (h.filter _).length_eq
+
+/-- An incident edge makes the count positive. -/
+theorem countInc_pos_of_mem {l : List (Nat × Nat)} {e : Nat × Nat} (he : e ∈ l) {v : Nat}
+    (hinc : e.1 = v ∨ e.2 = v) : 0 < countInc l v := by
+  rw [countInc_eq_length]
+  exact length_pos_of_mem (mem_incFilter.mpr ⟨he, hinc⟩)
+
+/-- A positive count gives an incident edge. -/
+theorem exists_incident_of_countInc_pos {l : List (Nat × Nat)} {v : Nat} (h : 0 < countInc l v) :
+    ∃ e, e ∈ l ∧ (e.1 = v ∨ e.2 = v) := by
+  rw [countInc_eq_length] at h
+  obtain ⟨e, he⟩ := exists_mem_of_length_pos h
+  exact ⟨e, mem_incFilter.mp he⟩
+
+/-- The end of a trail is among its vertices. -/
+theorem endOf_mem_trailVerts (s : Nat) : ∀ L : List (Nat × Nat), endOf s L ∈ trailVerts s L := by
+  intro L
+  induction L generalizing s with
+  | nil =>
+    rw [endOf_nil]
+    exact mem_cons_self _ _
+  | cons e rest ih =>
+    rw [endOf_cons]
+    have h := ih e.2
+    show endOf e.2 rest ∈ s :: (e :: rest).map Prod.snd
+    rw [map_cons]
+    exact mem_cons_of_mem s h
+
+/-- A one-edge trail. -/
+theorem isTrail_single {G : Graph} {s w : Nat} (h : G.Adj s w) : IsTrail G s [(s, w)] := by
+  refine ⟨chain_single _, fun f hf => ?_, fun f hf => ?_⟩
+  · cases mem_cons.mp hf with
+    | inl hf =>
+      rw [hf]
+      exact canon_mem_of_adj h
+    | inr hf => exact (not_mem_nil f hf).elim
+  · rw [head?_cons] at hf
+    cases hf
+    rfl
+
+theorem nodup_single {α : Type} (a : α) : [a].Nodup := Nodup.cons (not_mem_nil a) Nodup.nil
+
+theorem lt_of_odd_of_even {a b : Nat} (h1 : a % 2 = 1) (h2 : b % 2 = 0) (h3 : a ≤ b) :
+    a < b := by
+  by_cases e : a = b
+  · rw [e] at h1
+    omega
+  · omega
+
+/-- With all degrees even, a longest trail from `s` with distinct edges is closed (the key step
+of Hierholzer's algorithm). -/
+theorem exists_closed_trail {G : Graph} (heven : ∀ v, v ∈ G.verts → G.deg v % 2 = 0)
+    {s : Nat} (hs : s ∈ G.verts) (hpos : 0 < G.deg s) :
+    ∃ L, IsTrail G s L ∧ L ≠ [] ∧ endOf s L = s ∧ (L.map canon).Nodup := by
+  -- a first edge
+  rw [deg_def] at hpos
+  obtain ⟨e0, he0, hinc0⟩ := exists_incident_of_countInc_pos hpos
+  have hsubE : ∀ L : List (Nat × Nat), IsTrail G s L → List.Subset (L.map canon) G.edges :=
+    fun L hL e he => by
+      obtain ⟨f, hf, e'⟩ := mem_map.mp he
+      rw [← e']
+      exact hL.2.1 f hf
+  obtain ⟨L, ⟨htrail, hnd, hnonempty⟩, hmax⟩ := exists_maximal List.length
+    (fun L => IsTrail G s L ∧ (L.map canon).Nodup ∧ L ≠ []) G.edges.length
+    ⟨[(s, if e0.1 = s then e0.2 else e0.1)], isTrail_single (adj_of_incident he0 hinc0),
+      by rw [map_cons, map_nil]; exact nodup_single _, cons_ne_nil _ _⟩
+    (fun L hL => by
+      have hle := hL.2.1.length_le_of_subset (hsubE L hL.1)
+      rw [length_map] at hle
+      exact hle)
+  refine ⟨L, htrail, hnonempty, ?_, hnd⟩
+  apply by_contra
+  intro hend
+  -- the end `t ≠ s` touches an odd number of trail edges, fewer than its degree
+  have htmem : endOf s L ∈ G.verts :=
+    trailVerts_subset_verts htrail hs _ (endOf_mem_trailVerts s L)
+  have hparity := countInc_trail_parity htrail (endOf s L)
+  rw [if_neg hend, if_pos rfl] at hparity
+  have hle : countInc L (endOf s L) ≤ G.deg (endOf s L) := by
+    rw [deg_def, ← countInc_map_canon]
+    exact countInc_le_of_nodup_subset hnd (hsubE L htrail) _
+  have hlt : countInc L (endOf s L) < G.deg (endOf s L) :=
+    lt_of_odd_of_even hparity (heven _ htmem) hle
+  have hex : ∃ e, e ∈ G.edges ∧ (e.1 = endOf s L ∨ e.2 = endOf s L) ∧ ¬e ∈ L.map canon := by
+    apply by_contra
+    intro hcon
+    have hsub : List.Subset (incFilter G.edges (endOf s L)) (incFilter (L.map canon) (endOf s L)) :=
+      fun f hf => mem_incFilter.mpr ⟨by_contra (fun hnot =>
+        hcon ⟨f, (mem_incFilter.mp hf).1, (mem_incFilter.mp hf).2, hnot⟩), (mem_incFilter.mp hf).2⟩
+    have hle2 := (Nodup.filter _ G.edges_nodup).length_le_of_subset hsub
+    rw [← countInc_eq_length, ← countInc_eq_length, countInc_map_canon, ← deg_def] at hle2
+    omega
+  obtain ⟨e, he, hinc, hnot⟩ := hex
+  -- extend the trail: a contradiction
+  have hnodup : ((L ++ [(endOf s L, if e.1 = endOf s L then e.2 else e.1)]).map canon).Nodup := by
+    rw [map_append, map_cons, map_nil, canon_incident he hinc]
+    refine nodup_append.mpr ⟨hnd, nodup_single _, fun a ha b hb hab => ?_⟩
+    cases mem_cons.mp hb with
+    | inl hb =>
+      rw [hab, hb] at ha
+      exact hnot ha
+    | inr hb => exact not_mem_nil b hb
+  have hlonger := hmax (L ++ [(endOf s L, if e.1 = endOf s L then e.2 else e.1)])
+    ⟨isTrail_append htrail (isTrail_single (adj_of_incident he hinc)), hnodup,
+      append_ne_nil_of_right L (cons_ne_nil _ _)⟩
+  rw [length_append, length_cons, length_nil] at hlonger
+  omega
+
+/-- An Euler circuit: a closed trail using every edge exactly once. -/
+abbrev IsEulerCircuit (G : Graph) (L : List (Nat × Nat)) : Prop :=
+  Chain L ∧ Perm (L.map canon) G.edges ∧ (∀ e, L.head? = some e → endOf e.1 L = e.1)
+
+/-- An Euler circuit starting with `g` is a trail from `g.1`. -/
+theorem isTrail_of_euler {G : Graph} {g : Nat × Nat} {rest : List (Nat × Nat)}
+    (h : IsEulerCircuit G (g :: rest)) : IsTrail G g.1 (g :: rest) := by
+  refine ⟨h.1, fun f hf => h.2.1.subset _ (mem_map_of_mem hf), fun f hf => ?_⟩
+  rw [head?_cons] at hf
+  cases hf
+  rfl
+
+theorem edges_eq_nil_of_euler_nil {G : Graph} (h : IsEulerCircuit G []) : G.edges = [] := by
+  have hlen := h.2.1.length_eq
+  rw [map_nil, length_nil] at hlen
+  exact eq_nil_of_length_eq_zero hlen.symm
+
+/-- **Euler circuit ⇒ every degree is even** (the converse direction). -/
+theorem euler_even {G : Graph} {L : List (Nat × Nat)} (h : IsEulerCircuit G L) (v : Nat) :
+    G.deg v % 2 = 0 := by
+  cases L with
+  | nil =>
+    rw [deg_def, edges_eq_nil_of_euler_nil h, countInc_nil]
+  | cons e rest =>
+    have htrail := isTrail_of_euler h
+    have hparity := countInc_trail_parity htrail v
+    have hend : endOf e.1 (e :: rest) = e.1 := h.2.2 e (head?_cons e rest)
+    have hdeg : G.deg v = countInc (e :: rest) v := by
+      rw [deg_def, ← countInc_eq_of_perm h.2.1, countInc_map_canon]
+    rw [hdeg]
+    rw [hend] at hparity
+    cases ite_01 (v = e.1) with
+    | inl h1 =>
+      rw [h1.2] at hparity
+      omega
+    | inr h1 =>
+      rw [h1.2] at hparity
+      omega
+
+/-- **Euler circuit ⇒ vertices with edges reach each other** (connectivity, converse
+direction). -/
+theorem euler_connected {G : Graph} {L : List (Nat × Nat)} (h : IsEulerCircuit G L) {u w : Nat}
+    (hu : 0 < G.deg u) (hw : 0 < G.deg w) : Reach G.edges u w := by
+  cases L with
+  | nil =>
+    rw [deg_def, edges_eq_nil_of_euler_nil h, countInc_nil] at hu
+    omega
+  | cons g rest =>
+    have htrail := isTrail_of_euler h
+    have hmem : ∀ z, 0 < G.deg z → z ∈ trailVerts g.1 (g :: rest) := by
+      intro z hz
+      rw [deg_def] at hz
+      obtain ⟨e, he, hinc⟩ := exists_incident_of_countInc_pos hz
+      obtain ⟨f, hf, hfe⟩ := mem_map.mp (h.2.1.symm.subset e he)
+      have hzmem : z = f.1 ∨ z = f.2 := by
+        rw [← hfe] at hinc
+        cases canon_ends f with
+        | inl h' =>
+          rw [h'.1, h'.2] at hinc
+          exact hinc.elim (fun h => Or.inl h.symm) (fun h => Or.inr h.symm)
+        | inr h' =>
+          rw [h'.1, h'.2] at hinc
+          exact hinc.elim (fun h => Or.inr h.symm) (fun h => Or.inl h.symm)
+      show z ∈ g.1 :: (g :: rest).map Prod.snd
+      cases hzmem with
+      | inl hz =>
+        rw [hz]
+        cases mem_cons.mp hf with
+        | inl hf =>
+          rw [hf]
+          exact mem_cons_self _ _
+        | inr hf =>
+          exact mem_cons_of_mem _ (tail_fst_mem_map_snd h.1 (f := f) (by rw [tail_cons]; exact hf))
+      | inr hz =>
+        rw [hz]
+        exact mem_cons_of_mem _ (mem_map_of_mem hf)
+    exact reach_trans (reach_symm (reach_to_mem_trail htrail htrail.2.1 (hmem u hu)))
+      (reach_to_mem_trail htrail htrail.2.1 (hmem w hw))
+
+/-- A duplicate-free sublist of the same length is a permutation. -/
+theorem perm_of_nodup_subset_length {l₁ l₂ : List (Nat × Nat)} (hnd : l₁.Nodup)
+    (hsub : List.Subset l₁ l₂) (hlen : l₁.length = l₂.length) : Perm l₁ l₂ := by
+  induction l₁ generalizing l₂ with
+  | nil =>
+    intro _ hlen
+    rw [length_nil] at hlen
+    rw [eq_nil_of_length_eq_zero hlen.symm]
+    exact Perm.nil
+  | cons a rest ih =>
+    intro hsub hlen
+    have hnd' := nodup_cons.mp hnd
+    have ha : a ∈ l₂ := hsub a (mem_cons_self a rest)
+    have hperm := perm_cons_erase ha
+    have hsub' : List.Subset rest (l₂.erase a) := fun x hx =>
+      (mem_erase_of_ne (a := x) (b := a) (fun h => hnd'.1 (by rw [← h]; exact hx))).mpr
+        (hsub x (mem_cons_of_mem a hx))
+    have hlen' : rest.length = (l₂.erase a).length := by
+      rw [length_erase_of_mem ha]
+      rw [length_cons] at hlen
+      have := length_pos_of_mem ha
+      omega
+    exact Perm.trans (Perm.cons a (ih hnd'.2 hsub' hlen')) hperm.symm
+
+/-- Incidence counts add up over a `filter` split. -/
+theorem countInc_filter_partition (l : List (Nat × Nat)) (q : Nat × Nat → Bool) (v : Nat) :
+    countInc l v = countInc (l.filter q) v + countInc (l.filter fun e => !q e) v := by
+  induction l with
+  | nil => rw [filter_nil, filter_nil, countInc_nil]
+  | cons e rest ih =>
+    cases hq : q e with
+    | true =>
+      have hnq : (!q e) = false := by rw [hq]; all_goals rfl
+      rw [filter_cons_of_pos rest hq, filter_cons_of_neg (p := fun e => !q e) rest hnq,
+        countInc_cons, countInc_cons, ih]
+      cases ite_01 (e.1 = v ∨ e.2 = v) with
+      | inl h => rw [h.2]; all_goals omega
+      | inr h => rw [h.2]; all_goals omega
+    | false =>
+      have hnq : (!q e) = true := by rw [hq]; all_goals rfl
+      rw [filter_cons_of_neg rest hq, filter_cons_of_pos (p := fun e => !q e) rest hnq,
+        countInc_cons, countInc_cons, ih]
+      cases ite_01 (e.1 = v ∨ e.2 = v) with
+      | inl h => rw [h.2]; all_goals omega
+      | inr h => rw [h.2]; all_goals omega
+
+/-- The two parts of a chain, and their seam. -/
+theorem chain_append_inv {L M : List (Nat × Nat)} (h : Chain (L ++ M)) :
+    Chain L ∧ Chain M ∧ ∀ e f, L.getLast? = some e → M.head? = some f → e.2 = f.1 := by
+  induction L with
+  | nil =>
+    rw [nil_append] at h
+    exact ⟨chain_nil, h, fun e f he => by rw [getLast?_nil] at he; cases he⟩
+  | cons e rest ih =>
+    cases rest with
+    | nil =>
+      cases M with
+      | nil =>
+        exact ⟨chain_single e, chain_nil, fun a b ha hb => by rw [head?_nil] at hb; cases hb⟩
+      | cons f M' =>
+        rw [cons_append, nil_append] at h
+        have h' := chain_cons_cons.mp h
+        refine ⟨chain_single e, h'.2, fun a b ha hb => ?_⟩
+        rw [getLast?_singleton] at ha
+        rw [head?_cons] at hb
+        cases ha
+        cases hb
+        exact h'.1
+    | cons g rest' =>
+      rw [cons_append, cons_append] at h
+      have h0 : Chain ((g :: rest') ++ M) := by
+        rw [cons_append]
+        exact chain_cons h
+      obtain ⟨h1, h2, h3⟩ := ih h0
+      exact ⟨chain_cons_cons.mpr ⟨chain_head h, h1⟩, h2,
+        fun a b ha hb => h3 a b (by rw [getLast?_cons_cons] at ha; exact ha) hb⟩
+
+/-- One step of `exists_unused_incident`. -/
+theorem exists_unused_incident_step {G : Graph} {s : Nat} {C : List (Nat × Nat)}
+    (htrail : IsTrail G s C) {y w : Nat} (hadj : AdjOf G.edges y w)
+    (ih : y ∈ trailVerts s C ∨ ∃ x, x ∈ trailVerts s C ∧
+      ∃ e, e ∈ G.edges ∧ ¬e ∈ C.map canon ∧ (e.1 = x ∨ e.2 = x)) :
+    w ∈ trailVerts s C ∨ ∃ x, x ∈ trailVerts s C ∧
+      ∃ e, e ∈ G.edges ∧ ¬e ∈ C.map canon ∧ (e.1 = x ∨ e.2 = x) := by
+  cases ih with
+  | inr ih => exact Or.inr ih
+  | inl ih =>
+    by_cases hused : canon (y, w) ∈ C.map canon
+    · refine Or.inl ?_
+      obtain ⟨g, hg, hgw⟩ := mem_map.mp hused
+      rw [← pair_eta g] at hgw
+      have hwg : w = g.1 ∨ w = g.2 := by
+        cases canon_eq_canon hgw with
+        | inl h => exact Or.inr h.2.symm
+        | inr h => exact Or.inl h.1.symm
+      show w ∈ s :: C.map Prod.snd
+      cases hwg with
+      | inl hw =>
+        rw [hw]
+        cases C with
+        | nil => exact (not_mem_nil g hg).elim
+        | cons a rest =>
+          cases mem_cons.mp hg with
+          | inl hg =>
+            rw [hg, htrail.2.2 a (head?_cons a rest)]
+            exact mem_cons_self _ _
+          | inr hg =>
+            exact mem_cons_of_mem _ (tail_fst_mem_map_snd htrail.1 (f := g) (by rw [tail_cons]; exact hg))
+      | inr hw =>
+        rw [hw]
+        exact mem_cons_of_mem _ (mem_map_of_mem hg)
+    · refine Or.inr ⟨y, ih, canon (y, w), canon_mem_of_adj hadj, hused, ?_⟩
+      cases canon_ends (y, w) with
+      | inl h => exact Or.inl h.1
+      | inr h => exact Or.inr h.2
+
+/-- An unused edge has an unused edge touching the closed trail (walk a path to it; the first
+edge leaving the trail is one). -/
+theorem exists_unused_incident {G : Graph} (hconn : G.Connected) {s : Nat} (hsverts : s ∈ G.verts)
+    {C : List (Nat × Nat)} (htrail : IsTrail G s C) {e : Nat × Nat} (he : e ∈ G.edges)
+    (hnot : ¬e ∈ C.map canon) :
+    ∃ x, x ∈ trailVerts s C ∧ ∃ e, e ∈ G.edges ∧ ¬e ∈ C.map canon ∧ (e.1 = x ∨ e.2 = x) := by
+  have key : ∀ u, Reach G.edges s u → u ∈ trailVerts s C ∨ ∃ x, x ∈ trailVerts s C ∧
+      ∃ e, e ∈ G.edges ∧ ¬e ∈ C.map canon ∧ (e.1 = x ∨ e.2 = x) := by
+    intro u hu
+    induction hu with
+    | refl => exact Or.inl (mem_cons_self _ _)
+    | step _ hadj ih => exact exists_unused_incident_step htrail hadj (ih hsverts htrail)
+  cases key e.1 (hconn.2 s hsverts e.1 (G.edge_mem _ he).1) with
+  | inl h => exact ⟨e.1, h, e, he, hnot, Or.inl rfl⟩
+  | inr h => exact h
+
+theorem even_of_add_eq {a b c : Nat} (h : a = b + c) (ha : a % 2 = 0) (hb : b % 2 = 0) :
+    c % 2 = 0 := by
+  omega
+
+/-- After removing the edges of a closed trail, every incidence count is still even. -/
+theorem countInc_filter_even {G : Graph} {s : Nat} {C : List (Nat × Nat)} (htrail : IsTrail G s C)
+    (hend : endOf s C = s) (hnd : (C.map canon).Nodup)
+    (heven : ∀ v, v ∈ G.verts → G.deg v % 2 = 0) :
+    ∀ v, v ∈ G.verts → countInc (G.edges.filter (fun f => decide (¬f ∈ C.map canon))) v % 2 = 0 := by
+  intro v hv
+  have h1 := countInc_filter_partition G.edges (fun f => decide (f ∈ C.map canon)) v
+  have hsubC : List.Subset (C.map canon) (G.edges.filter (fun f => decide (f ∈ C.map canon))) :=
+    fun f hf => mem_filter.mpr ⟨by
+      obtain ⟨g, hg, e⟩ := mem_map.mp hf
+      rw [← e]
+      exact htrail.2.1 g hg, decide_eq_true_of hf⟩
+  have hsubF : List.Subset (G.edges.filter (fun f => decide (f ∈ C.map canon))) (C.map canon) :=
+    fun f hf => of_decide_eq_true (mem_filter.mp hf).2
+  have hndF := Nodup.filter (fun f => decide (f ∈ C.map canon)) G.edges_nodup
+  have hfilter : Perm (G.edges.filter (fun f => decide (f ∈ C.map canon))) (C.map canon) := by
+    apply perm_of_nodup_subset_length hndF hsubF
+    have hle1 := hnd.length_le_of_subset hsubC
+    have hle2 := hndF.length_le_of_subset hsubF
+    omega
+  have h2 := countInc_eq_of_perm hfilter v
+  have hfun : (fun f => decide (¬f ∈ C.map canon)) = (fun f => !decide (f ∈ C.map canon)) :=
+    funext (fun f => decide_not)
+  have h3 : countInc (G.edges.filter (fun f => decide (¬f ∈ C.map canon))) v =
+      countInc (G.edges.filter (fun f => !decide (f ∈ C.map canon))) v := by
+    rw [hfun]
+  have hparity := countInc_trail_parity htrail v
+  rw [hend] at hparity
+  have hC : countInc C v % 2 = 0 := by
+    cases ite_01 (v = s) with
+    | inl h =>
+      rw [h.2] at hparity
+      exact hparity
+    | inr h =>
+      rw [h.2] at hparity
+      exact hparity
+  rw [countInc_map_canon] at h2
+  have := heven v hv
+  rw [deg_def] at this
+  have h4 : countInc G.edges v = countInc C v +
+      countInc (G.edges.filter (fun f => !decide (f ∈ C.map canon))) v := by
+    rw [h1, h2]
+  rw [h3]
+  exact even_of_add_eq h4 this hC
+
+/-- With all degrees even and some edge, there is a longest closed trail. -/
+theorem exists_maximal_closed_trail {G : Graph} (heven : ∀ v, v ∈ G.verts → G.deg v % 2 = 0)
+    (hempty : G.edges ≠ []) : ∃ C s, IsTrail G s C ∧ C ≠ [] ∧ endOf s C = s ∧
+      (C.map canon).Nodup ∧ s ∈ G.verts ∧
+      ∀ L, (∃ s, IsTrail G s L ∧ L ≠ [] ∧ endOf s L = s ∧ (L.map canon).Nodup) →
+        L.length ≤ C.length := by
+  obtain ⟨e0, rest0, h0⟩ := exists_cons_of_ne_nil hempty
+  have he0 : e0 ∈ G.edges := by rw [h0]; exact mem_cons_self _ _
+  have hs0 : e0.1 ∈ G.verts := (G.edge_mem _ he0).1
+  have hdeg0 : 0 < G.deg e0.1 := by
+    rw [deg_def]
+    exact countInc_pos_of_mem he0 (Or.inl rfl)
+  obtain ⟨C, ⟨s, htrail, hne, hend, hnd⟩, hmax⟩ := exists_maximal List.length
+    (fun L => ∃ s, IsTrail G s L ∧ L ≠ [] ∧ endOf s L = s ∧ (L.map canon).Nodup) G.edges.length
+    (by
+      obtain ⟨L, h1, h2, h3, h4⟩ := exists_closed_trail heven hs0 hdeg0
+      exact ⟨L, e0.1, h1, h2, h3, h4⟩)
+    (fun L hL => by
+      obtain ⟨s, htrail, _, _, hnd⟩ := hL
+      have hsub : List.Subset (L.map canon) G.edges := fun e he => by
+        obtain ⟨f, hf, e'⟩ := mem_map.mp he
+        rw [← e']
+        exact htrail.2.1 f hf
+      have hle := hnd.length_le_of_subset hsub
+      rw [length_map] at hle
+      exact hle)
+  obtain ⟨e, rest, hC⟩ := exists_cons_of_ne_nil hne
+  have hsverts : s ∈ G.verts := by
+    rw [hC] at htrail
+    exact start_mem_verts htrail
+  exact ⟨C, s, htrail, hne, hend, hnd, hsverts, hmax⟩
+
+/-- The graph of the edges a closed trail leaves unused. -/
+def restGraph (G : Graph) (C : List (Nat × Nat)) : Graph :=
+  { verts := G.verts,
+    edges := G.edges.filter (fun f => decide (¬f ∈ C.map canon)),
+    verts_nodup := G.verts_nodup,
+    edges_nodup := Nodup.filter _ G.edges_nodup,
+    edge_lt := fun f hf => G.edge_lt f (mem_of_mem_filter hf),
+    edge_mem := fun f hf => G.edge_mem f (mem_of_mem_filter hf) }
+
+theorem restGraph_verts (G : Graph) (C : List (Nat × Nat)) : (restGraph G C).verts = G.verts
+    unfolding restGraph := rfl
+
+theorem restGraph_edges (G : Graph) (C : List (Nat × Nat)) :
+    (restGraph G C).edges = G.edges.filter (fun f => decide (¬f ∈ C.map canon))
+    unfolding restGraph := rfl
+
+/-- **Euler circuit criterion (sufficiency)**: connected with all degrees even ⇒ an Euler
+circuit exists. Take a longest closed trail; if an edge is unused, the remaining graph still has
+even degrees, and splicing in one of its closed trails gives a longer closed trail: a
+contradiction. -/
+theorem euler_of_even_connected {G : Graph} (hconn : G.Connected)
+    (heven : ∀ v, v ∈ G.verts → G.deg v % 2 = 0) : ∃ L, IsEulerCircuit G L := by
+  by_cases hempty : G.edges = []
+  · refine ⟨[], chain_nil, ?_, fun e he => by rw [head?_nil] at he; cases he⟩
+    rw [map_nil, hempty]
+    exact Perm.nil
+  obtain ⟨C, s, htrail, hne, hend, hnd, hsverts, hmax⟩ := exists_maximal_closed_trail heven hempty
+  have hsubC : List.Subset (C.map canon) G.edges := fun e he => by
+    obtain ⟨f, hf, e'⟩ := mem_map.mp he
+    rw [← e']
+    exact htrail.2.1 f hf
+  have hCle : C.length ≤ G.edges.length := by
+    have hle := hnd.length_le_of_subset hsubC
+    rw [length_map] at hle
+    exact hle
+  by_cases hfull : C.length = G.edges.length
+  · refine ⟨C, htrail.1, perm_of_nodup_subset_length hnd hsubC (by rw [length_map]; exact hfull),
+      fun e he => ?_⟩
+    rw [htrail.2.2 e he, hend]
+  exfalso
+  have hex : ∃ e, e ∈ G.edges ∧ ¬e ∈ C.map canon := by
+    apply by_contra
+    intro hcon
+    have hsub : List.Subset G.edges (C.map canon) := fun f hf =>
+      by_contra (fun hnot => hcon ⟨f, hf, hnot⟩)
+    have hle := G.edges_nodup.length_le_of_subset hsub
+    rw [length_map] at hle
+    omega
+  obtain ⟨e1, he1, hnot1⟩ := hex
+  obtain ⟨x, hxmem, e, he, hnot, hinc⟩ := exists_unused_incident hconn hsverts htrail he1 hnot1
+  have hxverts : x ∈ G.verts := trailVerts_subset_verts htrail hsverts _ hxmem
+  -- the rest graph `H`: drop the edges of `C`; its degrees are still even
+  have hevenH : ∀ v, v ∈ (restGraph G C).verts → (restGraph G C).deg v % 2 = 0 := by
+    intro v hv
+    rw [restGraph_verts] at hv
+    rw [deg_def, restGraph_edges]
+    exact countInc_filter_even htrail hend hnd heven v hv
+  have hdegH : 0 < (restGraph G C).deg x := by
+    rw [deg_def, restGraph_edges]
+    exact countInc_pos_of_mem (mem_filter.mpr ⟨he, decide_eq_true_of hnot⟩) hinc
+  have hxH : x ∈ (restGraph G C).verts := by
+    rw [restGraph_verts]
+    exact hxverts
+  obtain ⟨D, hDtrailH, hDne, hDend, hDnd⟩ := exists_closed_trail hevenH hxH hdegH
+  have hDmem : ∀ f, f ∈ D → canon f ∈ G.edges.filter (fun f => decide (¬f ∈ C.map canon)) :=
+    fun f hf => by
+      have := hDtrailH.2.1 f hf
+      rw [restGraph_edges] at this
+      exact this
+  have hDtrail : IsTrail G x D :=
+    ⟨hDtrailH.1, fun f hf => mem_of_mem_filter (hDmem f hf), hDtrailH.2.2⟩
+  have hDdisj : ∀ a, a ∈ D.map canon → ¬a ∈ C.map canon := by
+    intro a ha
+    obtain ⟨f, hf, e'⟩ := mem_map.mp ha
+    rw [← e']
+    exact of_decide_eq_true (mem_filter.mp (hDmem f hf)).2
+  have hDpos : 0 < D.length := by
+    obtain ⟨d, D', hD⟩ := exists_cons_of_ne_nil hDne
+    rw [hD, length_cons]
+    omega
+  -- splice `D` into `C`: a longer closed trail, a contradiction
+  by_cases hxs : x = s
+  · have hlonger := hmax (D ++ C)
+      ⟨x, isTrail_append hDtrail (by rw [hDend, hxs]; exact htrail),
+        append_ne_nil_of_right D hne,
+        by rw [endOf_append (t := s) hne, hend, hxs],
+        by
+          rw [map_append]
+          exact nodup_append.mpr ⟨hDnd, hnd, fun a ha b hb hab => hDdisj a ha (by rw [hab]; exact hb)⟩⟩
+    rw [length_append] at hlonger
+    omega
+  · -- `x` is inside `C`: cut `C` at `x` and splice
+    have hxmap : x ∈ C.map Prod.snd := by
+      cases mem_cons.mp hxmem with
+      | inl h => exact (hxs h).elim
+      | inr h => exact h
+    obtain ⟨g, hg, hgx⟩ := mem_map.mp hxmap
+    obtain ⟨C1, C2, hC⟩ := append_of_mem hg
+    rw [← hgx] at hDtrail hDend
+    rw [← hgx] at hxs
+    subst hC
+    have hC2ne : C2 ≠ [] := by
+      intro h
+      rw [h, endOf_append (t := g.2) (cons_ne_nil g []), endOf_cons, endOf_nil] at hend
+      exact hxs hend
+    obtain ⟨f, C2', hC2⟩ := exists_cons_of_ne_nil hC2ne
+    subst hC2
+    have hchainC := htrail.1
+    have hinv := chain_append_inv hchainC
+    have hf1 : f.1 = g.2 := (chain_head hinv.2.1).symm
+    have htrailC2 : IsTrail G g.2 (f :: C2') :=
+      ⟨chain_cons hinv.2.1,
+       fun a ha => htrail.2.1 a (mem_append_right _ (mem_cons_of_mem _ ha)),
+       fun a ha => by
+        rw [head?_cons] at ha
+        cases ha
+        exact hf1⟩
+    have hendC2 : endOf g.2 (D ++ f :: C2') = s := by
+      rw [endOf_append (t := g.2) (cons_ne_nil _ _)]
+      rw [endOf_append (t := g.2) (cons_ne_nil _ _), endOf_cons] at hend
+      exact hend
+    have htrailC1g : IsTrail G (endOf g.2 (D ++ f :: C2')) (C1 ++ [g]) := by
+      rw [hendC2]
+      refine ⟨chain_append hinv.1 (chain_single g) (fun a b ha hb => ?_), fun a ha => ?_,
+        fun a ha => ?_⟩
+      · rw [head?_cons] at hb
+        cases hb
+        exact hinv.2.2 a g ha (head?_cons _ _)
+      · apply htrail.2.1 a
+        cases mem_append.mp ha with
+        | inl ha => exact mem_append_left _ ha
+        | inr ha =>
+          cases mem_cons.mp ha with
+          | inl ha =>
+            rw [ha]
+            exact mem_append_right _ (mem_cons_self _ _)
+          | inr ha => exact (not_mem_nil a ha).elim
+      · cases C1 with
+        | nil =>
+          rw [nil_append, head?_cons] at ha
+          cases ha
+          apply htrail.2.2 a
+          rw [nil_append, head?_cons]
+        | cons a0 rest =>
+          rw [cons_append, head?_cons] at ha
+          cases ha
+          apply htrail.2.2 a0
+          rw [cons_append, head?_cons]
+    have hndC : ((C1 ++ g :: f :: C2').map canon).Nodup := hnd
+    rw [map_append, map_cons] at hndC
+    have hparts := nodup_append.mp hndC
+    have hgF := nodup_cons.mp hparts.2.1
+    have hmemC : ∀ b, b ∈ (f :: C2').map canon ∨ b ∈ (C1 ++ [g]).map canon →
+        b ∈ (C1 ++ g :: f :: C2').map canon := by
+      intro b hb
+      rw [map_append, map_cons]
+      cases hb with
+      | inl hb => exact mem_append_right _ (mem_cons_of_mem _ hb)
+      | inr hb =>
+        rw [map_append, map_cons, map_nil] at hb
+        cases mem_append.mp hb with
+        | inl hb => exact mem_append_left _ hb
+        | inr hb =>
+          cases mem_cons.mp hb with
+          | inl hb =>
+            rw [hb]
+            exact mem_append_right _ (mem_cons_self _ _)
+          | inr hb => exact (not_mem_nil b hb).elim
+    have hnodup1 : (D.map canon ++ (f :: C2').map canon).Nodup :=
+      nodup_append.mpr ⟨hDnd, hgF.2, fun a ha b hb hab =>
+        hDdisj a ha (by rw [hab]; exact hmemC b (Or.inl hb))⟩
+    have hnodup2 : ((C1 ++ [g]).map canon).Nodup := by
+      rw [map_append, map_cons, map_nil]
+      exact nodup_append.mpr ⟨hparts.1, nodup_single _, fun a ha b hb hab => by
+        cases mem_cons.mp hb with
+        | inl hb =>
+          rw [hb] at hab
+          exact hparts.2.2 a ha (canon g) (mem_cons_self _ _) hab
+        | inr hb => exact not_mem_nil b hb⟩
+    have hnodup : ((D ++ f :: C2' ++ (C1 ++ [g])).map canon).Nodup := by
+      have e1 : (D ++ f :: C2' ++ (C1 ++ [g])).map canon =
+          (D.map canon ++ (f :: C2').map canon) ++ (C1 ++ [g]).map canon := by
+        rw [map_append, map_append]
+      rw [e1]
+      refine nodup_append.mpr ⟨hnodup1, hnodup2, fun a ha b hb hab => ?_⟩
+      cases mem_append.mp ha with
+      | inl ha =>
+        apply hDdisj a ha
+        rw [hab]
+        exact hmemC b (Or.inr hb)
+      | inr ha =>
+        rw [map_append, map_cons, map_nil] at hb
+        cases mem_append.mp hb with
+        | inl hb => exact hparts.2.2 b hb a (mem_cons_of_mem _ ha) hab.symm
+        | inr hb =>
+          cases mem_cons.mp hb with
+          | inl hb =>
+            rw [hab, hb] at ha
+            exact hgF.1 ha
+          | inr hb => exact not_mem_nil b hb
+    have hlonger := hmax (D ++ (f :: C2') ++ (C1 ++ [g]))
+      ⟨g.2, isTrail_append (isTrail_append hDtrail (by rw [hDend]; exact htrailC2)) htrailC1g,
+        append_ne_nil_of_right _ (append_ne_nil_of_right C1 (cons_ne_nil g [])),
+        by
+          rw [endOf_append (t := g.2) (append_ne_nil_of_right C1 (cons_ne_nil g [])),
+            endOf_append (t := g.2) (cons_ne_nil g []), endOf_cons, endOf_nil],
+        hnodup⟩
+    have hl1 : (D ++ f :: C2' ++ (C1 ++ [g])).length = D.length + C2'.length + C1.length + 2 := by
+      rw [length_append, length_append, length_append, length_cons, length_cons, length_nil]
+      omega
+    have hl2 : (C1 ++ g :: f :: C2').length = C2'.length + C1.length + 2 := by
+      rw [length_append, length_cons, length_cons]
+      omega
+    rw [hl1, hl2] at hlonger
+    omega
+
+end Graph
+
+end Leemath

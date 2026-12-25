@@ -1,0 +1,69 @@
+import Leemath.Graph
+import Leemath.HallRamsey
+
+open Leemath Leemath.Graph
+
+/-- The path `0 — 1 — 2`. -/
+def path3 : Graph :=
+  { verts := [0, 1, 2],
+    edges := [(0, 1), (1, 2)],
+    verts_nodup := List.Nodup.cons (by decide) (List.Nodup.cons (by decide)
+      (List.Nodup.cons (by decide) List.Nodup.nil)),
+    edges_nodup := List.Nodup.cons (by decide) (List.Nodup.cons (by decide) List.Nodup.nil),
+    edge_lt := fun e he => by
+      rcases List.mem_cons.mp he with h | h
+      · rw [h]; decide
+      rcases List.mem_cons.mp h with h | h
+      · rw [h]; decide
+      exact (List.not_mem_nil e h).elim,
+    edge_mem := fun e he => by
+      rcases List.mem_cons.mp he with h | h
+      · rw [h]; decide
+      rcases List.mem_cons.mp h with h | h
+      · rw [h]; decide
+      exact (List.not_mem_nil e h).elim }
+
+-- the handshake lemma on `path3`
+example : (path3.verts.map path3.deg).sum = 2 * path3.edges.length := handshake path3
+
+example (G : Graph) (hc : G.Connected) (ha : G.Acyclic) : G.edges.length + 1 = G.verts.length :=
+  tree_edges G hc ha
+
+example (G : Graph) (hc : G.Connected) (he : ∀ v, v ∈ G.verts → G.deg v % 2 = 0) :
+    ∃ L, IsEulerCircuit G L :=
+  euler_of_even_connected hc he
+
+example (G : Graph) (L : List (Nat × Nat)) (h : IsEulerCircuit G L) : G.deg 3 % 2 = 0 :=
+  euler_even h 3
+
+example : canon (5, 2) = (2, 5) := canon_of_gt (e := (5, 2)) (by decide)
+
+-- Hall: distinct representatives give Hall's condition
+example : HallCond (fun i => [i, i + 1]) [0, 1, 2] :=
+  hall_necessary _ _ (fun i => i) (fun i _ => List.mem_cons_self _ _) (fun _ _ _ _ h => h)
+
+example (n : Nat) (A : Fin n → List Nat)
+    (h : ∀ J : List (Fin n), J.Nodup → J.length ≤ cardUnion A J) :
+    ∃ f : Fin n → Nat, (∀ i, f i ∈ A i) ∧ ∀ i j, f i = f j → i = j :=
+  hall_fin A h
+
+-- Ramsey: R(3,3) = 6
+example (c : Nat → Nat → Bool) : ∃ a b d, a < 6 ∧ b < 6 ∧ d < 6 ∧ MonoTriangle c a b d :=
+  ramsey33_upper c
+
+example : ¬MonoTriangle cycleColor 0 1 2 := cycleColor_no_mono (by decide) (by decide) (by decide)
+
+#eval path3.verts.map path3.deg
+-- expect: [1, 2, 1]
+#eval (path3.verts.map path3.deg).sum
+-- expect: 4
+#eval countInc [(0, 1), (1, 2), (2, 3)] 2
+-- expect: 2
+#eval endOf 0 [(0, 1), (1, 2), (2, 0)]
+-- expect: 0
+#eval unionOf (fun i => [i, i + 1]) [0, 1, 2]
+-- expect: [0, 1, 2, 3]
+#eval cardUnion (fun i => [i, i + 1]) [0, 1, 2]
+-- expect: 4
+#eval (List.range 5).map (cycleColor 0)
+-- expect: [false, true, false, false, true]
