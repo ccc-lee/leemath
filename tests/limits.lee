@@ -1,0 +1,109 @@
+-- Limits, derivatives, continuity and uniform limits over any ordered field, and over `Rat`.
+import Leemath.UniformLimit
+import Std.Rat
+
+open Leemath Leemath.LinearOrderedField
+
+namespace LimitsTest
+
+theorem rat_zero_ne_one : (0 : Rat) ≠ 1 := by decide
+
+theorem rat_zero_le_one : (0 : Rat) ≤ 1 := by decide
+
+theorem rat_mul_le_mul_left {a b : Rat} (h : a ≤ b) (c : Rat) (hc : 0 ≤ c) : c * a ≤ c * b := by
+  have h1 : 0 ≤ b - a := by linarith
+  have h2 : 0 ≤ c * (b - a) := Rat.mul_nonneg hc h1
+  have e : c * (b - a) = c * b - c * a := by ring
+  rw [e] at h2
+  linarith
+
+theorem rat_le_total (a b : Rat) : a ≤ b ∨ b ≤ a := by
+  cases Rat.ordf_lt_or_le a b with
+  | inl h => exact Or.inl (Rat.le_of_lt h)
+  | inr h => exact Or.inr h
+
+instance ratLOF : LinearOrderedField Rat where
+  zero := 0
+  one := 1
+  add := fun a b => a + b
+  mul := fun a b => a * b
+  neg := fun a => -a
+  le := fun a b => a ≤ b
+  inv := fun a => a⁻¹
+  add_assoc := fun a b c => by ring
+  add_comm := fun a b => by ring
+  add_zero := fun a => by ring
+  add_left_neg := fun a => by ring
+  mul_assoc := fun a b c => by ring
+  one_mul := fun a => by ring
+  mul_one := fun a => by ring
+  left_distrib := fun a b c => by ring
+  right_distrib := fun a b c => by ring
+  zero_ne_one := by
+    show (0 : Rat) ≠ 1
+    exact rat_zero_ne_one
+  mul_comm := fun a b => by ring
+  mul_inv_cancel := fun a h => Rat.mul_inv_cancel a h
+  le_refl := fun a => Rat.le_refl
+  le_trans := fun a b c h1 h2 => Rat.le_trans h1 h2
+  le_antisymm := fun a b h1 h2 => Rat.le_antisymm h1 h2
+  le_total := rat_le_total
+  add_le_add_left := fun h c => Rat.add_le_add_left.mpr h
+  mul_le_mul_left := fun h c hc => rat_mul_le_mul_left h c hc
+  zero_le_one := by
+    show (0 : Rat) ≤ 1
+    exact rat_zero_le_one
+
+end LimitsTest
+
+/-! ## Generic examples -/
+
+section
+variable {F : Type} [LinearOrderedField F]
+
+-- the algebra of limits
+example (a : F) : TendsTo (fun x : F => x * x + x) a (a * a + a) :=
+  lim_add (lim_mul (lim_id a) (lim_id a)) (lim_id a)
+
+example {f : F → F} {a L M : F} (hL : TendsTo f a L) (hM : TendsTo f a M) : L = M :=
+  lim_unique hL hM
+
+-- the product and chain rules
+example (a : F) : HasDerivAt (fun x : F => x * x) a (1 * a + a * 1) :=
+  deriv_mul (deriv_id a) (deriv_id a)
+
+example {f g : F → F} {a f' g' : F} (hf : HasDerivAt f a f') (hg : HasDerivAt g (f a) g') :
+    HasDerivAt (fun x => g (f x)) a (g' * f') :=
+  deriv_comp hf hg
+
+example {f g : F → F} {a f' g' : F} (hf : HasDerivAt f a f') (hg : HasDerivAt g a g')
+    (ha : g a ≠ 0) :
+    HasDerivAt (fun x => f x / g x) a ((f' * g a - f a * g') * (inv (g a) * inv (g a))) :=
+  deriv_div hf hg ha
+
+-- Fermat's lemma
+example {f : F → F} {c f' : F} (hmax : ∃ δ : F, 0 < δ ∧ ∀ y, abs (y - c) < δ → f y ≤ f c)
+    (hf : HasDerivAt f c f') : f' = 0 :=
+  fermat hmax hf
+
+-- continuity
+example (c : F) (a : F) : ContinuousAt (fun x : F => c * x - x) a :=
+  continuousAt_sub (continuousAt_const_mul c (continuousAt_id a)) (continuousAt_id a)
+
+example {Fn : Nat → F → F} {f : F → F} {a b : F} (hU : UnifConv Fn f)
+    (hc : ∀ n, ContinuousOn (Fn n) a b) : ContinuousOn f a b :=
+  continuousOn_of_unif hU hc
+
+end
+
+/-! ## Over `Rat` -/
+
+example (a : Rat) : TendsTo (fun x : Rat => x * x) a (a * a) := lim_mul (lim_id a) (lim_id a)
+
+example (a : Rat) : HasDerivAt (fun x : Rat => x * x) a (1 * a + a * 1) :=
+  deriv_mul (deriv_id a) (deriv_id a)
+
+example (a : Rat) : ContinuousAt (fun x : Rat => x * x) a :=
+  continuousAt_mul (continuousAt_id a) (continuousAt_id a)
+
+example (a : Rat) : NotIsolated Rat a := notIsolated_self a

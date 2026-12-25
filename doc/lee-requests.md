@@ -355,3 +355,32 @@ seems dropped, and `rfl` then counts as one argument too many. Lean accepts it.
 **Workaround.** Local definitions, as listed.
 
 **Status.** requested 2026-12-26. Planned for lee v2.x.
+
+## 23. `apply e ?_` drops the `?_` hole
+
+**Request.** In `apply f (x := …) ?_ h`, an explicit `?_` argument should become a new goal, as
+in Lean (and as `refine` already does). Lee 1.4.17 elaborates the term but the hole is neither a
+goal nor solved: the next tactic reports "no goals left", and with no tactic after it the check
+fails with "unsolved goal ?_". (Sound, only a usability bug.)
+
+**Reproducer.** `doc/repro/r23_apply_hole.lee` (the `refine` example checks; the `apply`
+example fails at `intro x` with "no goals left").
+
+**Workaround.** Use `refine` instead of `apply` when the term has `?_` holes (done throughout
+`src/Leemath/Limits.lee`, e.g. `refine tendsTo_congr (f := …) ?_ h`).
+
+**Status.** requested 2026-12-26 (found porting Limits; fails on 1.4.17).
+
+## 24. `variable` instance binders attach to theorems that mention only some of their variables
+
+**Request.** With `variable {F : Type} {X : Type} [C X F]`, a theorem that mentions `F` but not
+`X` should not get `{X} [C X F]`. Lean includes an instance binder only when every variable it
+mentions is used; Lee 1.4.17 includes it when any one is, so `X` becomes an extra implicit
+argument that no caller can infer ("failed to synthesize instance `C ?m F`").
+
+**Reproducer.** `doc/repro/r24_variable_inst_binders.lee`.
+
+**Workaround.** No `variable {X : Type} [DistSpace X F]` section in `src/Leemath/Limits.lee`:
+the theorems about `X → F` take `{X : Type} [DistSpace X F]` as explicit binders.
+
+**Status.** requested 2026-12-26 (found porting Limits; fails on 1.4.17).

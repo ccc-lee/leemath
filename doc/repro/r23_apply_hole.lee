@@ -1,0 +1,18 @@
+-- Lee 1.4.17: `apply e ?_` does not turn the `?_` hole into a goal ("no goals left" on the next
+-- tactic; with nothing after it, "unsolved goal ?_"). `refine e ?_` works.
+theorem congrT {f g : Nat → Nat} (h : ∀ x, f x = g x) (hf : f 0 = 1) : g 0 = 1 := by
+  rw [← h 0]
+  exact hf
+
+-- `refine` keeps `?_` as a goal; `apply` drops it
+example : (fun x : Nat => x * 0 + 1) 0 = 1 := by
+  refine congrT (f := fun _ => 1) (g := fun x => x * 0 + 1) ?_ rfl
+  intro x
+  show 1 = x * 0 + 1
+  rfl
+
+example : (fun x : Nat => x * 0 + 1) 0 = 1 := by
+  apply congrT (f := fun _ => 1) (g := fun x => x * 0 + 1) ?_ rfl
+  intro x
+  show 1 = x * 0 + 1
+  rfl

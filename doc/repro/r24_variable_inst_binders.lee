@@ -1,0 +1,12 @@
+-- Lee 1.4.17: a `variable` instance binder `[C X F]` is added to a theorem that mentions `F` but
+-- not `X`, so `X` becomes an extra implicit argument that callers cannot infer. Lean adds an
+-- instance binder only when all of its variables are used.
+class C (X : Type) (F : Type) where
+  d : X → F
+
+variable {F : Type} {X : Type} [C X F]
+
+theorem only_F (a : F) : a = a := rfl
+
+-- fails: "failed to synthesize instance `C ?m F`" (only_F has {X} [C X F] attached)
+example (a : Nat) : a = a := only_F a

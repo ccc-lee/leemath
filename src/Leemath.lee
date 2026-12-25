@@ -50,6 +50,8 @@ import Leemath.Perfect
 import Leemath.MobiusInversion
 import Leemath.HarmonicPythag
 import Leemath.PowerSeries
+import Leemath.Limits
+import Leemath.UniformLimit
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

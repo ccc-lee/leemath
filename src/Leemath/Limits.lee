@@ -1,0 +1,759 @@
+/-! # Leemath.Limits
+
+**ε-δ limits, derivatives and continuity.** No axioms beyond the classical ones at this level,
+and **no completeness** (completeness is only needed in real analysis proper). Ported from
+lean-minilib's `Minilib/Limits.lean`.
+
+- **Limits and continuity** hold for functions `X → F` on any **space with a distance**
+  `X` (`DistSpace X F`, distances valued in an ordered field `F`). The ordered field `F` is
+  itself such a space (`dist x y = |x − y|`).
+- **Derivatives** stay one-dimensional, `F → F`: the difference quotient
+  `(f x − f a)/(x − a)` only makes sense in one dimension.
+- Uniqueness of limits needs "`a` is not an isolated point" (`NotIsolated`); this holds
+  automatically in `F`, so `lim_unique` works as usual.
+
+Contents: `TendsTo` (algebra of limits, uniqueness, composition, squeeze), `HasDerivAt` (sum,
+product, chain, inverse and quotient rules, the derivative of an inverse function), Fermat's
+lemma, `ContinuousAt` / `ContinuousOn`.
+
+Lee differences: `TendsTo`, `HasDerivAt`, `NotIsolated`, `ContinuousAt` and `ContinuousOn` are
+opaque definitions, so proofs `unfold` them. The original's `grind` steps are replaced by
+`linarith` (through `Leemath.OrderBridge`) with explicit `abs` facts (`abs_lt_mp`,
+`abs_lt_mpr`). The chain rule's local `let H := …` is the top-level helper `slopeFn`.
+-/
+import Leemath.OrderBridge
+
+namespace Leemath
+
+/-- **A space with a distance**: a distance function valued in a linear ordered field `F`.
+    The limit and continuity theorems only use the shape `dist x a < δ` and need **no metric
+    axioms** (neither symmetry nor the triangle inequality; uniqueness is handled separately by
+    `NotIsolated`), so the class has a single field and no axioms. -/
+class DistSpace (X : Type) (F : outParam Type) [LinearOrderedField F] where
+  dist : X → X → F
+
+namespace LinearOrderedField
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.DistSpace Classical
+
+variable {F : Type} [LinearOrderedField F]
+
+/-! ### Helpers about `abs` -/
+
+/-- `|x| < e` gives `−e < x < e`. -/
+theorem abs_lt_mp {x e : F} (h : abs x < e) : -e < x ∧ x < e := by
+  have h1 := le_abs_self x
+  have h2 := neg_le_abs_self x
+  constructor
+  · linarith
+  · linarith
+
+/-- `−e < x < e` gives `|x| < e`. -/
+theorem abs_lt_mpr {x e : F} (h1 : -e < x) (h2 : x < e) : abs x < e := by
+  cases le_total 0 x with
+  | inl h =>
+    rw [abs_of_nonneg h]
+    exact h2
+  | inr h =>
+    rw [abs_of_nonpos h]
+    linarith
+
+/-- `|a − b| = |b − a|`. -/
+theorem abs_sub_comm (a b : F) : abs (a - b) = abs (b - a) := by
+  rw [sub_swap, abs_neg]
+
+/-- `|0| = 0`. -/
+theorem abs_zero : abs (0 : F) = 0 := abs_of_nonneg (le_refl 0)
+
+/-! ### Distance spaces -/
+
+/-- An ordered field is a distance space: `dist x y = |x − y|`. -/
+noncomputable instance instDistSpaceSelf : DistSpace F F where
+  dist x y := abs (x - y)
+
+theorem dist_eq_abs (x y : F) : dist x y = abs (x - y) := rfl
+
+/-! ### Limits -/
+
+/-- The ε-δ limit: `f x → L` as `x → a`. -/
+def TendsTo {X : Type} [DistSpace X F] (f : X → F) (a : X) (L : F) : Prop :=
+  ∀ ε : F, 0 < ε → ∃ δ : F, 0 < δ ∧ ∀ x, x ≠ a → dist x a < δ → abs (f x - L) < ε
+
+/-- The limit of a constant function. -/
+theorem lim_const {X : Type} [DistSpace X F] (c : F) (a : X) : TendsTo (fun _ : X => c) a c := by
+  unfold TendsTo
+  intro ε hε
+  exact ⟨1, zero_lt_one, fun _ _ _ => abs_sub_self_lt hε⟩
+
+/-- Limits are closed under addition (ε/2 and `min`). -/
+theorem lim_add {X : Type} [DistSpace X F] {f g : X → F} {a : X} {L M : F}
+    (hf : TendsTo f a L) (hg : TendsTo g a M) :
+    TendsTo (fun x => f x + g x) a (L + M) := by
+  unfold TendsTo at hf
+  unfold TendsTo at hg
+  unfold TendsTo
+  intro ε hε
+  obtain ⟨δ1, hδ1, h1⟩ := hf (half ε) (half_pos hε)
+  obtain ⟨δ2, hδ2, h2⟩ := hg (half ε) (half_pos hε)
+  refine ⟨min δ1 δ2, lt_min hδ1 hδ2, fun x hx hd => ?_⟩
+  have a1 := abs_lt_mp (h1 x hx (lt_of_lt_of_le hd (min_le_left _ _)))
+  have a2 := abs_lt_mp (h2 x hx (lt_of_lt_of_le hd (min_le_right _ _)))
+  have e := half_add ε
+  show abs (f x + g x - (L + M)) < ε
+  apply abs_lt_mpr
+  · linarith
+  · linarith
+
+/-- Limits are closed under negation. -/
+theorem lim_neg {X : Type} [DistSpace X F] {f : X → F} {a : X} {L : F} (hf : TendsTo f a L) :
+    TendsTo (fun x => -f x) a (-L) := by
+  unfold TendsTo at hf
+  unfold TendsTo
+  intro ε hε
+  obtain ⟨δ, hδ, h⟩ := hf ε hε
+  refine ⟨δ, hδ, fun x hx hd => ?_⟩
+  have a1 := abs_lt_mp (h x hx hd)
+  show abs (-f x - -L) < ε
+  apply abs_lt_mpr
+  · linarith
+  · linarith
+
+/-- Limits are closed under multiplication (local boundedness and two ε/2). -/
+theorem lim_mul {X : Type} [DistSpace X F] {f g : X → F} {a : X} {L M : F}
+    (hf : TendsTo f a L) (hg : TendsTo g a M) :
+    TendsTo (fun x => f x * g x) a (L * M) := by
+  unfold TendsTo at hf
+  unfold TendsTo at hg
+  unfold TendsTo
+  intro ε hε
+  have hKpos : 0 < abs M + 1 := by
+    have := abs_nonneg M
+    linarith
+  have hK'pos : 0 < abs L + 1 := by
+    have := abs_nonneg L
+    linarith
+  obtain ⟨δ1, hδ1, h1⟩ := hf (half ε / (abs M + 1)) (div_pos (half_pos hε) hKpos)
+  obtain ⟨δ2, hδ2, h2⟩ := hg (half ε / (abs L + 1)) (div_pos (half_pos hε) hK'pos)
+  obtain ⟨δ0, hδ0, h0⟩ := hg 1 zero_lt_one
+  refine ⟨min δ0 (min δ1 δ2), lt_min hδ0 (lt_min hδ1 hδ2), fun x hx hd => ?_⟩
+  have hd12 := lt_of_lt_of_le hd (min_le_right _ _)
+  have hgM1 := h0 x hx (lt_of_lt_of_le hd (min_le_left _ _))
+  have hfx := h1 x hx (lt_of_lt_of_le hd12 (min_le_left _ _))
+  have hgx := h2 x hx (lt_of_lt_of_le hd12 (min_le_right _ _))
+  -- `|g x| ≤ |M| + 1` (local boundedness)
+  have hgK : abs (g x) ≤ abs M + 1 := by
+    have t := abs_triangle (g x - M) M
+    rw [Ring.sub_add_cancel] at t
+    have := le_of_lt hgM1
+    linarith
+  -- `|fg − LM| ≤ |f − L|·|g| + |L|·|g − M|`, each term `< ε/2`
+  have htri := abs_triangle ((f x - L) * g x) (L * (g x - M))
+  have eq : (f x - L) * g x + L * (g x - M) = f x * g x - L * M := by ring
+  rw [eq, abs_mul, abs_mul] at htri
+  have c1 := mul_le_mul_left hgK (abs (f x - L)) (abs_nonneg _)
+  have c2 := mul_lt_mul_right hfx hKpos
+  have hLL : abs L ≤ abs L + 1 := by linarith
+  have c3 := mul_le_mul_right hLL (abs_nonneg (g x - M))
+  have c4 := mul_lt_mul_left hgx hK'pos
+  have c5 := div_mul_cancel (half ε) (abs M + 1) (Ne.symm hKpos.right)
+  have c6 := div_mul_cancel (half ε) (abs L + 1) (Ne.symm hK'pos.right)
+  have c7 := half_add ε
+  show abs (f x * g x - L * M) < ε
+  linarith
+
+/-- The limit of the identity function. -/
+theorem lim_id (a : F) : TendsTo (fun x : F => x) a a := by
+  unfold TendsTo
+  intro ε hε
+  exact ⟨ε, hε, fun x _ h => h⟩
+
+/-- Limits are closed under subtraction. -/
+theorem lim_sub {X : Type} [DistSpace X F] {f g : X → F} {a : X} {L M : F}
+    (hf : TendsTo f a L) (hg : TendsTo g a M) :
+    TendsTo (fun x => f x - g x) a (L - M) :=
+  lim_add hf (lim_neg hg)
+
+/-- `x - a → 0` as `x → a`. -/
+theorem lim_sub_id (a : F) : TendsTo (fun x => x - a) a 0 := by
+  have h : TendsTo (fun x : F => x - a) a (a - a) := lim_sub (X := F) (lim_id a) (lim_const a a)
+  rw [sub_self a] at h
+  exact h
+
+/-- Composition of limits: if `h b` is exactly `L`, then `h ∘ f → L`. -/
+theorem tendsTo_comp {X : Type} [DistSpace X F] {f : X → F} {h : F → F} {a : X} {b L : F}
+    (hf : TendsTo f a b) (hh : TendsTo h b L) (hval : h b = L) :
+    TendsTo (fun x => h (f x)) a L := by
+  unfold TendsTo at hf
+  unfold TendsTo at hh
+  unfold TendsTo
+  intro ε hε
+  obtain ⟨δ, hδ, h1⟩ := hh ε hε
+  obtain ⟨η, hη, h2⟩ := hf δ hδ
+  refine ⟨η, hη, fun x hx hxd => ?_⟩
+  by_cases heq : f x = b
+  · show abs (h (f x) - L) < ε
+    rw [heq, hval]
+    exact abs_sub_self_lt hε
+  · exact h1 (f x) heq (h2 x hx hxd)
+
+/-- Replacing the function by one equal to it away from `a`. -/
+theorem tendsTo_congr {X : Type} [DistSpace X F] {f g : X → F} {a : X} {L : F}
+    (h : ∀ x, x ≠ a → f x = g x) (hf : TendsTo f a L) :
+    TendsTo g a L := by
+  unfold TendsTo at hf
+  unfold TendsTo
+  intro ε hε
+  obtain ⟨δ, hδ, hb⟩ := hf ε hε
+  refine ⟨δ, hδ, fun x hx hd => ?_⟩
+  have hx' := hb x hx hd
+  rw [h x hx] at hx'
+  exact hx'
+
+/-- **A positive limit is eventually positive**: if `f → L > 0`, then `f > 0` near `a`. -/
+theorem tendsTo_eventually_pos {X : Type} [DistSpace X F] {f : X → F} {a : X} {L : F}
+    (hL : 0 < L) (hf : TendsTo f a L) :
+    ∃ δ : F, 0 < δ ∧ ∀ x, x ≠ a → dist x a < δ → 0 < f x := by
+  unfold TendsTo at hf
+  obtain ⟨δ, hδ, h⟩ := hf (half L) (half_pos hL)
+  have e := half_add L
+  refine ⟨δ, hδ, fun x hx hd => ?_⟩
+  have a1 := abs_lt_mp (h x hx hd)
+  linarith
+
+/-- `a` is not an isolated point: there are points other than `a` arbitrarily close to it
+    (needed for uniqueness of limits). -/
+def NotIsolated (F' : Type) [LinearOrderedField F'] {X' : Type} [DistSpace X' F'] (a : X') :
+    Prop :=
+  ∀ δ : F', 0 < δ → ∃ x, x ≠ a ∧ dist x a < δ
+
+/-- An ordered field has no isolated points (take `a + δ/2`). -/
+theorem notIsolated_self (a : F) : NotIsolated F a := by
+  unfold NotIsolated
+  intro δ hδ
+  have h1 := half_pos hδ
+  have h2 := half_lt_self hδ
+  refine ⟨a + half δ, ?_, ?_⟩
+  · intro e
+    linarith
+  · show abs (a + half δ - a) < δ
+    apply abs_lt_mpr
+    · linarith
+    · linarith
+
+/-- Replacing the function by one equal to it only near `a`. -/
+theorem tendsTo_congr_near {X : Type} [DistSpace X F] {f g : X → F} {a : X} {L : F} {δ0 : F}
+    (hδ0 : 0 < δ0)
+    (h : ∀ x, x ≠ a → dist x a < δ0 → f x = g x) (hf : TendsTo f a L) : TendsTo g a L := by
+  unfold TendsTo at hf
+  unfold TendsTo
+  intro ε hε
+  obtain ⟨δ, hδ, hb⟩ := hf ε hε
+  refine ⟨min δ δ0, lt_min hδ hδ0, fun x hx hd => ?_⟩
+  rw [← h x hx (lt_of_lt_of_le hd (min_le_right _ _))]
+  exact hb x hx (lt_of_lt_of_le hd (min_le_left _ _))
+
+/-- **The limit of a reciprocal**: `g → L ≠ 0` gives `1/g → 1/L`.
+    Near `a`, `|g| > |L|/2`, so `|1/g − 1/L| = |g − L|/(|g||L|) ≤ |g − L|·(|L|/2)⁻¹|L|⁻¹`. -/
+theorem lim_inv {X : Type} [DistSpace X F] {g : X → F} {a : X} {L : F}
+    (hg : TendsTo g a L) (hL : L ≠ 0) :
+    TendsTo (fun x => inv (g x)) a (inv L) := by
+  unfold TendsTo at hg
+  unfold TendsTo
+  intro ε hε
+  have hA : 0 < abs L := abs_pos_of_ne hL
+  have hH : 0 < half (abs L) := half_pos hA
+  obtain ⟨δ1, hδ1, h1⟩ := hg (half (abs L)) hH
+  obtain ⟨δ2, hδ2, h2⟩ := hg (ε * abs L * half (abs L)) (mul_pos (mul_pos hε hA) hH)
+  refine ⟨min δ1 δ2, lt_min hδ1 hδ2, fun x hx hd => ?_⟩
+  have e1 := h1 x hx (lt_of_lt_of_le hd (min_le_left _ _))
+  have e2 := h2 x hx (lt_of_lt_of_le hd (min_le_right _ _))
+  -- `|g x| > |L|/2`
+  have hgx : half (abs L) < abs (g x) := by
+    have t := abs_triangle (L - g x) (g x)
+    rw [Ring.sub_add_cancel, abs_sub_comm] at t
+    have := half_add (abs L)
+    linarith
+  have hgpos : 0 < abs (g x) := lt_trans hH hgx
+  have hgne : g x ≠ 0 := by
+    intro h0
+    rw [h0, abs_zero] at hgpos
+    exact lt_irrefl _ hgpos
+  show abs (inv (g x) - inv L) < ε
+  rw [inv_sub_inv hgne hL, abs_mul, abs_neg, abs_mul, abs_inv hgne, abs_inv hL]
+  have hle : inv (abs (g x)) ≤ inv (half (abs L)) := inv_le_inv hH (le_of_lt hgx)
+  have hK : 0 < inv (half (abs L)) * inv (abs L) := mul_pos (inv_pos hH) (inv_pos hA)
+  have s1 : abs (g x - L) * (inv (abs (g x)) * inv (abs L))
+      ≤ abs (g x - L) * (inv (half (abs L)) * inv (abs L)) :=
+    mul_le_mul_left (mul_le_mul_right hle (le_of_lt (inv_pos hA))) _ (abs_nonneg _)
+  have s2 : abs (g x - L) * (inv (half (abs L)) * inv (abs L))
+      < ε * abs L * half (abs L) * (inv (half (abs L)) * inv (abs L)) :=
+    mul_lt_mul_right e2 hK
+  have s3 : ε * abs L * half (abs L) * (inv (half (abs L)) * inv (abs L)) = ε := by
+    have e : ε * abs L * half (abs L) * (inv (half (abs L)) * inv (abs L))
+        = ε * (abs L * inv (abs L)) * (half (abs L) * inv (half (abs L))) := by ring
+    rw [e, Field.mul_inv_cancel _ (Ne.symm hA.right), Field.mul_inv_cancel _ (Ne.symm hH.right),
+      mul_one, mul_one]
+  rw [← s3]
+  exact lt_of_le_of_lt s1 s2
+
+/-- If `L < M`, then `f` cannot tend to both `L` and `M` (`a` not isolated). -/
+theorem lim_lt_lim_false_of {X : Type} [DistSpace X F] {f : X → F} {a : X} {L M : F}
+    (ha : NotIsolated F a) (hLM : L < M) (hL : TendsTo f a L) (hM : TendsTo f a M) : False := by
+  unfold NotIsolated at ha
+  unfold TendsTo at hL
+  unfold TendsTo at hM
+  have e := half_add (M - L)
+  obtain ⟨δ1, hδ1, h1⟩ := hL _ (half_pos (sub_pos hLM))
+  obtain ⟨δ2, hδ2, h2⟩ := hM _ (half_pos (sub_pos hLM))
+  obtain ⟨x, hxne, hxd⟩ := ha (min δ1 δ2) (lt_min hδ1 hδ2)
+  have a1 := abs_lt_mp (h1 x hxne (lt_of_lt_of_le hxd (min_le_left δ1 δ2)))
+  have a2 := abs_lt_mp (h2 x hxne (lt_of_lt_of_le hxd (min_le_right δ1 δ2)))
+  linarith
+
+/-- The one-dimensional version (an ordered field has no isolated points). -/
+theorem lim_lt_lim_false {f : F → F} {a L M : F}
+    (hLM : L < M) (hL : TendsTo f a L) (hM : TendsTo f a M) : False :=
+  lim_lt_lim_false_of (notIsolated_self a) hLM hL hM
+
+/-- **Limits are unique** (`a` not isolated). -/
+theorem lim_unique_of {X : Type} [DistSpace X F] {f : X → F} {a : X} {L M : F}
+    (ha : NotIsolated F a) (hL : TendsTo f a L) (hM : TendsTo f a M) : L = M := by
+  apply Classical.byContradiction
+  intro hne
+  cases le_total L M with
+  | inl hle => exact lim_lt_lim_false_of ha ⟨hle, hne⟩ hL hM
+  | inr hle => exact lim_lt_lim_false_of ha ⟨hle, Ne.symm hne⟩ hM hL
+
+/-- Limits are unique (one-dimensional). -/
+theorem lim_unique {f : F → F} {a L M : F}
+    (hL : TendsTo f a L) (hM : TendsTo f a M) : L = M :=
+  lim_unique_of (notIsolated_self a) hL hM
+
+/-- **Squeeze theorem**: `f ≤ g ≤ h` (away from `a`), `f → L` and `h → L` give `g → L`. -/
+theorem tendsTo_squeeze {X : Type} [DistSpace X F] {f g h : X → F} {a : X} {L : F}
+    (hfg : ∀ x, x ≠ a → f x ≤ g x) (hgh : ∀ x, x ≠ a → g x ≤ h x)
+    (hf : TendsTo f a L) (hh : TendsTo h a L) : TendsTo g a L := by
+  unfold TendsTo at hf
+  unfold TendsTo at hh
+  unfold TendsTo
+  intro ε hε
+  obtain ⟨δ1, hδ1, h1⟩ := hf ε hε
+  obtain ⟨δ2, hδ2, h2⟩ := hh ε hε
+  refine ⟨min δ1 δ2, lt_min hδ1 hδ2, fun x hx hd => ?_⟩
+  have hlo := lt_of_abs_sub_lt_lo (h1 x hx (lt_of_lt_of_le hd (min_le_left _ _)))
+  have hhi := lt_of_abs_sub_lt_hi (h2 x hx (lt_of_lt_of_le hd (min_le_right _ _)))
+  exact abs_sub_lt_of_lt (lt_of_lt_of_le hlo (hfg x hx)) (lt_of_le_of_lt (hgh x hx) hhi)
+
+/-! ### Derivatives -/
+
+/-- `f` has derivative `f'` at `a` (the ε-δ limit of the difference quotient). -/
+def HasDerivAt (f : F → F) (a f' : F) : Prop :=
+  TendsTo (fun x => (f x - f a) / (x - a)) a f'
+
+/-- The value of a derivative may be rewritten to an equal expression. -/
+theorem deriv_eq_of {f : F → F} {a d d' : F} (h : HasDerivAt f a d) (e : d = d') :
+    HasDerivAt f a d' := by
+  rw [← e]
+  exact h
+
+/-- A constant function has derivative zero. -/
+theorem deriv_const (c a : F) : HasDerivAt (fun _ => c) a 0 := by
+  unfold HasDerivAt
+  refine tendsTo_congr (f := fun _ => (0 : F)) ?_ (lim_const 0 a)
+  intro x _
+  show (0 : F) = (c - c) / (x - a)
+  rw [Ring.sub_self, Field.div_eq_mul_inv, Ring.zero_mul]
+
+/-- The identity function has derivative one. -/
+theorem deriv_id (a : F) : HasDerivAt (fun x => x) a 1 := by
+  unfold HasDerivAt
+  refine tendsTo_congr (f := fun _ => (1 : F)) ?_ (lim_const 1 a)
+  intro x hx
+  show (1 : F) = (x - a) / (x - a)
+  exact (Field.div_self (x - a) (fun h => hx (Ring.sub_eq_zero h))).symm
+
+/-- Derivatives are closed under addition. -/
+theorem deriv_add {f g : F → F} {a f' g' : F}
+    (hf : HasDerivAt f a f') (hg : HasDerivAt g a g') :
+    HasDerivAt (fun x => f x + g x) a (f' + g') := by
+  unfold HasDerivAt at hf
+  unfold HasDerivAt at hg
+  unfold HasDerivAt
+  refine tendsTo_congr
+    (f := fun x => (f x - f a) / (x - a) + (g x - g a) / (x - a)) ?_
+    (lim_add hf hg)
+  intro x _
+  show (f x - f a) / (x - a) + (g x - g a) / (x - a) = (f x + g x - (f a + g a)) / (x - a)
+  rw [Field.div_eq_mul_inv, Field.div_eq_mul_inv, Field.div_eq_mul_inv]
+  ring
+
+/-- Differentiable implies continuous (as a limit). -/
+theorem deriv_continuous {f : F → F} {a f' : F} (hf : HasDerivAt f a f') :
+    TendsTo f a (f a) := by
+  unfold HasDerivAt at hf
+  have hlin : TendsTo
+      (fun x => f a + ((f x - f a) / (x - a)) * (x - a)) a
+      (f a + f' * 0) :=
+    lim_add (lim_const (f a) a) (lim_mul hf (lim_sub_id a))
+  have hval : f a + f' * 0 = f a := by rw [Ring.mul_zero, Ring.add_zero]
+  rw [hval] at hlin
+  refine tendsTo_congr
+    (f := fun x => f a + ((f x - f a) / (x - a)) * (x - a)) ?_ hlin
+  intro x hx
+  show f a + ((f x - f a) / (x - a)) * (x - a) = f x
+  have hxa : x - a ≠ 0 := fun h => hx (Ring.sub_eq_zero h)
+  rw [div_mul_cancel (f x - f a) (x - a) hxa]
+  rw [Ring.add_comm (f a) (f x - f a), Ring.sub_add_cancel]
+
+/-- The product rule. -/
+theorem deriv_mul {f g : F → F} {a f' g' : F}
+    (hf : HasDerivAt f a f') (hg : HasDerivAt g a g') :
+    HasDerivAt (fun x => f x * g x) a (f' * g a + f a * g') := by
+  have hgc := deriv_continuous hg
+  unfold HasDerivAt at hf
+  unfold HasDerivAt at hg
+  unfold HasDerivAt
+  have h1 : TendsTo (fun x => (f x - f a) / (x - a) * g x) a (f' * g a) :=
+    lim_mul hf hgc
+  have h2 : TendsTo (fun x => f a * ((g x - g a) / (x - a))) a (f a * g') :=
+    lim_mul (lim_const (f a) a) hg
+  have hsum := lim_add h1 h2
+  refine tendsTo_congr
+    (f := fun x => (f x - f a) / (x - a) * g x +
+      f a * ((g x - g a) / (x - a))) ?_ hsum
+  intro x _
+  show (f x - f a) / (x - a) * g x + f a * ((g x - g a) / (x - a))
+      = (f x * g x - f a * g a) / (x - a)
+  rw [Field.div_eq_mul_inv, Field.div_eq_mul_inv, Field.div_eq_mul_inv]
+  ring
+
+/-- Derivatives are closed under negation. -/
+theorem deriv_neg {f : F → F} {a f' : F} (hf : HasDerivAt f a f') :
+    HasDerivAt (fun x => -f x) a (-f') := by
+  unfold HasDerivAt at hf
+  unfold HasDerivAt
+  refine tendsTo_congr (f := fun x => -((f x - f a) / (x - a))) ?_
+    (lim_neg hf)
+  intro x _
+  show -((f x - f a) / (x - a)) = (-f x - -f a) / (x - a)
+  rw [Field.div_eq_mul_inv, Field.div_eq_mul_inv]
+  ring
+
+/-- Derivatives are closed under subtraction. -/
+theorem deriv_sub {f g : F → F} {a f' g' : F}
+    (hf : HasDerivAt f a f') (hg : HasDerivAt g a g') :
+    HasDerivAt (fun x => f x - g x) a (f' - g') :=
+  deriv_add hf (deriv_neg hg)
+
+/-- The constant multiple rule. -/
+theorem deriv_const_mul (c : F) {f : F → F} {a f' : F}
+    (hf : HasDerivAt f a f') :
+    HasDerivAt (fun x => c * f x) a (c * f') := by
+  apply deriv_eq_of (deriv_mul (deriv_const c a) hf)
+  show 0 * f a + c * f' = c * f'
+  rw [Ring.zero_mul, Ring.zero_add]
+
+/-- The slope function of `g` at `b` with value `g'` at `b` itself (the local `H` of the
+    original chain-rule proof). -/
+noncomputable def slopeFn (g : F → F) (b g' : F) (y : F) : F :=
+  if y = b then g' else (g y - g b) / (y - b)
+
+theorem slopeFn_eq (g : F → F) (b g' y : F) :
+    slopeFn g b g' y = (if y = b then g' else (g y - g b) / (y - b)) unfolding slopeFn := rfl
+
+theorem slopeFn_self (g : F → F) (b g' : F) : slopeFn g b g' b = g' := by
+  rw [slopeFn_eq, if_pos rfl]
+
+theorem slopeFn_ne (g : F → F) {b y : F} (g' : F) (h : y ≠ b) :
+    slopeFn g b g' y = (g y - g b) / (y - b) := by
+  rw [slopeFn_eq, if_neg h]
+
+/-- The chain rule: `(g ∘ f)' = g'(f a) · f'(a)`. -/
+theorem deriv_comp {f g : F → F} {a f' g' : F}
+    (hf : HasDerivAt f a f') (hg : HasDerivAt g (f a) g') :
+    HasDerivAt (fun x => g (f x)) a (g' * f') := by
+  have hfc := deriv_continuous hf
+  unfold HasDerivAt at hf
+  unfold HasDerivAt at hg
+  unfold HasDerivAt
+  have hH : TendsTo (slopeFn g (f a) g') (f a) g' := by
+    refine tendsTo_congr (f := fun y => (g y - g (f a)) / (y - f a)) ?_ hg
+    intro y hy
+    exact (slopeFn_ne g g' hy).symm
+  have hcomp : TendsTo (fun x => slopeFn g (f a) g' (f x)) a g' :=
+    tendsTo_comp hfc hH (slopeFn_self g (f a) g')
+  refine tendsTo_congr
+    (f := fun x => slopeFn g (f a) g' (f x) * ((f x - f a) / (x - a))) ?_
+    (lim_mul hcomp hf)
+  intro x hx
+  show slopeFn g (f a) g' (f x) * ((f x - f a) / (x - a)) =
+      (g (f x) - g (f a)) / (x - a)
+  cases em (f x = f a) with
+  | inl heq =>
+    rw [heq, slopeFn_self]
+    have h0 : (f a - f a) / (x - a) = 0 := by
+      rw [Ring.sub_self, Field.div_eq_mul_inv, Ring.zero_mul]
+    have h1 : (g (f a) - g (f a)) / (x - a) = 0 := by
+      rw [Ring.sub_self, Field.div_eq_mul_inv, Ring.zero_mul]
+    rw [h0, h1, Ring.mul_zero]
+  | inr hne =>
+    rw [slopeFn_ne g g' hne]
+    exact Field.div_mul_div_cancel (g (f x) - g (f a))
+      (f x - f a) (x - a) (fun h => hne (Ring.sub_eq_zero h))
+
+/-- **The derivative of a reciprocal**: `(1/f)' = −f'/f²` (`f(a) ≠ 0`). -/
+theorem deriv_inv {f : F → F} {a f' : F} (hf : HasDerivAt f a f') (ha : f a ≠ 0) :
+    HasDerivAt (fun x => inv (f x)) a (-f' * (inv (f a) * inv (f a))) := by
+  have hc : TendsTo f a (f a) := deriv_continuous hf
+  unfold HasDerivAt at hf
+  unfold HasDerivAt
+  -- near `a` the quotient equals `−[(f x − f a)/(x − a)] · (1/f x)(1/f a)`
+  have hq : TendsTo (fun x => -((f x - f a) / (x - a)) * (inv (f x) * inv (f a))) a
+      (-f' * (inv (f a) * inv (f a))) :=
+    lim_mul (lim_neg hf) (lim_mul (lim_inv hc ha) (lim_const _ a))
+  have hA : 0 < abs (f a) := abs_pos_of_ne ha
+  have hc' := hc
+  unfold TendsTo at hc'
+  obtain ⟨δ0, hδ0, h0⟩ := hc' (abs (f a)) hA
+  refine tendsTo_congr_near hδ0 (fun x hx hd => ?_) hq
+  have hfx : f x ≠ 0 := by
+    intro h
+    have t := h0 x hx hd
+    have e : abs (f x - f a) = abs (f a) := by
+      rw [h, Ring.sub_eq_add_neg, Ring.zero_add, abs_neg]
+    rw [e] at t
+    exact lt_irrefl _ t
+  show -((f x - f a) / (x - a)) * (inv (f x) * inv (f a)) = (inv (f x) - inv (f a)) / (x - a)
+  rw [inv_sub_inv hfx ha, Field.div_eq_mul_inv, Field.div_eq_mul_inv]
+  ring
+
+/-- **The quotient rule**: `(f/g)' = (f'g − fg')/g²` (`g(a) ≠ 0`). -/
+theorem deriv_div {f g : F → F} {a f' g' : F} (hf : HasDerivAt f a f') (hg : HasDerivAt g a g')
+    (ha : g a ≠ 0) :
+    HasDerivAt (fun x => f x / g x) a ((f' * g a - f a * g') * (inv (g a) * inv (g a))) := by
+  refine deriv_eq_of (deriv_mul hf (deriv_inv hg ha)) ?_
+  show f' * inv (g a) + f a * (-g' * (inv (g a) * inv (g a)))
+      = (f' * g a - f a * g') * (inv (g a) * inv (g a))
+  have e : (f' * g a - f a * g') * (inv (g a) * inv (g a))
+      = f' * (g a * inv (g a)) * inv (g a) + f a * (-g' * (inv (g a) * inv (g a))) := by ring
+  rw [e, Field.mul_inv_cancel _ ha, Ring.mul_one]
+
+/-- **Fermat's lemma**: at an interior local maximum where `f` is differentiable, the derivative
+    is zero. -/
+theorem fermat {f : F → F} {c f' : F}
+    (hmax : ∃ δ : F, 0 < δ ∧ ∀ y, abs (y - c) < δ → f y ≤ f c)
+    (hf : HasDerivAt f c f') : f' = 0 := by
+  apply Classical.byContradiction
+  intro hne
+  unfold HasDerivAt TendsTo at hf
+  obtain ⟨δ2, hδ2, hmax⟩ := hmax
+  -- near `c` the quotient has the sign of `f'` (take `ε = |f'|`); at `x = c ± δ/2` on the
+  -- side of `f'` this gives `f x > f c`
+  obtain ⟨δ1, hδ1, h1⟩ := hf (abs f') (abs_pos_of_ne hne)
+  have hδ : 0 < min δ1 δ2 := lt_min hδ1 hδ2
+  have p1 := half_pos hδ
+  have p2 := half_lt_self hδ
+  have p3 := min_le_left δ1 δ2
+  have p4 := min_le_right δ1 δ2
+  have key : ∀ x, abs (x - c) < min δ1 δ2 → 0 < (f x - f c) / (x - c) * (x - c) → False := by
+    intro x hx hpos
+    have hxc : x - c ≠ 0 := by
+      intro h
+      rw [h, Ring.mul_zero] at hpos
+      exact lt_irrefl _ hpos
+    rw [div_mul_cancel _ _ hxc] at hpos
+    have hm := hmax x (lt_of_lt_of_le hx p4)
+    linarith
+  cases le_total f' 0 with
+  | inl hneg =>
+    have hlt : f' < 0 := ⟨hneg, hne⟩
+    have hd : abs (c - half (min δ1 δ2) - c) < δ1 := by
+      apply abs_lt_mpr
+      · linarith
+      · linarith
+    have hx : c - half (min δ1 δ2) ≠ c := by
+      intro e
+      linarith
+    have hq := abs_lt_mp (h1 _ hx hd)
+    rw [abs_of_nonpos hneg] at hq
+    have hq1 : (f (c - half (min δ1 δ2)) - f c) / (c - half (min δ1 δ2) - c) < 0 := by linarith
+    have hq2 : c - half (min δ1 δ2) - c < 0 := by linarith
+    have hm : abs (c - half (min δ1 δ2) - c) < min δ1 δ2 := by
+      apply abs_lt_mpr
+      · linarith
+      · linarith
+    exact key (c - half (min δ1 δ2)) hm (mul_pos_of_neg hq1 hq2)
+  | inr hpos =>
+    have hlt : 0 < f' := ⟨hpos, Ne.symm hne⟩
+    have hd : abs (c + half (min δ1 δ2) - c) < δ1 := by
+      apply abs_lt_mpr
+      · linarith
+      · linarith
+    have hx : c + half (min δ1 δ2) ≠ c := by
+      intro e
+      linarith
+    have hq := abs_lt_mp (h1 _ hx hd)
+    rw [abs_of_nonneg hpos] at hq
+    have hq1 : 0 < (f (c + half (min δ1 δ2)) - f c) / (c + half (min δ1 δ2) - c) := by linarith
+    have hq2 : 0 < c + half (min δ1 δ2) - c := by linarith
+    have hm : abs (c + half (min δ1 δ2) - c) < min δ1 δ2 := by
+      apply abs_lt_mpr
+      · linarith
+      · linarith
+    exact key (c + half (min δ1 δ2)) hm (mul_pos hq1 hq2)
+
+/-- A global upper bound at an interior point is a local upper bound. -/
+theorem local_max_of_global {f : F → F} {a b c M : F}
+    (hac : a < c) (hcb : c < b)
+    (hM : ∀ y, a ≤ y → y ≤ b → f y ≤ M) (hcM : f c = M) :
+    ∃ δ : F, 0 < δ ∧ ∀ y, abs (y - c) < δ → f y ≤ f c := by
+  refine ⟨min (c - a) (b - c), lt_min (sub_pos hac) (sub_pos hcb), fun y hy => ?_⟩
+  have m1 := min_le_left (c - a) (b - c)
+  have m2 := min_le_right (c - a) (b - c)
+  have hy' := abs_lt_mp hy
+  rw [hcM]
+  apply hM y
+  · linarith
+  · linarith
+
+/-! ### Continuity -/
+
+/-- `f` is continuous at `a`. -/
+def ContinuousAt {X : Type} [DistSpace X F] (f : X → F) (a : X) : Prop :=
+  TendsTo f a (f a)
+
+/-- `f` is continuous on the closed interval `[a, b]`. -/
+def ContinuousOn (f : F → F) (a b : F) : Prop :=
+  ∀ x, a ≤ x → x ≤ b → ContinuousAt f x
+
+/-- A constant function is continuous. -/
+theorem continuousAt_const {X : Type} [DistSpace X F] (c : F) (a : X) :
+    ContinuousAt (fun _ : X => c) a unfolding ContinuousAt :=
+  lim_const c a
+
+/-- The identity function is continuous. -/
+theorem continuousAt_id (a : F) : ContinuousAt (fun x : F => x) a unfolding ContinuousAt :=
+  lim_id a
+
+/-- Continuity is closed under addition. -/
+theorem continuousAt_add {X : Type} [DistSpace X F] {f g : X → F} {a : X}
+    (hf : ContinuousAt f a) (hg : ContinuousAt g a) :
+    ContinuousAt (fun x => f x + g x) a unfolding ContinuousAt :=
+  lim_add hf hg
+
+/-- Continuity is closed under negation. -/
+theorem continuousAt_neg {X : Type} [DistSpace X F] {f : X → F} {a : X} (hf : ContinuousAt f a) :
+    ContinuousAt (fun x => -f x) a unfolding ContinuousAt :=
+  lim_neg hf
+
+/-- Continuity is closed under subtraction. -/
+theorem continuousAt_sub {X : Type} [DistSpace X F] {f g : X → F} {a : X}
+    (hf : ContinuousAt f a) (hg : ContinuousAt g a) :
+    ContinuousAt (fun x => f x - g x) a unfolding ContinuousAt :=
+  lim_sub hf hg
+
+/-- Continuity is closed under multiplication. -/
+theorem continuousAt_mul {X : Type} [DistSpace X F] {f g : X → F} {a : X}
+    (hf : ContinuousAt f a) (hg : ContinuousAt g a) :
+    ContinuousAt (fun x => f x * g x) a unfolding ContinuousAt :=
+  lim_mul hf hg
+
+/-- A constant multiple of a continuous function is continuous. -/
+theorem continuousAt_const_mul {X : Type} [DistSpace X F] (c : F) {f : X → F} {a : X}
+    (hf : ContinuousAt f a) :
+    ContinuousAt (fun x => c * f x) a unfolding ContinuousAt :=
+  lim_mul (lim_const c a) hf
+
+/-- A composition of continuous functions is continuous. -/
+theorem continuousAt_comp {X : Type} [DistSpace X F] {f : X → F} {g : F → F} {a : X}
+    (hf : ContinuousAt f a) (hg : ContinuousAt g (f a)) :
+    ContinuousAt (fun x => g (f x)) a unfolding ContinuousAt :=
+  tendsTo_comp hf hg rfl
+
+/-- A local upper bound at a point of continuity. -/
+theorem continuousAt_local_bound {X : Type} [DistSpace X F] {f : X → F} {x : X}
+    (hx : ContinuousAt f x) :
+    ∃ δ : F, 0 < δ ∧ ∃ M : F, ∀ y, dist y x < δ → f y ≤ M := by
+  unfold ContinuousAt TendsTo at hx
+  obtain ⟨δ, hδ, h⟩ := hx 1 zero_lt_one
+  refine ⟨δ, hδ, abs (f x) + 1, fun y hy => ?_⟩
+  have hfx := le_abs_self (f x)
+  by_cases hyx : y = x
+  · rw [hyx]
+    linarith
+  · have a1 := abs_lt_mp (h y hyx hy)
+    linarith
+
+/-- **A local positive gap**: if `f x < M` and `f` is continuous at `x`, then near `x`, `f` is
+    bounded by a constant `C` strictly below `M`. -/
+theorem continuousAt_gap {X : Type} [DistSpace X F] {f : X → F} {x : X} {M : F}
+    (hx : ContinuousAt f x) (hxM : f x < M) :
+    ∃ δ : F, 0 < δ ∧ ∃ C : F, C < M ∧ ∀ y, dist y x < δ → f y ≤ C := by
+  unfold ContinuousAt TendsTo at hx
+  have hpos : 0 < M - f x := sub_pos hxM
+  obtain ⟨δ, hδ, h⟩ := hx (half (M - f x)) (half_pos hpos)
+  have p1 := half_pos hpos
+  have p2 := half_lt_self hpos
+  refine ⟨δ, hδ, f x + half (M - f x), ?_, fun y hy => ?_⟩
+  · linarith
+  · by_cases hyx : y = x
+    · rw [hyx]
+      linarith
+    · have a1 := abs_lt_mp (h y hyx hy)
+      linarith
+
+/-- Differentiable implies continuous. -/
+theorem continuousAt_of_deriv {f : F → F} {a f' : F}
+    (hf : HasDerivAt f a f') : ContinuousAt f a unfolding ContinuousAt :=
+  deriv_continuous hf
+
+/-- **The derivative of an inverse function** (local version): if near `f a` we have
+    `f (g y) = y`, and `g (f a) = a`, `g` is continuous at `f a` and `f'(a) ≠ 0`, then
+    `g'(f a) = 1/f'(a)`. The quotient `(g y − a)/(y − f a)` is the reciprocal of `f`'s quotient
+    at `g y`; `f (g y) = y` gives `y ≠ f a ⇒ g y ≠ a`, so no injectivity is needed. It only has
+    to hold near `f a` (`log`, say, is only defined on positive numbers). -/
+theorem deriv_inverse_local {f g : F → F} {a f' r : F} (hf : HasDerivAt f a f') (hf' : f' ≠ 0)
+    (hr : 0 < r) (hfg : ∀ y, abs (y - f a) < r → f (g y) = y) (hga : g (f a) = a)
+    (hgc : ContinuousAt g (f a)) : HasDerivAt g (f a) (inv f') := by
+  unfold HasDerivAt at hf
+  unfold HasDerivAt
+  unfold ContinuousAt at hgc
+  have hne : ∀ y, y ≠ f a → abs (y - f a) < r → g y ≠ a := by
+    intro y hy hyr h
+    apply hy
+    rw [← hfg y hyr, h]
+  -- `f`'s quotient at `g y` tends to `f'` as `y → f a`
+  have hcomp : TendsTo (fun y => (f (g y) - f a) / (g y - a)) (f a) f' := by
+    unfold TendsTo at hf
+    unfold TendsTo at hgc
+    unfold TendsTo
+    intro ε hε
+    obtain ⟨δ, hδ, hb⟩ := hf ε hε
+    obtain ⟨η, hη, hc⟩ := hgc δ hδ
+    refine ⟨min η r, lt_min hη hr, fun y hy hd => ?_⟩
+    have h1 : abs (g y - a) < δ := by
+      have t := hc y hy (lt_of_lt_of_le hd (min_le_left _ _))
+      rw [hga] at t
+      exact t
+    exact hb (g y) (hne y hy (lt_of_lt_of_le hd (min_le_right _ _))) h1
+  refine tendsTo_congr_near hr (fun y hy hyr => ?_) (lim_inv hcomp hf')
+  have hd1 : g y - a ≠ 0 := fun h => hne y hy hyr (Ring.sub_eq_zero h)
+  have hd2 : f (g y) - f a ≠ 0 := by
+    intro h
+    apply hy
+    rw [← hfg y hyr]
+    exact Ring.sub_eq_zero h
+  show Field.inv ((f (g y) - f a) / (g y - a)) = (g y - g (f a)) / (y - f a)
+  rw [hga, ← Field.div_eq_inv_div hd1 hd2, hfg y hyr]
+
+/-- **The derivative of an inverse function**: if `g` is a right inverse of `f`
+    (`f (g y) = y`), `g (f a) = a`, `g` is continuous at `f a` and `f'(a) ≠ 0`, then
+    `g'(f a) = 1/f'(a)`. -/
+theorem deriv_inverse {f g : F → F} {a f' : F} (hf : HasDerivAt f a f') (hf' : f' ≠ 0)
+    (hfg : ∀ y, f (g y) = y) (hga : g (f a) = a) (hgc : ContinuousAt g (f a)) :
+    HasDerivAt g (f a) (inv f') :=
+  deriv_inverse_local hf hf' zero_lt_one (fun y _ => hfg y) hga hgc
+
+end LinearOrderedField
+
+end Leemath

@@ -1,0 +1,62 @@
+/-! # Leemath.UniformLimit
+
+**A uniform limit of continuous functions is continuous** (the ε/3 argument). No axioms beyond
+the classical ones; it depends on `Leemath.Limits` and uses only an ordered field. Ported from
+lean-minilib's `Minilib/UniformLimit.lean`.
+
+- `UnifConv Fn f`: `∀ ε > 0, ∃ N, ∀ n ≥ N, ∀ y, |Fₙ y − f y| < ε`.
+- **`continuousAt_of_unif`**: if every `Fₙ` is continuous at `x`, so is `f`:
+  `|f y − f x| ≤ |f y − F_N y| + |F_N y − F_N x| + |F_N x − f x| < 3·(ε/3)`.
+- `continuousOn_of_unif`: the interval version.
+
+Lee differences: `UnifConv` and `ContinuousAt` are opaque, so the proofs `unfold` them; the
+original's `grind` steps are `linarith` with explicit `abs` bounds.
+-/
+import Leemath.Limits
+
+namespace Leemath
+
+namespace LinearOrderedField
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Classical
+
+variable {F : Type} [LinearOrderedField F]
+
+/-- `Fₙ → f` uniformly (on the whole domain). -/
+def UnifConv (Fn : Nat → F → F) (f : F → F) : Prop :=
+  ∀ ε : F, 0 < ε → ∃ N : Nat, ∀ n, N ≤ n → ∀ y, abs (Fn n y - f y) < ε
+
+/-- **A uniform limit is continuous at `x`** if every `Fₙ` is. -/
+theorem continuousAt_of_unif {Fn : Nat → F → F} {f : F → F} {x : F} (hU : UnifConv Fn f)
+    (hc : ∀ n, ContinuousAt (Fn n) x) : ContinuousAt f x := by
+  unfold UnifConv at hU
+  unfold ContinuousAt TendsTo
+  intro ε hε
+  have h3 : (0 : F) < 1 + 1 + 1 := by linarith
+  have i3 : (1 + 1 + 1) * inv (1 + 1 + 1 : F) = 1 := Field.mul_inv_cancel _ (fun e => h3.2 e.symm)
+  have he0 : 0 < ε * inv (1 + 1 + 1) := mul_pos hε (inv_pos h3)
+  have h3e : ε * inv (1 + 1 + 1) + ε * inv (1 + 1 + 1) + ε * inv (1 + 1 + 1) = ε := by
+    have e : ε * inv (1 + 1 + 1) + ε * inv (1 + 1 + 1) + ε * inv (1 + 1 + 1)
+        = ε * ((1 + 1 + 1) * inv (1 + 1 + 1 : F)) := by ring
+    rw [e, i3, Ring.mul_one]
+  obtain ⟨N, hN⟩ := hU _ he0
+  have hcN := hc N
+  unfold ContinuousAt TendsTo at hcN
+  obtain ⟨δ, hδ, hcont⟩ := hcN _ he0
+  refine ⟨δ, hδ, fun y hy hd => ?_⟩
+  have a1 := abs_lt_mp (hN N (Nat.le_refl N) y)
+  have a2 := abs_lt_mp (hcont y hy hd)
+  have a3 := abs_lt_mp (hN N (Nat.le_refl N) x)
+  apply abs_lt_mpr
+  · linarith
+  · linarith
+
+/-- The interval version: if every `Fₙ` is continuous on `[a, b]`, so is `f`. -/
+theorem continuousOn_of_unif {Fn : Nat → F → F} {f : F → F} {a b : F} (hU : UnifConv Fn f)
+    (hc : ∀ n, ContinuousOn (Fn n) a b) : ContinuousOn f a b
+    unfolding ContinuousOn :=
+  fun x h1 h2 => continuousAt_of_unif hU (fun n => hc n x h1 h2)
+
+end LinearOrderedField
+
+end Leemath
