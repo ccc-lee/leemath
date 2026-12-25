@@ -87,6 +87,8 @@ instance: "an abbrev may not list `unfolding`" (`doc/repro/r5a_decide_in_instanc
 **Workaround.** Prove the field as a separate theorem and eta-expand it in the instance
 (`zero_ne_one := fun h => int_zero_ne_one h`), see `Leemath.NumberTheory.intCommRing`.
 
+Another workaround: `by show (0 : Rat) ≠ 1; exact …` (used in `tests/order.lee`).
+
 **Status.** requested 2026-12-25.
 
 ## 6. `linarith` over `Int` fails on an equation with `Nat` casts

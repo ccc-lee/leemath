@@ -34,6 +34,7 @@ import Leemath.QuotRing
 import Leemath.SetTheory
 import Leemath.SigmaAlgebra
 import Leemath.Zorn
+import Leemath.Order
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

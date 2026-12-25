@@ -1,0 +1,79 @@
+import Leemath.Order
+import Std.Rat
+import Std.OrderedField
+
+open Leemath Leemath.LinearOrderedField
+
+/-! ## `Rat` is a `Leemath.LinearOrderedField` -/
+
+namespace OrderTest
+
+theorem rat_zero_ne_one : (0 : Rat) ≠ 1 := by decide
+
+theorem rat_zero_le_one : (0 : Rat) ≤ 1 := by decide
+
+theorem rat_mul_le_mul_left {a b : Rat} (h : a ≤ b) (c : Rat) (hc : 0 ≤ c) : c * a ≤ c * b := by
+  have h1 : 0 ≤ b - a := by linarith
+  have h2 : 0 ≤ c * (b - a) := Rat.mul_nonneg hc h1
+  have e : c * (b - a) = c * b - c * a := by ring
+  rw [e] at h2
+  linarith
+
+theorem rat_le_total (a b : Rat) : a ≤ b ∨ b ≤ a := by
+  cases Rat.ordf_lt_or_le a b with
+  | inl h => exact Or.inl (Rat.le_of_lt h)
+  | inr h => exact Or.inr h
+
+instance ratLOF : LinearOrderedField Rat where
+  zero := 0
+  one := 1
+  add := fun a b => a + b
+  mul := fun a b => a * b
+  neg := fun a => -a
+  le := fun a b => a ≤ b
+  inv := fun a => a⁻¹
+  add_assoc := fun a b c => by ring
+  add_comm := fun a b => by ring
+  add_zero := fun a => by ring
+  add_left_neg := fun a => by ring
+  mul_assoc := fun a b c => by ring
+  one_mul := fun a => by ring
+  mul_one := fun a => by ring
+  left_distrib := fun a b c => by ring
+  right_distrib := fun a b c => by ring
+  zero_ne_one := by
+    show (0 : Rat) ≠ 1
+    exact rat_zero_ne_one
+  mul_comm := fun a b => by ring
+  mul_inv_cancel := fun a h => Rat.mul_inv_cancel a h
+  le_refl := fun a => Rat.le_refl
+  le_trans := fun a b c h1 h2 => Rat.le_trans h1 h2
+  le_antisymm := fun a b h1 h2 => Rat.le_antisymm h1 h2
+  le_total := rat_le_total
+  add_le_add_left := fun h c => Rat.add_le_add_left.mpr h
+  mul_le_mul_left := fun h c hc => rat_mul_le_mul_left h c hc
+  zero_le_one := by
+    show (0 : Rat) ≤ 1
+    exact rat_zero_le_one
+
+end OrderTest
+
+-- generic lemmas instantiated at `Rat`
+example (a b : Rat) : abs (a + b) ≤ abs a + abs b := abs_triangle a b
+
+example (a : Rat) : (0 : Rat) ≤ a * a := sq_nonneg a
+
+example (e : Rat) : half e + half e = e := half_add e
+
+-- generic examples over any linear ordered field
+example {F : Type} [LinearOrderedField F] (a b : F) : abs (abs a - abs b) ≤ abs (a - b) :=
+  abs_abs_sub_le a b
+
+example {F : Type} [LinearOrderedField F] {a b : F} (ha : 0 < a) (hb : 0 < b) : 0 < a / b :=
+  div_pos ha hb
+
+example {F : Type} [LinearOrderedField F] (a b : F) : min a b ≤ max a b :=
+  le_trans _ _ _ (min_le_left a b) (le_max_left a b)
+
+example {F : Type} [LinearOrderedField F] {e : F} (h : 0 < e) : 0 < half e ∧ half e < e :=
+  ⟨half_pos h, half_lt_self h⟩
