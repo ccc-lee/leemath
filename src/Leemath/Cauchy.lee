@@ -1,0 +1,1048 @@
+/-! # Leemath.Cauchy
+
+**Cauchy's theorem** (McKay's proof). Counting uses classical decidability. Depends on
+`GroupAction` and `GroupOrder`.
+
+**Cauchy's theorem** (`FiniteGroup.cauchy`): if a prime `p` divides the order of a finite group
+`G`, then `G` has an element of order exactly `p`.
+
+McKay's proof: let `X = {(g₁, …, gₚ) | g₁⋯gₚ = 1}` be the `p`-tuples with product `1`. The
+cyclic group `Cₚ` acts on `X` by rotating a tuple.
+
+- `|X| = |G|^(p−1)`: the first `p − 1` entries are arbitrary and they fix the last one
+  (`count_tuples_prod`, `length_elemsT`). So `p ∣ |X|`.
+- Every orbit has size dividing `p` (orbit–stabilizer); `p` is prime, so each orbit has size
+  `1` or `p`.
+- The orbits of size `1` are exactly the constant tuples `(a, …, a)` with `aᵖ = 1`. Counting,
+  their number is `≡ |X| ≡ 0 (mod p)`, and the tuple of `1`s is one of them, so there are at least
+  `p ≥ 2`. Another one gives `a ≠ 1` with `aᵖ = 1`; the order of `a` divides `p` and is not `1`,
+  so it is `p`.
+
+Differences from lean-minilib: Lee has no `Fin`, `NeZero`, `List.flatMap`/`List.pmap` lemmas
+or subtypes with `Subtype.ext`, so `Cyc p` is `Leemath.Fin p` with a local class `NeZero`,
+`tuples` is built with `consEach`, the tuples of product `1` form the structure `Tuples G p`,
+and their enumeration `elemsT` is built with `pfilter`. Counting uses `FiniteGroup.card` in
+place of minilib's `count`.
+-/
+import Leemath.GroupAction
+import Leemath.GroupOrder
+import Leemath.ModArith
+
+namespace Leemath
+
+namespace Cauchy
+
+open Leemath.Group Leemath.Monoid Leemath.GroupHom Leemath.GroupAction Leemath.FiniteGroup
+open Classical
+
+/-! ## The cyclic group `Cₚ` and iteration -/
+
+/-- `n ≠ 0`, as a class (Lean core's `NeZero`, which Lee lacks). -/
+class NeZero (n : Nat) : Prop where
+  pos : 0 < n
+
+/-- The elements of the cyclic group `Cₚ` (a synonym of `Leemath.Fin p`; the operation is
+addition modulo `p`). -/
+abbrev Cyc (p : Nat) : Type := Leemath.Fin p
+
+instance cycMul (p : Nat) [NeZero p] : Mul (Cyc p) :=
+  ⟨fun a b => ⟨(a.val + b.val) % p, _root_.Nat.mod_lt _ p (NeZero.pos (n := p))⟩⟩
+
+theorem cyc_mul_val {p : Nat} [NeZero p] (a b : Cyc p) : (a * b).val = (a.val + b.val) % p :=
+  rfl
+
+theorem cyc_mul_assoc {p : Nat} [NeZero p] (a b c : Cyc p) : a * b * c = a * (b * c) := by
+  apply Fin.ext
+  rw [cyc_mul_val, cyc_mul_val, cyc_mul_val, cyc_mul_val]
+  have hp : 1 ≤ p := NeZero.pos (n := p)
+  rw [_root_.Nat.mod_add_mod _ _ p hp, _root_.Nat.add_comm a.val ((b.val + c.val) % p),
+    _root_.Nat.mod_add_mod _ _ p hp, _root_.Nat.add_assoc, _root_.Nat.add_comm (b.val + c.val)]
+
+theorem cyc_one_mul {p : Nat} [NeZero p] (a : Cyc p) :
+    (⟨0, NeZero.pos (n := p)⟩ : Cyc p) * a = a := by
+  apply Fin.ext
+  rw [cyc_mul_val]
+  show (0 + a.val) % p = a.val
+  rw [_root_.Nat.zero_add, _root_.Nat.mod_eq_of_lt _ _ a.isLt]
+
+theorem cyc_mul_one {p : Nat} [NeZero p] (a : Cyc p) :
+    a * (⟨0, NeZero.pos (n := p)⟩ : Cyc p) = a := by
+  apply Fin.ext
+  rw [cyc_mul_val]
+  show (a.val + 0) % p = a.val
+  rw [_root_.Nat.add_zero, _root_.Nat.mod_eq_of_lt _ _ a.isLt]
+
+/-- The inverse in `Cₚ`: `(p − a) % p`. -/
+def cycInv {p : Nat} [NeZero p] (a : Cyc p) : Cyc p :=
+  ⟨(p - a.val) % p, _root_.Nat.mod_lt _ p (NeZero.pos (n := p))⟩
+
+theorem cycInv_val {p : Nat} [NeZero p] (a : Cyc p) : (cycInv a).val = (p - a.val) % p
+    unfolding cycInv := rfl
+
+theorem cyc_mul_left_inv {p : Nat} [NeZero p] (a : Cyc p) :
+    cycInv a * a = (⟨0, NeZero.pos (n := p)⟩ : Cyc p) := by
+  apply Fin.ext
+  have hp : 1 ≤ p := NeZero.pos (n := p)
+  rw [cyc_mul_val, cycInv_val, _root_.Nat.mod_add_mod _ _ p hp]
+  have h : p - a.val + a.val = p := by
+    have := a.isLt
+    omega
+  rw [h, Nat.mod_self]
+
+instance cycGroup (p : Nat) [NeZero p] : Group (Cyc p) where
+  mul := fun a b => a * b
+  one := ⟨0, NeZero.pos (n := p)⟩
+  inv := fun a => cycInv a
+  mul_assoc := fun a b c => cyc_mul_assoc a b c
+  one_mul := fun a => cyc_one_mul a
+  mul_one := fun a => cyc_mul_one a
+  mul_left_inv := fun a => cyc_mul_left_inv a
+
+theorem cyc_one_val {p : Nat} [NeZero p] : (Monoid.one : Cyc p).val = 0 := rfl
+
+/-- `[⟨k − 1⟩, …, ⟨1⟩, ⟨0⟩]` in `Fin p` (for `k ≤ p`). -/
+def finUpTo (p : Nat) : (k : Nat) → k ≤ p → List (Leemath.Fin p)
+  | 0, _ => []
+  | k + 1, h => ⟨k, h⟩ :: finUpTo p k (by omega)
+
+theorem finUpTo_zero (p : Nat) (h : 0 ≤ p) : finUpTo p 0 h = [] unfolding finUpTo := rfl
+
+theorem finUpTo_succ (p k : Nat) (h : k + 1 ≤ p) :
+    finUpTo p (k + 1) h = ⟨k, h⟩ :: finUpTo p k (by omega) unfolding finUpTo := rfl
+
+theorem mem_finUpTo {p : Nat} (x : Leemath.Fin p) : (k : Nat) → (h : k ≤ p) →
+    (x ∈ finUpTo p k h ↔ x.val < k)
+  | 0, h => by
+    rw [finUpTo_zero]
+    constructor
+    · intro hx
+      exact absurd hx (List.not_mem_nil x)
+    · intro hx
+      omega
+  | k + 1, h => by
+    rw [finUpTo_succ]
+    have ih := mem_finUpTo x k (by omega)
+    constructor
+    · intro hx
+      cases List.mem_cons.mp hx with
+      | inl e =>
+        rw [e]
+        show k < k + 1
+        omega
+      | inr hm =>
+        have := ih.mp hm
+        omega
+    · intro hx
+      by_cases e : x.val = k
+      · have hxe : x = ⟨k, h⟩ := Fin.ext e
+        rw [hxe]
+        exact List.mem_cons_self _ _
+      · exact List.mem_cons_of_mem _ (ih.mpr (by omega))
+
+theorem nodup_finUpTo (p : Nat) : (k : Nat) → (h : k ≤ p) → ListPerm.Nodup (finUpTo p k h)
+  | 0, h => by
+    rw [finUpTo_zero]
+    exact ListPerm.nodup_nil
+  | k + 1, h => by
+    rw [finUpTo_succ]
+    apply ListPerm.nodup_cons.mpr
+    constructor
+    · intro hm
+      have := (mem_finUpTo ⟨k, h⟩ k (by omega)).mp hm
+      have hk : k < k := this
+      omega
+    · exact nodup_finUpTo p k (by omega)
+
+theorem length_finUpTo (p : Nat) : (k : Nat) → (h : k ≤ p) → (finUpTo p k h).length = k
+  | 0, h => by rw [finUpTo_zero, ListPerm.length_nil']
+  | k + 1, h => by rw [finUpTo_succ, ListPerm.length_cons', length_finUpTo p k (by omega)]
+
+/-- All of `Fin p` (Lean core's `List.finRange`). -/
+def finRange (p : Nat) : List (Leemath.Fin p) := finUpTo p p (_root_.Nat.le_refl p)
+
+theorem finRange_eq (p : Nat) : finRange p = finUpTo p p (_root_.Nat.le_refl p)
+    unfolding finRange := rfl
+
+theorem length_finRange (p : Nat) : (finRange p).length = p := by
+  rw [finRange_eq, length_finUpTo]
+
+/-- The enumeration of `Cₚ`: `p − 1, …, 1, 0`. (Stated with `IsEnumOf`, which needs no group
+instance; `FiniteGroup.IsEnum` unfolds to the same proposition.) -/
+theorem isEnum_cyc (p : Nat) : IsEnumOf (finRange p : List (Cyc p)) := by
+  rw [finRange_eq]
+  exact ⟨nodup_finUpTo p p _, fun x => (mem_finUpTo x p _).mpr x.isLt⟩
+
+/-- Iteration: `iter f n x = f (f (… (f x)))` (`n` times). -/
+def iter {α : Type} (f : α → α) : Nat → α → α
+  | 0, x => x
+  | n + 1, x => iter f n (f x)
+
+theorem iter_zero {α : Type} (f : α → α) (x : α) : iter f 0 x = x unfolding iter := rfl
+
+theorem iter_succ {α : Type} (f : α → α) (n : Nat) (x : α) :
+    iter f (n + 1) x = iter f n (f x) unfolding iter := rfl
+
+theorem iter_add {α : Type} (f : α → α) (m : Nat) :
+    ∀ (n : Nat) (x : α), iter f (m + n) x = iter f m (iter f n x) := by
+  intro n
+  induction n with
+  | zero =>
+    intro x
+    show iter f (m + 0) x = iter f m (iter f 0 x)
+    rw [_root_.Nat.add_zero, iter_zero]
+  | succ n ih =>
+    intro x
+    have h : m + (n + 1) = (m + n) + 1 := by omega
+    show iter f (m + (n + 1)) x = iter f m (iter f (n + 1) x)
+    rw [h, iter_succ, ih, iter_succ]
+
+/-- `iter f p = id` ⇒ `iter f (k % p) = iter f k`. -/
+theorem iter_mod {α : Type} {f : α → α} {p : Nat}
+    (hp : ∀ x, iter f p x = x) (k : Nat) (x : α) :
+    iter f (k % p) x = iter f k x := by
+  have aux : ∀ q r, iter f (p * q + r) x = iter f r x := by
+    intro q
+    induction q with
+    | zero =>
+      intro r
+      show iter f (p * 0 + r) x = iter f r x
+      rw [_root_.Nat.mul_zero, _root_.Nat.zero_add]
+    | succ q ih =>
+      intro r
+      have h : p * (q + 1) + r = p + (p * q + r) := by
+        rw [_root_.Nat.mul_succ]
+        omega
+      show iter f (p * (q + 1) + r) x = iter f r x
+      rw [h, iter_add, hp, ih]
+  have hk : k = p * (k / p) + k % p := (_root_.Nat.div_add_mod k p).symm
+  have e : iter f k x = iter f (p * (k / p) + k % p) x := by rw [← hk]
+  rw [e, aux]
+
+/-! ## Enumerating tuples and counting products -/
+
+section Lists
+
+variable {α : Type}
+
+/-- `[a :: t | a ∈ as, t ∈ ts]`, block by block (minilib writes it with `List.flatMap`). -/
+def consEach : List α → List (List α) → List (List α)
+  | [], _ => []
+  | a :: as, ts => ts.map (fun t => a :: t) ++ consEach as ts
+
+theorem consEach_nil (ts : List (List α)) : consEach [] ts = [] unfolding consEach := rfl
+
+theorem consEach_cons (a : α) (as : List α) (ts : List (List α)) :
+    consEach (a :: as) ts = ts.map (fun t => a :: t) ++ consEach as ts unfolding consEach := rfl
+
+theorem mem_consEach {a : α} {t : List α} : {as : List α} → {ts : List (List α)} →
+    a ∈ as → t ∈ ts → a :: t ∈ consEach as ts
+  | [], _, ha, _ => absurd ha (List.not_mem_nil a)
+  | b :: as, ts, ha, ht => by
+    rw [consEach_cons]
+    cases List.mem_cons.mp ha with
+    | inl e =>
+      rw [e]
+      exact List.mem_append_left _ (List.mem_map_of_mem ht)
+    | inr hm => exact List.mem_append_right _ (mem_consEach hm ht)
+
+theorem of_mem_consEach {l : List α} : {as : List α} → {ts : List (List α)} →
+    l ∈ consEach as ts → ∃ a t, a ∈ as ∧ t ∈ ts ∧ l = a :: t
+  | [], _, h => by
+    rw [consEach_nil] at h
+    exact absurd h (List.not_mem_nil l)
+  | b :: as, ts, h => by
+    rw [consEach_cons] at h
+    cases List.mem_append.mp h with
+    | inl hm =>
+      obtain ⟨t, ht, e⟩ := ListPerm.mem_map_inv hm
+      exact ⟨b, t, List.mem_cons_self b as, ht, e.symm⟩
+    | inr hm =>
+      obtain ⟨a, t, ha, ht, e⟩ := of_mem_consEach hm
+      exact ⟨a, t, List.mem_cons_of_mem b ha, ht, e⟩
+
+/-- Head with a default (for `cons_inj`). -/
+def hdD (d : α) : List α → α
+  | [] => d
+  | a :: _ => a
+
+/-- Tail (for `cons_inj`). -/
+def tlL : List α → List α
+  | [] => []
+  | _ :: t => t
+
+theorem hdD_cons (d a : α) (t : List α) : hdD d (a :: t) = a unfolding hdD := rfl
+
+theorem tlL_cons (a : α) (t : List α) : tlL (a :: t) = t unfolding tlL := rfl
+
+/-- `a :: s = b :: t` ⇒ `a = b ∧ s = t` (Lean's `List.cons.inj`). -/
+theorem cons_inj {a b : α} {s t : List α} (h : a :: s = b :: t) : a = b ∧ s = t := by
+  have h1 := congrArg (hdD a) h
+  have h2 := congrArg tlL h
+  rw [hdD_cons, hdD_cons] at h1
+  rw [tlL_cons, tlL_cons] at h2
+  exact ⟨h1, h2⟩
+
+theorem card_append (P : Set α) : (l m : List α) → card (l ++ m) P = card l P + card m P
+  | [], m => by rw [List.nil_append, card_nil, _root_.Nat.zero_add]
+  | a :: l, m => by
+    rw [List.cons_append, card_cons, card_cons, card_append P l m, _root_.Nat.add_assoc]
+
+theorem nodup_append_of {l m : List α} : ListPerm.Nodup l → ListPerm.Nodup m →
+    (∀ x, x ∈ l → x ∈ m → False) → ListPerm.Nodup (l ++ m) := by
+  induction l with
+  | nil =>
+    intro _ hm _
+    rw [List.nil_append]
+    exact hm
+  | cons a l ih =>
+    intro hl hm hdis
+    rw [List.cons_append]
+    obtain ⟨ha, hl'⟩ := ListPerm.nodup_cons.mp hl
+    apply ListPerm.nodup_cons.mpr
+    constructor
+    · intro hmem
+      cases List.mem_append.mp hmem with
+      | inl h => exact ha h
+      | inr h => exact hdis a (List.mem_cons_self a l) h
+    · exact ih hl' hm (fun x hx1 hx2 => hdis x (List.mem_cons_of_mem a hx1) hx2)
+
+end Lists
+
+variable {G : Type} [Group G]
+
+/-- The product of a list (left to right). -/
+def prodList : List G → G
+  | [] => Monoid.one
+  | a :: l => a * prodList l
+
+theorem prodList_nil : prodList ([] : List G) = Monoid.one unfolding prodList := rfl
+
+theorem prodList_cons (a : G) (l : List G) : prodList (a :: l) = a * prodList l
+    unfolding prodList := rfl
+
+/-- The product of a concatenation: `prod (l₁ ++ l₂) = prod l₁ · prod l₂`. -/
+theorem prodList_append : ∀ l₁ l₂ : List G,
+    prodList (l₁ ++ l₂) = prodList l₁ * prodList l₂ := by
+  intro l₁
+  induction l₁ with
+  | nil =>
+    intro l₂
+    rw [List.nil_append, prodList_nil, Monoid.one_mul]
+  | cons a l ih =>
+    intro l₂
+    rw [List.cons_append, prodList_cons, prodList_cons, ih, Monoid.mul_assoc]
+
+/-- Powers of one base commute with it: `a · aⁿ = aⁿ · a`. -/
+theorem npow_comm (a : G) : ∀ n, a * npow a n = npow a n * a := by
+  intro n
+  induction n with
+  | zero =>
+    rw [npow_zero, Monoid.one_eq, Monoid.mul_one, Monoid.one_mul]
+  | succ n ih =>
+    rw [npow_succ, ← Monoid.mul_assoc, ih]
+
+theorem replicate_zero {α : Type} (a : α) : List.replicate 0 a = [] unfolding List.replicate := rfl
+
+theorem replicate_succ {α : Type} (a : α) (n : Nat) :
+    List.replicate (n + 1) a = a :: List.replicate n a unfolding List.replicate := rfl
+
+theorem length_replicate {α : Type} (a : α) : (n : Nat) → (List.replicate n a).length = n
+  | 0 => by rw [replicate_zero, ListPerm.length_nil']
+  | n + 1 => by rw [replicate_succ, ListPerm.length_cons', length_replicate a n]
+
+/-- `prod (replicate n a) = aⁿ`. -/
+theorem prodList_replicate (a : G) : ∀ n, prodList (List.replicate n a) = npow a n := by
+  intro n
+  induction n with
+  | zero => rw [replicate_zero, prodList_nil, npow_zero, Monoid.one_eq]
+  | succ n ih =>
+    rw [replicate_succ, prodList_cons, ih, npow_succ]
+    exact npow_comm a n
+
+/-- The tuples of length `n` with entries from `elems`. -/
+def tuples {α : Type} (elems : List α) : Nat → List (List α)
+  | 0 => [[]]
+  | n + 1 => consEach elems (tuples elems n)
+
+theorem tuples_zero {α : Type} (elems : List α) : tuples elems 0 = [[]] unfolding tuples := rfl
+
+theorem tuples_succ {α : Type} (elems : List α) (n : Nat) :
+    tuples elems (n + 1) = consEach elems (tuples elems n) unfolding tuples := rfl
+
+theorem mem_tuples {α : Type} {elems : List α} (he : IsEnumOf elems) :
+    ∀ (n : Nat) (l : List α), l.length = n → l ∈ tuples elems n := by
+  intro n
+  induction n with
+  | zero =>
+    intro l hl
+    cases l with
+    | nil =>
+      rw [tuples_zero]
+      exact List.mem_cons_self _ _
+    | cons a t =>
+      rw [ListPerm.length_cons'] at hl
+      omega
+  | succ n ih =>
+    intro l hl
+    cases l with
+    | nil =>
+      rw [ListPerm.length_nil'] at hl
+      omega
+    | cons a t =>
+      rw [ListPerm.length_cons'] at hl
+      have ht : t.length = n := by omega
+      rw [tuples_succ]
+      exact mem_consEach (he.right a) (ih t ht)
+
+theorem length_of_mem_tuples {α : Type} {elems : List α} :
+    ∀ (n : Nat) {l : List α}, l ∈ tuples elems n → l.length = n := by
+  intro n
+  induction n with
+  | zero =>
+    intro l hl
+    rw [tuples_zero] at hl
+    cases List.mem_cons.mp hl with
+    | inl e => rw [e, ListPerm.length_nil']
+    | inr h => exact absurd h (List.not_mem_nil l)
+  | succ n ih =>
+    intro l hl
+    rw [tuples_succ] at hl
+    obtain ⟨a, t, _, ht, e⟩ := of_mem_consEach hl
+    rw [e, ListPerm.length_cons', ih ht]
+
+theorem nodup_consEach {α : Type} {ts : List (List α)} (hts : ListPerm.Nodup ts) :
+    {as : List α} → ListPerm.Nodup as → ListPerm.Nodup (consEach as ts)
+  | [], _ => by
+    rw [consEach_nil]
+    exact ListPerm.nodup_nil
+  | a :: as, has => by
+    obtain ⟨ha, has'⟩ := ListPerm.nodup_cons.mp has
+    rw [consEach_cons]
+    apply nodup_append_of
+    · apply ListPerm.nodup_map hts
+      intro x y _ _ h
+      exact (cons_inj h).right
+    · exact nodup_consEach hts has'
+    · intro x hx1 hx2
+      obtain ⟨t, _, e1⟩ := ListPerm.mem_map_inv hx1
+      obtain ⟨b, s, hb, _, e2⟩ := of_mem_consEach hx2
+      have e : a :: t = b :: s := e1.trans e2
+      have hab : a = b := (cons_inj e).left
+      rw [← hab] at hb
+      exact ha hb
+
+theorem nodup_tuples {α : Type} {elems : List α} (he : IsEnumOf elems) :
+    ∀ n, ListPerm.Nodup (tuples elems n) := by
+  intro n
+  induction n with
+  | zero =>
+    rw [tuples_zero]
+    apply ListPerm.nodup_cons.mpr
+    exact ⟨List.not_mem_nil _, ListPerm.nodup_nil⟩
+  | succ n ih =>
+    rw [tuples_succ]
+    exact nodup_consEach ih he.left
+
+/-- One block of `consEach`: the tuples `a :: t` with product `g` are the `t` with product
+`a⁻¹g`. -/
+theorem card_block (a g : G) (ts : List (List G)) :
+    card (ts.map (fun t => a :: t)) (fun l => prodList l = g)
+      = card ts (fun t => prodList t = inv a * g) := by
+  rw [card_map]
+  apply card_congr
+  intro t _
+  show prodList (a :: t) = g ↔ prodList t = inv a * g
+  rw [prodList_cons]
+  constructor
+  · intro h
+    rw [← h, ← Monoid.mul_assoc, mul_left_inv, Monoid.one_mul]
+  · intro h
+    rw [h, ← Monoid.mul_assoc, mul_right_inv, Monoid.one_mul]
+
+/-- **Counting products**: there are exactly `|G|ⁿ` tuples of length `n + 1` with product `g`
+(the first `n` entries are arbitrary and fix the last). -/
+theorem count_tuples_prod {elems : List G} (he : FiniteGroup.IsEnum elems) :
+    ∀ (n : Nat) (g : G),
+      card (tuples elems (n + 1)) (fun l => prodList l = g) = elems.length ^ n := by
+  intro n
+  induction n with
+  | zero =>
+    intro g
+    have aux : ∀ as : List G,
+        card (consEach as [[]]) (fun l => prodList l = g) = card as (fun a => g = a) := by
+      intro as
+      induction as with
+      | nil => rw [consEach_nil, card_nil, card_nil]
+      | cons a as ih =>
+        rw [consEach_cons, card_append, ih, card_cons, List.map_cons, List.map_nil, card_cons,
+          card_nil, _root_.Nat.add_zero]
+        have e : (prodList [a] = g) = (g = a) := by
+          rw [prodList_cons, prodList_nil, Monoid.mul_one]
+          apply propext
+          exact ⟨fun h => h.symm, fun h => h.symm⟩
+        rw [e]
+    rw [tuples_succ, tuples_zero, aux, card_singleton he g, Nat.pow_zero]
+  | succ n ih =>
+    intro g
+    have aux : ∀ as : List G,
+        card (consEach as (tuples elems (n + 1))) (fun l => prodList l = g)
+          = as.length * elems.length ^ n := by
+      intro as
+      induction as with
+      | nil => rw [consEach_nil, card_nil, ListPerm.length_nil', _root_.Nat.zero_mul]
+      | cons a as ih2 =>
+        rw [consEach_cons, card_append, ih2, card_block, ih, ListPerm.length_cons',
+          _root_.Nat.succ_mul]
+        omega
+    show card (tuples elems (n + 1 + 1)) (fun l => prodList l = g) = elems.length ^ (n + 1)
+    rw [tuples_succ, aux, Nat.pow_succ, _root_.Nat.mul_comm]
+
+/-! ## Rotation and the set `X` of tuples -/
+
+section Rot
+
+variable {α : Type}
+
+/-- Rotation: the first entry moves to the end. -/
+def rot : List α → List α
+  | [] => []
+  | a :: t => t ++ [a]
+
+theorem rot_nil : rot ([] : List α) = [] unfolding rot := rfl
+
+theorem rot_cons (a : α) (t : List α) : rot (a :: t) = t ++ [a] unfolding rot := rfl
+
+theorem rot_length (l : List α) : (rot l).length = l.length := by
+  cases l with
+  | nil => rw [rot_nil]
+  | cons a t =>
+    rw [rot_cons, List.length_append, ListPerm.length_cons', ListPerm.length_cons',
+      ListPerm.length_nil']
+
+/-- Rotating `l.length` times gives `l` back. -/
+theorem iter_rot_length (l : List α) : iter rot l.length l = l := by
+  have aux : ∀ (l m : List α), iter rot l.length (l ++ m) = m ++ l := by
+    intro l
+    induction l with
+    | nil =>
+      intro m
+      rw [ListPerm.length_nil', iter_zero, List.nil_append, List.append_nil]
+    | cons a t ih =>
+      intro m
+      rw [ListPerm.length_cons', iter_succ, List.cons_append, rot_cons, List.append_assoc, ih,
+        List.append_assoc, List.cons_append, List.nil_append]
+  have h := aux l []
+  rw [List.append_nil, List.nil_append] at h
+  exact h
+
+/-- `t ++ [a] = a :: t` ⇒ every entry of `t` is `a`. -/
+theorem eq_replicate_of_append_singleton : ∀ (t : List α) (a : α),
+    t ++ [a] = a :: t → t = List.replicate t.length a
+  | [], a, _ => by rw [ListPerm.length_nil', replicate_zero]
+  | b :: s, a, h => by
+    rw [List.cons_append] at h
+    obtain ⟨hba, h2⟩ := cons_inj h
+    rw [hba] at h2
+    rw [ListPerm.length_cons', replicate_succ, ← eq_replicate_of_append_singleton s a h2, hba]
+
+/-- **A nonempty tuple fixed by rotation is constant.** -/
+theorem eq_replicate_of_rot_eq {l : List α} (hl : 0 < l.length) (h : rot l = l) :
+    ∃ a, l = List.replicate l.length a := by
+  cases l with
+  | nil =>
+    rw [ListPerm.length_nil'] at hl
+    omega
+  | cons a t =>
+    refine ⟨a, ?_⟩
+    rw [rot_cons] at h
+    rw [ListPerm.length_cons', replicate_succ, ← eq_replicate_of_append_singleton t a h]
+
+theorem replicate_append_singleton (a : α) :
+    ∀ n, List.replicate n a ++ [a] = List.replicate (n + 1) a
+  | 0 => by rw [replicate_zero, List.nil_append, replicate_succ, replicate_zero]
+  | n + 1 => by
+    show List.replicate (n + 1) a ++ [a] = List.replicate (n + 1 + 1) a
+    rw [replicate_succ a n, List.cons_append, replicate_append_singleton a n,
+      replicate_succ a (n + 1)]
+
+/-- A constant tuple is fixed by rotation. -/
+theorem rot_replicate (a : α) {n : Nat} (hn : 0 < n) :
+    rot (List.replicate n a) = List.replicate n a := by
+  cases n with
+  | zero => omega
+  | succ n =>
+    rw [replicate_succ, rot_cons, replicate_append_singleton, replicate_succ]
+
+theorem iter_rot_replicate (a : α) {n : Nat} (hn : 0 < n) :
+    ∀ k, iter rot k (List.replicate n a) = List.replicate n a
+  | 0 => by rw [iter_zero]
+  | k + 1 => by rw [iter_succ, rot_replicate a hn, iter_rot_replicate a hn k]
+
+end Rot
+
+/-- A tuple with product `1` keeps product `1` when rotated. -/
+theorem prodList_rot {l : List G} (h : prodList l = Monoid.one) :
+    prodList (rot l) = Monoid.one := by
+  cases l with
+  | nil => rw [rot_nil, prodList_nil]
+  | cons a t =>
+    rw [rot_cons, prodList_append, prodList_cons, prodList_nil, Monoid.mul_one]
+    rw [prodList_cons] at h
+    apply mul_left_cancel a
+    rw [← Monoid.mul_assoc, h, Monoid.one_mul, Monoid.mul_one]
+
+/-- The `p`-tuples with product `1`. (A structure in place of minilib's subtype
+`{ l : List G // l.length = p ∧ prodList l = one }`.) -/
+structure Tuples (G : Type) [Group G] (p : Nat) where
+  val : List G
+  len : val.length = p
+  prod : prodList val = Monoid.one
+
+theorem Tuples.ext {p : Nat} {x y : Tuples G p} (h : x.val = y.val) : x = y := by
+  cases x with
+  | mk xv xl xp =>
+    cases y with
+    | mk yv yl yp =>
+      subst h
+      rfl
+
+/-- Rotation of a tuple. -/
+def rotT {p : Nat} (x : Tuples G p) : Tuples G p :=
+  ⟨rot x.val, by rw [rot_length]; exact x.len, prodList_rot x.prod⟩
+
+theorem rotT_val {p : Nat} (x : Tuples G p) : (rotT x).val = rot x.val unfolding rotT := rfl
+
+/-- `Cₚ` acts on tuples by rotation. -/
+def actT {p : Nat} (k : Cyc p) (x : Tuples G p) : Tuples G p := iter rotT k.val x
+
+theorem actT_eq {p : Nat} (k : Cyc p) (x : Tuples G p) : actT k x = iter rotT k.val x
+    unfolding actT := rfl
+
+theorem iter_rotT_val {p : Nat} : (n : Nat) → (x : Tuples G p) →
+    (iter rotT n x).val = iter rot n x.val
+  | 0, x => by rw [iter_zero, iter_zero]
+  | n + 1, x => by rw [iter_succ, iter_succ, iter_rotT_val n (rotT x), rotT_val]
+
+theorem iter_rotT_p {p : Nat} (x : Tuples G p) : iter rotT p x = x := by
+  apply Tuples.ext
+  rw [iter_rotT_val]
+  have h := iter_rot_length x.val
+  rw [x.len] at h
+  exact h
+
+/-- **Rotation is a group action of `Cₚ`.** -/
+theorem isAction_actT {p : Nat} [NeZero p] : IsAction (actT (G := G) (p := p)) := by
+  constructor
+  · intro x
+    rw [actT_eq]
+    show iter rotT 0 x = x
+    rw [iter_zero]
+  · intro a b x
+    rw [actT_eq, actT_eq, actT_eq]
+    show iter rotT ((a.val + b.val) % p) x = iter rotT a.val (iter rotT b.val x)
+    rw [iter_mod iter_rotT_p, iter_add]
+
+/-- Keep the entries satisfying `P`, packed with their proofs (minilib uses `List.pmap` over a
+`List.filter`). -/
+noncomputable def pfilter {α β : Type} (P : α → Prop) (mk : (a : α) → P a → β) :
+    List α → List β
+  | [] => []
+  | a :: l => if h : P a then mk a h :: pfilter P mk l else pfilter P mk l
+
+section PFilter
+
+variable {α β : Type} {P : α → Prop} {mk : (a : α) → P a → β}
+
+theorem pfilter_nil : pfilter P mk [] = [] unfolding pfilter := rfl
+
+theorem pfilter_cons (a : α) (l : List α) :
+    pfilter P mk (a :: l) = if h : P a then mk a h :: pfilter P mk l else pfilter P mk l
+    unfolding pfilter := rfl
+
+theorem length_pfilter : (l : List α) → (pfilter P mk l).length = card l P
+  | [] => by rw [pfilter_nil, card_nil, ListPerm.length_nil']
+  | a :: l => by
+    rw [pfilter_cons]
+    by_cases h : P a
+    · rw [dif_pos h, ListPerm.length_cons', card_cons_pos l h, length_pfilter l]
+      omega
+    · rw [dif_neg h, card_cons_neg l h, length_pfilter l]
+
+theorem mem_pfilter {a : α} (ha : P a) : {l : List α} → a ∈ l → mk a ha ∈ pfilter P mk l
+  | [], h => absurd h (List.not_mem_nil a)
+  | b :: l, h => by
+    rw [pfilter_cons]
+    by_cases e : b = a
+    · subst e
+      rw [dif_pos ha]
+      exact List.mem_cons_self _ _
+    · have hl : a ∈ l := by
+        cases List.mem_cons.mp h with
+        | inl e2 => exact absurd e2.symm e
+        | inr hm => exact hm
+      by_cases hb : P b
+      · rw [dif_pos hb]
+        exact List.mem_cons_of_mem _ (mem_pfilter ha hl)
+      · rw [dif_neg hb]
+        exact mem_pfilter ha hl
+
+theorem of_mem_pfilter {y : β} : {l : List α} → y ∈ pfilter P mk l →
+    ∃ a, ∃ h : P a, a ∈ l ∧ y = mk a h
+  | [], hy => by
+    rw [pfilter_nil] at hy
+    exact absurd hy (List.not_mem_nil y)
+  | b :: l, hy => by
+    rw [pfilter_cons] at hy
+    by_cases hb : P b
+    · rw [dif_pos hb] at hy
+      cases List.mem_cons.mp hy with
+      | inl e => exact ⟨b, hb, List.mem_cons_self b l, e⟩
+      | inr hm =>
+        obtain ⟨a, ha, hal, e⟩ := of_mem_pfilter hm
+        exact ⟨a, ha, List.mem_cons_of_mem b hal, e⟩
+    · rw [dif_neg hb] at hy
+      obtain ⟨a, ha, hal, e⟩ := of_mem_pfilter hy
+      exact ⟨a, ha, List.mem_cons_of_mem b hal, e⟩
+
+/-- `pfilter` keeps a list duplicate-free if `mk` is injective. (minilib states this for
+`List.pmap`.) -/
+theorem nodup_pmap : {l : List α} → ListPerm.Nodup l →
+    (∀ a (ha : P a) b (hb : P b), mk a ha = mk b hb → a = b) → ListPerm.Nodup (pfilter P mk l)
+  | [], _, _ => by
+    rw [pfilter_nil]
+    exact ListPerm.nodup_nil
+  | a :: l, hl, hinj => by
+    obtain ⟨ha, hl'⟩ := ListPerm.nodup_cons.mp hl
+    rw [pfilter_cons]
+    by_cases h : P a
+    · rw [dif_pos h]
+      apply ListPerm.nodup_cons.mpr
+      constructor
+      · intro hm
+        obtain ⟨b, hb, hbl, e⟩ := of_mem_pfilter hm
+        have hab : a = b := hinj a h b hb e
+        rw [hab] at ha
+        exact ha hbl
+      · exact nodup_pmap hl' hinj
+    · rw [dif_neg h]
+      exact nodup_pmap hl' hinj
+
+end PFilter
+
+/-- The enumeration of the tuples with product `1` (the members of `tuples elems p` with
+product `1`). -/
+noncomputable def elemsT (elems : List G) (p : Nat) : List (Tuples G p) :=
+  pfilter (fun l => l.length = p ∧ prodList l = Monoid.one)
+    (fun l h => (⟨l, h.left, h.right⟩ : Tuples G p)) (tuples elems p)
+
+theorem elemsT_eq (elems : List G) (p : Nat) :
+    elemsT elems p = pfilter (fun l => l.length = p ∧ prodList l = Monoid.one)
+      (fun l h => (⟨l, h.left, h.right⟩ : Tuples G p)) (tuples elems p) unfolding elemsT := rfl
+
+theorem isEnum_elemsT {elems : List G} (he : FiniteGroup.IsEnum elems) (p : Nat) :
+    IsEnumOf (elemsT elems p) := by
+  rw [elemsT_eq]
+  constructor
+  · exact nodup_pmap (nodup_tuples he p) (fun a _ b _ h => congrArg Tuples.val h)
+  · intro x
+    have hm := mem_pfilter (P := fun l => l.length = p ∧ prodList l = Monoid.one)
+      (mk := fun l h => (⟨l, h.left, h.right⟩ : Tuples G p)) ⟨x.len, x.prod⟩
+      (mem_tuples he p x.val x.len)
+    have e : x = ⟨x.val, x.len, x.prod⟩ := Tuples.ext rfl
+    rw [← e] at hm
+    exact hm
+
+/-- **`|X| = |G|^(p−1)`.** -/
+theorem length_elemsT {elems : List G} (he : FiniteGroup.IsEnum elems)
+    {p : Nat} (hp : 0 < p) :
+    (elemsT elems p).length = elems.length ^ (p - 1) := by
+  rw [elemsT_eq, length_pfilter]
+  have e1 : card (tuples elems p) (fun l => l.length = p ∧ prodList l = Monoid.one)
+      = card (tuples elems p) (fun l => prodList l = Monoid.one) := by
+    apply card_congr
+    intro l hl
+    exact ⟨fun h => h.right, fun h => ⟨length_of_mem_tuples p hl, h⟩⟩
+  have hc := count_tuples_prod he (p - 1) Monoid.one
+  have e2 : p - 1 + 1 = p := by omega
+  rw [e2] at hc
+  rw [e1, hc]
+
+/-! ## Counting orbits -/
+
+section Counting
+
+variable {α : Type}
+
+/-- The cons formula for counting (`FiniteGroup.card_cons`). -/
+theorem count_cons (a : α) (l : List α) (P : Set α) :
+    card (a :: l) P = (if P a then 1 else 0) + card l P := card_cons a l P
+
+theorem card_zero_of {P : Set α} : (l : List α) → (∀ y, y ∈ l → ¬P y) → card l P = 0
+  | [], _ => card_nil P
+  | x :: l, h => by
+    rw [card_cons_neg l (h x (List.mem_cons_self x l)),
+      card_zero_of l (fun y hy => h y (List.mem_cons_of_mem x hy))]
+
+/-- A count is at most `1` if everything counted equals `a` (no duplicates). -/
+theorem count_le_one {l : List α} (hl : ListPerm.Nodup l) {P : Set α} {a : α}
+    (h : ∀ x, x ∈ l → P x → x = a) : card l P ≤ 1 := by
+  induction l with
+  | nil =>
+    rw [card_nil]
+    omega
+  | cons x l ih =>
+    obtain ⟨hx, hl'⟩ := ListPerm.nodup_cons.mp hl
+    by_cases hP : P x
+    · rw [card_cons_pos l hP]
+      have hzero : card l P = 0 := by
+        apply card_zero_of
+        intro y hy hPy
+        have hya : y = a := h y (List.mem_cons_of_mem x hy) hPy
+        have hxa : x = a := h x (List.mem_cons_self x l) hP
+        apply hx
+        rw [hxa, ← hya]
+        exact hy
+      omega
+    · rw [card_cons_neg l hP]
+      exact ih hl' (fun y hy => h y (List.mem_cons_of_mem x hy))
+
+/-- A count of `1` with two members counted ⇒ the two are equal. -/
+theorem eq_of_count_eq_one {l : List α} {P : Set α}
+    (hc : card l P = 1) {a b : α} (ha : a ∈ l) (hb : b ∈ l)
+    (hPa : P a) (hPb : P b) : a = b := by
+  induction l with
+  | nil => exact absurd ha (List.not_mem_nil a)
+  | cons x l ih =>
+    by_cases hPx : P x
+    · rw [card_cons_pos l hPx] at hc
+      have hzero : card l P = 0 := by omega
+      -- neither `a` nor `b` lies in `l` (the count there is `0`), so `a = x = b`
+      have hax : a = x := by
+        cases List.mem_cons.mp ha with
+        | inl h => exact h
+        | inr h =>
+          have := card_pos_of_mem hPa h
+          omega
+      have hbx : b = x := by
+        cases List.mem_cons.mp hb with
+        | inl h => exact h
+        | inr h =>
+          have := card_pos_of_mem hPb h
+          omega
+      rw [hax, hbx]
+    · rw [card_cons_neg l hPx] at hc
+      have ha' : a ∈ l := by
+        cases List.mem_cons.mp ha with
+        | inl h =>
+          rw [h] at hPa
+          exact absurd hPa hPx
+        | inr h => exact h
+      have hb' : b ∈ l := by
+        cases List.mem_cons.mp hb with
+        | inl h =>
+          rw [h] at hPb
+          exact absurd hPb hPx
+        | inr h => exact h
+      exact ih hc ha' hb'
+
+/-- A unique member counted gives count `1`. -/
+theorem count_eq_one_of_unique {l : List α} (hl : ListPerm.Nodup l) {P : Set α}
+    {a : α} (ha : a ∈ l) (hPa : P a) (huniq : ∀ b, b ∈ l → P b → b = a) :
+    card l P = 1 := by
+  have h1 := count_le_one hl huniq
+  have h2 := card_pos_of_mem hPa ha
+  omega
+
+/-- Splitting a sum whose terms are `1` or `p`:
+`Σ = #{terms = 1} + p·(#terms − #{terms = 1})`. -/
+theorem sumOver_one_or {l : List α} {f : α → Nat} {p : Nat} (hp : 1 < p)
+    (h : ∀ x, x ∈ l → f x = 1 ∨ f x = p) :
+    sumOver l f = card l (fun x => f x = 1) + p * (l.length - card l (fun x => f x = 1)) := by
+  induction l with
+  | nil =>
+    rw [sumOver_nil, card_nil, ListPerm.length_nil', _root_.Nat.sub_self, _root_.Nat.mul_zero]
+  | cons a l ih =>
+    have ih' := ih (fun x hx => h x (List.mem_cons_of_mem a hx))
+    have hle := card_le_length (fun x => f x = 1) l
+    rw [sumOver_cons, ih', ListPerm.length_cons']
+    cases h a (List.mem_cons_self a l) with
+    | inl h1 =>
+      rw [card_cons_pos (P := fun x => f x = 1) l h1, h1]
+      have e : l.length + 1 - (1 + card l (fun x => f x = 1))
+          = l.length - card l (fun x => f x = 1) := by omega
+      rw [e]
+      omega
+    | inr hp' =>
+      have hp1 : ¬(f a = 1) := by
+        rw [hp']
+        omega
+      rw [card_cons_neg (P := fun x => f x = 1) l hp1, hp']
+      have e : l.length + 1 - card l (fun x => f x = 1)
+          = (l.length - card l (fun x => f x = 1)) + 1 := by omega
+      rw [e, _root_.Nat.mul_succ]
+      omega
+
+end Counting
+
+/-- **Orbits partition the set**: `|X| = Σ_{representatives} |orbit|`. (minilib states this
+for actions of `Cₚ`; it holds for every group.) -/
+theorem length_eq_sum_orbit {X : Type} {act : G → X → X}
+    {elemsX : List X} {reps : List X} (hreps : IsReps act reps) :
+    elemsX.length = sumOver reps (fun r => card elemsX (orbit act r)) := by
+  have hdouble : sumOver reps (fun r => card elemsX (orbit act r))
+      = sumOver elemsX (fun x => card reps (fun r => x ∈ orbit act r)) :=
+    double_count reps elemsX (fun r x => x ∈ orbit act r)
+  have hone : ∀ x, card reps (fun r => x ∈ orbit act r) = 1 := by
+    intro x
+    obtain ⟨r, hr, hxr, huniq⟩ := hreps.right x
+    exact count_eq_one_of_unique hreps.left hr hxr huniq
+  rw [hdouble, sumOver_congr hone elemsX, sumOver_const, _root_.Nat.mul_one]
+
+/-- **Orders divide**: `aᵏ = 1` ⇒ the order of `a` divides `k`. -/
+theorem order_dvd_of_pow_eq_one {elems : List G} (he : FiniteGroup.IsEnum elems)
+    {a : G} {k : Nat} (hk : npow a k = Monoid.one) :
+    ∃ d, 0 < d ∧ npow a d = Monoid.one ∧ d ∣ k ∧
+      ∀ j, 0 < j → j < d → npow a j ≠ Monoid.one := by
+  obtain ⟨d, hd, had, hmin⟩ := exists_order he a
+  refine ⟨d, hd, had, ?_, hmin⟩
+  have hmod : npow a (k % d) = Monoid.one := by
+    rw [← pow_mod had k]
+    exact hk
+  have hkd : k % d = 0 := by
+    cases _root_.Nat.eq_zero_or_pos (k % d) with
+    | inl h => exact h
+    | inr h => exact absurd hmod (hmin _ h (_root_.Nat.mod_lt _ _ hd))
+  exact Leemath.Nat.dvd_of_mod_eq_zero hkd
+
+/-- The tuple `(1, …, 1)`. -/
+def oneT (G : Type) [Group G] (p : Nat) : Tuples G p :=
+  ⟨List.replicate p Monoid.one, length_replicate _ p,
+    by rw [prodList_replicate]; exact one_npow' p⟩
+
+theorem oneT_val (G : Type) [Group G] (p : Nat) :
+    (oneT G p).val = List.replicate p Monoid.one unfolding oneT := rfl
+
+end Cauchy
+
+namespace FiniteGroup
+
+open Leemath.Group Leemath.Monoid Leemath.Cauchy Leemath.GroupAction
+
+/-- **Cauchy's theorem**: if a prime `p` divides the order of a finite group, some element has
+order exactly `p` (McKay's proof: count the orbits of rotation on the `p`-tuples with
+product `1`). -/
+theorem cauchy {G : Type} [Group G] {elems : List G} (he : IsEnum elems)
+    {p : Nat} (hp : NumberTheory.Prime p) (hdvd : p ∣ elems.length) :
+    ∃ a : G, 0 < p ∧ npow a p = Monoid.one ∧
+      ∀ k, 0 < k → k < p → npow a k ≠ Monoid.one := by
+  have hp2 : 2 ≤ p := hp.two_le
+  have inst : NeZero p := ⟨by omega⟩
+  -- the tuple set `X`, its enumeration and representatives
+  have heX : IsEnumOf (elemsT elems p) := isEnum_elemsT he p
+  have hact : IsAction (actT (G := G) (p := p)) := isAction_actT
+  obtain ⟨reps, hreps⟩ := exists_reps hact heX
+  -- every orbit has size `1` or `p`
+  have horbit : ∀ r, r ∈ reps →
+      card (elemsT elems p) (orbit actT r) = 1 ∨ card (elemsT elems p) (orbit actT r) = p := by
+    intro r _
+    have hos := orbit_stabilizer hact (isEnum_cyc p) heX r
+    rw [length_finRange] at hos
+    exact hp.eq_one_or_self (Leemath.Nat.dvd_intro _ hos.symm)
+  -- counting: `|X| = F + p·(R − F)` with `F` the number of orbits of size `1`
+  have hFex : ∃ F, card reps (fun r => card (elemsT elems p) (orbit actT r) = 1) = F :=
+    ⟨_, rfl⟩
+  obtain ⟨F, hF⟩ := hFex
+  have hsum : sumOver reps (fun r => card (elemsT elems p) (orbit actT r))
+      = F + p * (reps.length - F) := by
+    rw [← hF]
+    exact sumOver_one_or (by omega) horbit
+  have hcount : (elemsT elems p).length = F + p * (reps.length - F) := by
+    rw [length_eq_sum_orbit (elemsX := elemsT elems p) hreps, hsum]
+  -- `p ∣ |X|`
+  have hdvdX : p ∣ (elemsT elems p).length := by
+    rw [length_elemsT he (by omega)]
+    have e : p - 1 = (p - 2) + 1 := by omega
+    rw [e, Nat.pow_succ]
+    exact Leemath.Nat.dvd_trans hdvd (Leemath.Nat.dvd_mul_left _ _)
+  -- `p ∣ F`
+  have hdvdF : p ∣ F := by
+    rw [hcount, _root_.Nat.add_comm F] at hdvdX
+    exact Leemath.Nat.dvd_add_right hdvdX (Leemath.Nat.dvd_mul_right p _)
+  -- `F ≥ 1`: the orbit of the tuple of `1`s has size `1`
+  have hx0 : oneT G p ∈ elemsT elems p := heX.right _
+  obtain ⟨r0, hr0, hxr0, _⟩ := hreps.right (oneT G p)
+  have horbit_r0 : card (elemsT elems p) (orbit actT r0) = 1 := by
+    have heq : orbit actT r0 = orbit actT (oneT G p) := (orbit_eq_of_mem hact hxr0).symm
+    rw [heq]
+    apply count_eq_one_of_unique heX.left hx0 (mem_orbit_self hact _)
+    intro y _ hy
+    obtain ⟨k, hk⟩ := (hy : ∃ g : Cyc p, actT g (oneT G p) = y)
+    apply Tuples.ext
+    rw [← hk, actT_eq, iter_rotT_val, oneT_val, iter_rot_replicate _ (by omega)]
+  have hFpos : 0 < F := by
+    rw [← hF]
+    exact card_pos_of_mem horbit_r0 hr0
+  have hFge : p ≤ F := by
+    obtain ⟨c, hc⟩ := Leemath.Nat.dvd_iff.mp hdvdF
+    cases c with
+    | zero =>
+      rw [_root_.Nat.mul_zero] at hc
+      omega
+    | succ c =>
+      rw [_root_.Nat.mul_succ] at hc
+      omega
+  -- some representative `r ≠ (1, …, 1)` has an orbit of size `1`
+  have hex : ∃ r, r ∈ reps ∧ card (elemsT elems p) (orbit actT r) = 1 ∧ r ≠ oneT G p := by
+    apply by_contra
+    intro hno
+    have hle : F ≤ 1 := by
+      rw [← hF]
+      apply count_le_one hreps.left (a := oneT G p)
+      intro r hr hc1
+      apply by_contra
+      intro hne
+      exact hno ⟨r, hr, hc1, hne⟩
+    omega
+  obtain ⟨r, hr, hcount1, hrne⟩ := hex
+  -- `r` is fixed by rotation, so it is constant `(a, …, a)` with `aᵖ = 1`, `a ≠ 1`
+  have h1p : 1 < p := by omega
+  have hrot : rotT r = r := by
+    have h1 : actT (⟨1, h1p⟩ : Cyc p) r = r :=
+      eq_of_count_eq_one hcount1 (heX.right _) (heX.right r)
+        (⟨⟨1, h1p⟩, rfl⟩ : ∃ g : Cyc p, actT g r = actT (⟨1, h1p⟩ : Cyc p) r)
+        (mem_orbit_self hact r)
+    have e : actT (⟨1, h1p⟩ : Cyc p) r = rotT r := by
+      rw [actT_eq]
+      show iter rotT (0 + 1) r = rotT r
+      rw [iter_succ, iter_zero]
+    rw [← e]
+    exact h1
+  have hrotval : rot r.val = r.val := by
+    rw [← rotT_val, hrot]
+  obtain ⟨a, ha⟩ := eq_replicate_of_rot_eq (by rw [r.len]; omega) hrotval
+  rw [r.len] at ha
+  have hap : npow a p = Monoid.one := by
+    have hprod := r.prod
+    rw [ha, prodList_replicate] at hprod
+    exact hprod
+  have ha1 : a ≠ Monoid.one := by
+    intro h
+    apply hrne
+    apply Tuples.ext
+    rw [ha, h, oneT_val]
+  -- the order of `a` divides `p` and is not `1`, so it is `p`
+  obtain ⟨d, hd, had, hdvd_p, hmin⟩ := order_dvd_of_pow_eq_one he hap
+  have hdp : d = p := by
+    cases hp.eq_one_or_self hdvd_p with
+    | inl h1 =>
+      exfalso
+      apply ha1
+      have h2 := had
+      rw [h1, npow_one] at h2
+      exact h2
+    | inr h => exact h
+  exact ⟨a, by omega, hap, fun k hk1 hk2 => hmin k hk1 (by omega)⟩
+
+end FiniteGroup
+
+end Leemath

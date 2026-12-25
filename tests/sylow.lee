@@ -1,0 +1,40 @@
+-- Cauchy's theorem and Sylow's first theorem (`Leemath.Cauchy`, `Leemath.SylowPrep`, `Leemath.Sylow`).
+import Leemath.Sylow
+open Leemath Leemath.FiniteGroup Leemath.Sylow Leemath.NumberTheory
+
+variable {G : Type} [Group G]
+
+-- Cauchy: a prime dividing `|G|` is the order of some element.
+example {elems : List G} (he : IsEnum elems) {p : Nat} (hp : Prime p)
+    (hdvd : p ∣ elems.length) :
+    ∃ a : G, npow a p = Monoid.one ∧ ∀ k, 0 < k → k < p → npow a k ≠ Monoid.one := by
+  obtain ⟨a, _, hap, hmin⟩ := cauchy he hp hdvd
+  exact ⟨a, hap, hmin⟩
+
+-- Cauchy for `p = 2`: a group of even order has an element of order 2.
+example {elems : List G} (he : IsEnum elems) (hdvd : 2 ∣ elems.length) :
+    ∃ a : G, npow a 2 = Monoid.one ∧ a ≠ Monoid.one := by
+  obtain ⟨a, _, hap, hmin⟩ := cauchy he prime_two hdvd
+  refine ⟨a, hap, ?_⟩
+  intro h
+  apply hmin 1 (by omega) (by omega)
+  rw [Monoid.npow_one]
+  exact h
+
+-- Sylow I: every prime-power divisor of `|G|` is the order of a subgroup.
+example {elems : List G} (he : IsEnum elems) {p a : Nat} (hp : Prime p)
+    (hdvd : p ^ a ∣ elems.length) :
+    ∃ H : Set G, GroupHom.IsSubgroup H ∧ card elems H = p ^ a :=
+  sylow_first he hp hdvd
+
+-- Sylow `p`-subgroups exist.
+example {elems : List G} (he : IsEnum elems) {p : Nat} (hp : Prime p) :
+    ∃ (b : Nat) (H : Set G), GroupHom.IsSubgroup H ∧ card elems H = p ^ b
+      ∧ ¬p ^ (b + 1) ∣ elems.length :=
+  sylow_maximal he hp
+
+-- The binomial facts behind Wielandt's count.
+example : Binomial.choose (2 ^ 2 * 3) (2 ^ 2) = 3 * Binomial.choose (2 ^ 2 * 3 - 1) (2 ^ 2 - 1) :=
+  choose_pow_mul_eq prime_two (by omega)
+example : ¬2 ∣ Binomial.choose (2 ^ 3 * 5 - 1) (2 ^ 3 - 1) := not_dvd_choose_pred prime_two 5 (by omega)
+example : 2 ∣ Binomial.choose (2 ^ 3) 3 := prime_dvd_choose_pow prime_two (by omega) (by decide)

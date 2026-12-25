@@ -43,6 +43,9 @@ import Leemath.PrimeThree
 import Leemath.FourSquares
 import Leemath.GaussInt
 import Leemath.Polynomial
+import Leemath.Cauchy
+import Leemath.SylowPrep
+import Leemath.Sylow
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

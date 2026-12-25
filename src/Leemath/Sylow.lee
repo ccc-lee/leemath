@@ -1,0 +1,509 @@
+/-! # Leemath.Sylow
+
+**Sylow's first theorem (Wielandt's proof).** Counting uses classical decidability. Depends on
+`GroupAction` (orbit–stabilizer, representatives), `SylowPrep` (counting subsets, binomial
+coefficients mod `p`) and `Cauchy` (list helpers, `pfilter`, orbit counting).
+
+- **Sylow's first theorem** (`sylow_first`): `G` finite, `p` prime, `p^a ∣ |G|` ⇒ **there is a
+  subgroup of order exactly `p^a`** (for every such `a`, not only the largest). Wielandt's proof:
+  `G` acts by left multiplication on its subsets of size `p^a`. Their number is
+  `C(|G|, p^a) = t·u` with `|G| = p^a·t` and `p ∤ u` (`SylowPrep.choose_pow_mul_eq`), so some
+  orbit has size with no more factors `p` than `t`. The stabilizer `H` of a subset in that orbit
+  has `p^a ∣ |H|` (orbit–stabilizer), and `|H| ≤ p^a` (`h ↦ h·s₀` maps `H` injectively into the
+  subset), so `|H| = p^a`.
+- Corollary (`sylow_maximal`): **Sylow `p`-subgroups exist**: some `b` and subgroup `H` have
+  `|H| = p^b` and `p^(b+1) ∤ |G|`.
+- Subsets are predicates `Set G`; the subsets of size `m` are enumerated by `subsetsOf elems m`
+  (the membership predicates of the sublists of length `m`). It has length `C(|G|, m)`, and
+  `S ∈ subsetsOf elems m ↔ |S| = m` (`mem_subsetsOf`).
+
+Differences from lean-minilib: Lee has no subtypes with `List.attach`, so the subsets of size
+`m` form the structure `Subsets elems m`, enumerated by `elemsS` (built with
+`Cauchy.pfilter`); filters are `SylowPrep.filterP`; counts are `FiniteGroup.card`.
+-/
+import Leemath.GroupAction
+import Leemath.SylowPrep
+import Leemath.Cauchy
+
+namespace Leemath
+
+namespace Sylow
+
+open Leemath.Group Leemath.Monoid Leemath.GroupHom Leemath.GroupAction Leemath.NumberTheory
+open Leemath.FiniteGroup Leemath.Nat Leemath.Cauchy Classical
+
+/-! ## Counting helpers -/
+
+section Helpers
+
+variable {α β : Type}
+
+/-- A map injective on a list keeps it duplicate-free. -/
+theorem nodup_map_on {f : α → β} {l : List α}
+    (hinj : ∀ x, x ∈ l → ∀ y, y ∈ l → f x = f y → x = y) (hnd : ListPerm.Nodup l) :
+    ListPerm.Nodup (l.map f) :=
+  ListPerm.nodup_map hnd (fun x y hx hy h => hinj x hx y hy h)
+
+theorem length_pos_of_mem' {a : α} : {l : List α} → a ∈ l → 0 < l.length
+  | [], h => absurd h (List.not_mem_nil a)
+  | _ :: l, _ => by
+    rw [ListPerm.length_cons']
+    omega
+
+theorem card_le_of_imp {P Q : Set α} : (l : List α) → (∀ x, x ∈ l → P x → Q x) →
+    card l P ≤ card l Q
+  | [], _ => by
+    rw [card_nil, card_nil]
+    omega
+  | a :: l, h => by
+    have ih := card_le_of_imp l (fun x hx => h x (List.mem_cons_of_mem a hx))
+    by_cases hP : P a
+    · rw [card_cons_pos l hP, card_cons_pos l (h a (List.mem_cons_self a l) hP)]
+      omega
+    · rw [card_cons_neg l hP]
+      by_cases hQ : Q a
+      · rw [card_cons_pos l hQ]
+        omega
+      · rw [card_cons_neg l hQ]
+        exact ih
+
+theorem nodup_filterP (P : Set α) : {l : List α} → ListPerm.Nodup l → ListPerm.Nodup (filterP P l)
+  | [], _ => by
+    rw [filterP_nil]
+    exact ListPerm.nodup_nil
+  | a :: l, hl => by
+    obtain ⟨ha, hl'⟩ := ListPerm.nodup_cons.mp hl
+    by_cases hP : P a
+    · rw [filterP_cons_pos l hP]
+      apply ListPerm.nodup_cons.mpr
+      exact ⟨fun hm => ha ((mem_filterP l).mp hm).left, nodup_filterP P hl'⟩
+    · rw [filterP_cons_neg l hP]
+      exact nodup_filterP P hl'
+
+/-- **Counting an injection**: `f` maps `P` injectively into `Q` ⇒ `|P| ≤ |Q|`. -/
+theorem count_le_of_inj {elems : List α} (he : ListPerm.Nodup elems)
+    (hall : ∀ x, x ∈ elems) {P Q : Set α} {f : α → α}
+    (hmap : ∀ x, P x → Q (f x))
+    (hinj : ∀ x y, P x → P y → f x = f y → x = y) :
+    card elems P ≤ card elems Q := by
+  have hnd : ListPerm.Nodup ((filterP P elems).map f) := by
+    apply nodup_map_on _ (nodup_filterP P he)
+    intro x hx y hy h
+    exact hinj x y ((mem_filterP elems).mp hx).right ((mem_filterP elems).mp hy).right h
+  have hcm := card_mem he hnd (fun x _ => hall x)
+  rw [List.length_map, length_filterP] at hcm
+  rw [← hcm]
+  apply card_le_of_imp
+  intro y _ hy
+  obtain ⟨x, hx, e⟩ := ListPerm.mem_map_inv hy
+  rw [← e]
+  exact hmap x ((mem_filterP elems).mp hx).right
+
+/-- If `p` divides every term, it divides the sum (list version). -/
+theorem dvd_sumOver {p : Nat} {f : α → Nat} :
+    {l : List α} → (∀ x, x ∈ l → p ∣ f x) → p ∣ sumOver l f
+  | [], _ => by
+    rw [sumOver_nil]
+    exact dvd_zero p
+  | x :: l, h => by
+    rw [sumOver_cons]
+    exact dvd_add (h x (List.mem_cons_self x l))
+      (dvd_sumOver (fun y hy => h y (List.mem_cons_of_mem x hy)))
+
+/-- A sublist of a duplicate-free list is duplicate-free. -/
+theorem Sublist.nodup {s l : List α} (h : Sublist s l) : ListPerm.Nodup l → ListPerm.Nodup s := by
+  induction h with
+  | slnil => exact fun hl => hl
+  | cons a _ ih =>
+    intro hl
+    exact ih (ListPerm.nodup_cons.mp hl).right
+  | cons_cons a h ih =>
+    intro hl
+    obtain ⟨ha, hl'⟩ := ListPerm.nodup_cons.mp hl
+    exact ListPerm.nodup_cons.mpr ⟨fun has => ha (h.subset a has), ih hl'⟩
+
+/-- The sublists of a duplicate-free list are distinct. -/
+theorem nodup_sublists : {l : List α} → ListPerm.Nodup l → ListPerm.Nodup (sublists l)
+  | [], _ => by
+    rw [sublists_nil]
+    exact ListPerm.nodup_cons.mpr ⟨List.not_mem_nil _, ListPerm.nodup_nil⟩
+  | a :: l, hnd => by
+    obtain ⟨ha, hl⟩ := ListPerm.nodup_cons.mp hnd
+    have ih := nodup_sublists hl
+    rw [sublists_cons]
+    apply nodup_append_of ih
+    · exact nodup_map_on (fun x _ y _ h => (cons_inj h).right) ih
+    · intro s hs ht
+      obtain ⟨t, _, e⟩ := ListPerm.mem_map_inv ht
+      have has : a ∈ s := by
+        rw [← e]
+        exact List.mem_cons_self a t
+      exact ha ((mem_sublists_iff.mp hs).subset a has)
+
+end Helpers
+
+/-! ## Subsets of size `m` -/
+
+variable {G : Type} [Group G]
+
+/-- The subsets of size `m`: membership predicates of the sublists of length `m`. -/
+noncomputable def subsetsOf (elems : List G) (m : Nat) : List (Set G) :=
+  (filterP (fun s => s.length = m) (sublists elems)).map (fun s x => x ∈ s)
+
+theorem subsetsOf_eq (elems : List G) (m : Nat) :
+    subsetsOf elems m = (filterP (fun s => s.length = m) (sublists elems)).map (fun s x => x ∈ s)
+    unfolding subsetsOf := rfl
+
+/-- `subsetsOf` has no duplicates: a sublist is determined by its membership predicate. -/
+theorem nodup_subsetsOf {elems : List G} (he : FiniteGroup.IsEnum elems) (m : Nat) :
+    ListPerm.Nodup (subsetsOf elems m) := by
+  rw [subsetsOf_eq]
+  refine nodup_map_on (fun s hs t ht hEq => ?_) (nodup_filterP _ (nodup_sublists he.left))
+  have hs' : Sublist s elems := mem_sublists_iff.mp ((mem_filterP _).mp hs).left
+  have ht' : Sublist t elems := mem_sublists_iff.mp ((mem_filterP _).mp ht).left
+  rw [← filter_mem_eq_of_sublist he.left hs', ← filter_mem_eq_of_sublist he.left ht']
+  apply filterP_congr
+  intro x _
+  have e : (x ∈ s) = (x ∈ t) := congrFun hEq x
+  rw [e]
+
+/-- **There are exactly `C(|G|, m)` subsets of size `m`.** -/
+theorem length_subsetsOf (elems : List G) (m : Nat) :
+    (subsetsOf elems m).length = Binomial.choose elems.length m := by
+  rw [subsetsOf_eq, List.length_map, length_filterP, length_filter_sublists]
+
+/-- `S` is enumerated ⇔ `|S| = m`. -/
+theorem mem_subsetsOf {elems : List G} (he : FiniteGroup.IsEnum elems)
+    {S : Set G} {m : Nat} :
+    S ∈ subsetsOf elems m ↔ card elems S = m := by
+  rw [subsetsOf_eq]
+  constructor
+  · intro h
+    obtain ⟨s, hs, e⟩ := ListPerm.mem_map_inv h
+    obtain ⟨hs1, hlen⟩ := (mem_filterP _).mp hs
+    have hs' : Sublist s elems := mem_sublists_iff.mp hs1
+    rw [← e]
+    rw [card_mem he.left (hs'.nodup he.left) (hs'.subset)]
+    exact hlen
+  · intro h
+    have hmem : filterP S elems ∈ filterP (fun s => s.length = m) (sublists elems) := by
+      apply (mem_filterP _).mpr
+      refine ⟨mem_sublists_iff.mpr (filterP_sublist S elems), ?_⟩
+      show (filterP S elems).length = m
+      rw [length_filterP]
+      exact h
+    have e : (fun x => x ∈ filterP S elems) = S := by
+      apply funext
+      intro x
+      apply propext
+      rw [mem_filterP]
+      exact ⟨fun hx => hx.right, fun hx => ⟨he.right x, hx⟩⟩
+    have hm := List.mem_map_of_mem (f := fun s x => x ∈ s) hmem
+    rw [e] at hm
+    exact hm
+
+/-! ## Left multiplication on subsets -/
+
+/-- Left multiplication: `g·S = {g·x | x ∈ S}`. -/
+def actSub (g : G) (S : Set G) : Set G := fun y => ∃ x, S x ∧ g * x = y
+
+theorem actSub_eq (g : G) (S : Set G) : actSub g S = fun y => ∃ x, S x ∧ g * x = y
+    unfolding actSub := rfl
+
+/-- Left multiplication is a group action. -/
+theorem isAction_actSub : IsAction (actSub (G := G)) := by
+  constructor
+  · intro S
+    rw [actSub_eq]
+    apply funext
+    intro y
+    apply propext
+    constructor
+    · intro hy
+      obtain ⟨x, hx, e⟩ := hy
+      rw [← e, Monoid.one_mul]
+      exact hx
+    · intro hy
+      exact ⟨y, hy, Monoid.one_mul y⟩
+  · intro a b S
+    rw [actSub_eq, actSub_eq, actSub_eq]
+    apply funext
+    intro y
+    apply propext
+    constructor
+    · intro hy
+      obtain ⟨x, hx, e⟩ := hy
+      refine ⟨b * x, ⟨x, hx, rfl⟩, ?_⟩
+      rw [← e, Monoid.mul_assoc]
+    · intro hy
+      obtain ⟨z, hz, e⟩ := hy
+      obtain ⟨x, hx, e2⟩ := hz
+      refine ⟨x, hx, ?_⟩
+      rw [← e, ← e2, Monoid.mul_assoc]
+
+/-- Left multiplication keeps the size of a subset. -/
+theorem card_actSub {elems : List G} (he : FiniteGroup.IsEnum elems)
+    (g : G) (S : Set G) :
+    card elems (actSub g S) = card elems S := by
+  have hEq : actSub g S = fun y => S (inv g * y) := by
+    rw [actSub_eq]
+    apply funext
+    intro y
+    apply propext
+    constructor
+    · intro hy
+      obtain ⟨x, hx, e⟩ := hy
+      rw [← e, ← Monoid.mul_assoc, mul_left_inv, Monoid.one_mul]
+      exact hx
+    · intro hy
+      refine ⟨inv g * y, hy, ?_⟩
+      rw [← Monoid.mul_assoc, mul_right_inv, Monoid.one_mul]
+  rw [hEq]
+  exact card_translate he g S
+
+/-- The subsets of size `m`. (A structure in place of minilib's subtype
+`{S : Set G // S ∈ subsetsOf elems m}`.) -/
+structure Subsets {G : Type} [Group G] (elems : List G) (m : Nat) where
+  val : Set G
+  mem : val ∈ subsetsOf elems m
+
+theorem Subsets.ext {elems : List G} {m : Nat} {x y : Subsets elems m} (h : x.val = y.val) :
+    x = y := by
+  cases x with
+  | mk xv xm =>
+    cases y with
+    | mk yv ym =>
+      subst h
+      rfl
+
+/-- Left multiplication on `Subsets` (sizes are kept, so it stays inside). -/
+def actSub' {elems : List G} (he : FiniteGroup.IsEnum elems) {m : Nat}
+    (g : G) (S : Subsets elems m) : Subsets elems m :=
+  ⟨actSub g S.val, by
+    rw [mem_subsetsOf he, card_actSub he]
+    exact (mem_subsetsOf he).mp S.mem⟩
+
+theorem actSub'_val {elems : List G} (he : FiniteGroup.IsEnum elems) {m : Nat}
+    (g : G) (S : Subsets elems m) : (actSub' he g S).val = actSub g S.val unfolding actSub' := rfl
+
+/-- The action on `Subsets` is a group action. -/
+theorem isAction_actSub' {elems : List G} (he : FiniteGroup.IsEnum elems)
+    {m : Nat} : IsAction (actSub' he (m := m)) := by
+  constructor
+  · intro S
+    apply Subsets.ext
+    rw [actSub'_val]
+    exact isAction_actSub.left S.val
+  · intro a b S
+    apply Subsets.ext
+    rw [actSub'_val, actSub'_val, actSub'_val]
+    exact isAction_actSub.right a b S.val
+
+/-- The enumeration of `Subsets elems m` (minilib: `(subsetsOf elems m).attach`). -/
+noncomputable def elemsS (elems : List G) (m : Nat) : List (Subsets elems m) :=
+  pfilter (fun S => S ∈ subsetsOf elems m) (fun S h => (⟨S, h⟩ : Subsets elems m))
+    (subsetsOf elems m)
+
+theorem elemsS_eq (elems : List G) (m : Nat) :
+    elemsS elems m = pfilter (fun S => S ∈ subsetsOf elems m)
+      (fun S h => (⟨S, h⟩ : Subsets elems m)) (subsetsOf elems m) unfolding elemsS := rfl
+
+theorem length_elemsS (elems : List G) (m : Nat) :
+    (elemsS elems m).length = (subsetsOf elems m).length := by
+  rw [elemsS_eq, length_pfilter, ← card_true]
+  apply card_congr
+  intro x hx
+  exact ⟨fun _ => trivial, fun _ => hx⟩
+
+/-- `elemsS` enumerates `Subsets elems m`. (minilib states it for
+`(subsetsOf elems m).attach`.) -/
+theorem isEnumOf_subsets {elems : List G} (he : FiniteGroup.IsEnum elems)
+    (m : Nat) : IsEnumOf (elemsS elems m) := by
+  rw [elemsS_eq]
+  constructor
+  · exact nodup_pmap (nodup_subsetsOf he m) (fun a _ b _ h => congrArg Subsets.val h)
+  · intro x
+    have hm := mem_pfilter (P := fun S => S ∈ subsetsOf elems m)
+      (mk := fun S h => (⟨S, h⟩ : Subsets elems m)) x.mem x.mem
+    have e : x = ⟨x.val, x.mem⟩ := Subsets.ext rfl
+    rw [← e] at hm
+    exact hm
+
+/-- **The orbit sizes add up to the number of points** (a list of representatives). -/
+theorem sum_orbit_count {X : Type} {act : G → X → X}
+    {elemsX : List X} {reps : List X} (hreps : IsReps act reps) :
+    sumOver reps (fun r => card elemsX (orbit act r)) = elemsX.length :=
+  (length_eq_sum_orbit hreps).symm
+
+/-- **A stabilizer is no larger than the subset**: `h ↦ h·s₀` (`s₀ ∈ S`) is injective. -/
+theorem stabilizer_card_le {elems : List G} (he : FiniteGroup.IsEnum elems)
+    {S : Set G} {s0 : G} (hs0 : S s0) :
+    card elems (stabilizer actSub S) ≤ card elems S := by
+  refine count_le_of_inj he.left he.right (f := fun h => h * s0) ?_ ?_
+  · intro h hh
+    have hh' : actSub h S = S := hh
+    have hm : actSub h S (h * s0) := by
+      rw [actSub_eq]
+      exact ⟨s0, hs0, rfl⟩
+    rw [hh'] at hm
+    exact hm
+  · intro x y _ _ h
+    exact mul_right_cancel x s0 y h
+
+/-! ## Sylow's first theorem -/
+
+/-- **Sylow's first theorem** (Wielandt): `p` prime, `p^a ∣ |G|` ⇒ some subgroup has order
+exactly `p^a`. -/
+theorem sylow_first {elems : List G} (he : FiniteGroup.IsEnum elems)
+    {p a : Nat} (hp : Prime p) (hdvd : p ^ a ∣ elems.length) :
+    ∃ H : Set G, IsSubgroup H ∧ card elems H = p ^ a := by
+  have hpa : 0 < p ^ a := Nat.pow_pos hp.pos a
+  have hn : 0 < elems.length := length_pos_of_mem' (he.right Monoid.one)
+  obtain ⟨t, ht⟩ := dvd_iff.mp hdvd
+  have ht0 : 0 < t := by
+    cases _root_.Nat.eq_zero_or_pos t with
+    | inl h0 =>
+      rw [h0, _root_.Nat.mul_zero] at ht
+      omega
+    | inr h1 => exact h1
+  -- the number of subsets: `C(|G|, p^a) = t · u` with `p ∤ u`
+  have huex : ∃ u, Binomial.choose (p ^ a * t - 1) (p ^ a - 1) = u := ⟨_, rfl⟩
+  obtain ⟨u, hu⟩ := huex
+  have hu' : ¬p ∣ u := by
+    rw [← hu]
+    exact not_dvd_choose_pred hp t ht0
+  have hchoose : Binomial.choose elems.length (p ^ a) = t * u := by
+    rw [ht, choose_pow_mul_eq hp ht0, hu]
+  -- `t = p^v · t'`, `p ∤ t'`
+  obtain ⟨v, t', ht', hpt', ht'0⟩ := exists_pow_mul_not_dvd hp t ht0
+  -- the orbit decomposition
+  have hact : IsAction (actSub' he (m := p ^ a)) := isAction_actSub' he
+  have heX : IsEnumOf (elemsS elems (p ^ a)) := isEnumOf_subsets he (p ^ a)
+  obtain ⟨reps, hreps⟩ := exists_reps hact heX
+  have hsum : sumOver reps (fun r => card (elemsS elems (p ^ a)) (orbit (actSub' he) r))
+      = p ^ v * (t' * u) := by
+    rw [sum_orbit_count (elemsX := elemsS elems (p ^ a)) hreps, length_elemsS,
+      length_subsetsOf, hchoose, ht']
+    ring
+  -- some orbit has size not divisible by `p^(v+1)`
+  have hex : ∃ r, r ∈ reps ∧
+      ¬p ^ (v + 1) ∣ card (elemsS elems (p ^ a)) (orbit (actSub' he) r) := by
+    apply by_contra
+    intro hno
+    have hall : ∀ r, r ∈ reps →
+        p ^ (v + 1) ∣ card (elemsS elems (p ^ a)) (orbit (actSub' he) r) := by
+      intro r hr
+      apply by_contra
+      intro hnd
+      exact hno ⟨r, hr, hnd⟩
+    have hs := dvd_sumOver hall
+    rw [hsum] at hs
+    obtain ⟨c, hc⟩ := dvd_iff.mp hs
+    have hpc : p ∣ t' * u := by
+      apply dvd_intro c
+      apply _root_.Nat.eq_of_mul_eq_mul (Nat.pow_pos hp.pos v)
+      have e1 : t' * u * p ^ v = p ^ v * (t' * u) := by ring
+      have e2 : p * c * p ^ v = p ^ (v + 1) * c := by
+        rw [Nat.pow_succ]
+        ring
+      rw [e1, e2, hc]
+    cases euclid_lemma hp hpc with
+    | inl h1 => exact hpt' h1
+    | inr h1 => exact hu' h1
+  obtain ⟨r, _, hnotdvd⟩ := hex
+  -- orbit–stabilizer
+  have hOex : ∃ O, card (elemsS elems (p ^ a)) (orbit (actSub' he) r) = O := ⟨_, rfl⟩
+  obtain ⟨O, hO⟩ := hOex
+  have hStex : ∃ St, card elems (stabilizer (actSub' he) r) = St := ⟨_, rfl⟩
+  obtain ⟨St, hSt⟩ := hStex
+  have hOS : O * St = elems.length := by
+    rw [← hO, ← hSt]
+    exact orbit_stabilizer hact he heX r
+  have hOpos : 0 < O := by
+    rw [← hO]
+    exact card_pos_of_mem (mem_orbit_self hact r) (heX.right r)
+  have hStpos : 0 < St := by
+    rw [← hSt]
+    exact card_pos_of_mem (S := stabilizer (actSub' he) r) (hact.left r) (he.right Monoid.one)
+  -- `O = p^w · o'`, `p ∤ o'`, and `w ≤ v`
+  obtain ⟨w, o', hOw, hpo', _⟩ := exists_pow_mul_not_dvd hp O hOpos
+  have hwv : w ≤ v := by
+    apply by_contra
+    intro hle
+    apply hnotdvd
+    rw [hO]
+    apply dvd_intro (p ^ (w - (v + 1)) * o')
+    have hpow : p ^ w = p ^ (v + 1) * p ^ (w - (v + 1)) := by
+      rw [← Nat.pow_add]
+      have e : v + 1 + (w - (v + 1)) = w := by omega
+      rw [e]
+    rw [hOw, hpow]
+    ring
+  -- hence `p^a ∣ St`
+  have hpadvd : p ^ a ∣ St := by
+    have heq : o' * St = p ^ (a + v - w) * t' := by
+      apply _root_.Nat.eq_of_mul_eq_mul (Nat.pow_pos hp.pos w)
+      have e1 : o' * St * p ^ w = O * St := by
+        rw [hOw]
+        ring
+      have e2 : p ^ (a + v - w) * t' * p ^ w = p ^ (a + v - w) * p ^ w * t' := by ring
+      have e3 : a + v - w + w = a + v := by omega
+      rw [e1, e2, ← Nat.pow_add, e3, hOS, ht, ht', Nat.pow_add]
+      ring
+    have h2 : p ^ (a + v - w) ∣ St := pow_dvd_of_not_dvd_mul hp hpo' (dvd_intro t' heq)
+    exact dvd_trans (pow_dvd_pow p (by omega)) h2
+  -- the stabilizer (on subsets) has exactly `p^a` elements
+  have hScard : card elems r.val = p ^ a := (mem_subsetsOf he).mp r.mem
+  have hcpos : 0 < card elems r.val := by
+    rw [hScard]
+    exact hpa
+  obtain ⟨s0, hs0⟩ := exists_of_card_pos hcpos
+  have hStEq : St = card elems (stabilizer actSub r.val) := by
+    rw [← hSt]
+    apply card_congr
+    intro g _
+    constructor
+    · intro hg
+      have hg' : actSub' he g r = r := hg
+      show actSub g r.val = r.val
+      rw [← actSub'_val he, hg']
+    · intro hg
+      have hg' : actSub g r.val = r.val := hg
+      show actSub' he g r = r
+      apply Subsets.ext
+      rw [actSub'_val]
+      exact hg'
+  have hle : St ≤ p ^ a := by
+    have h := stabilizer_card_le he hs0
+    rw [hScard] at h
+    rw [hStEq]
+    exact h
+  have hge : p ^ a ≤ St := le_of_dvd hStpos hpadvd
+  refine ⟨stabilizer actSub r.val, stabilizer_isSubgroup isAction_actSub r.val, ?_⟩
+  rw [← hStEq]
+  omega
+
+/-- **Sylow `p`-subgroups exist**: some `b` and subgroup `H` have `|H| = p^b` and
+`p^(b+1) ∤ |G|`. -/
+theorem sylow_maximal {elems : List G} (he : FiniteGroup.IsEnum elems)
+    {p : Nat} (hp : Prime p) :
+    ∃ (b : Nat) (H : Set G), IsSubgroup H ∧ card elems H = p ^ b
+      ∧ ¬p ^ (b + 1) ∣ elems.length := by
+  have hn : 0 < elems.length := length_pos_of_mem' (he.right Monoid.one)
+  obtain ⟨b, t, ht, hpt, _⟩ := exists_pow_mul_not_dvd hp elems.length hn
+  obtain ⟨H, hH, hcard⟩ := sylow_first he hp (dvd_intro t ht)
+  refine ⟨b, H, hH, hcard, ?_⟩
+  intro hdvd
+  apply hpt
+  obtain ⟨c, hc⟩ := dvd_iff.mp hdvd
+  apply dvd_intro c
+  apply _root_.Nat.eq_of_mul_eq_mul (Nat.pow_pos hp.pos b)
+  have e1 : t * p ^ b = p ^ b * t := by ring
+  have e2 : p * c * p ^ b = p ^ (b + 1) * c := by
+    rw [Nat.pow_succ]
+    ring
+  rw [e1, e2, ← ht, hc]
+
+end Sylow
+
+end Leemath

@@ -1,0 +1,423 @@
+/-! # Leemath.SylowPrep
+
+**Preparation for Sylow's first theorem (Wielandt's proof).** Depends on `Vandermonde`
+(binomial coefficients), `NumberTheory` (primes, Euclid's lemma) and `GroupOrder` (counting).
+
+- `sublists l`: all sublists (subsequences) of `l`; `s ∈ sublists l ↔ Sublist s l`. Exactly
+  `C(|l|, m)` of them have length `m` (`length_filter_sublists`).
+- A sublist is determined by its members: if `l` has no duplicates and `Sublist s l`, then
+  keeping the entries of `l` that lie in `s` gives `s` (`filter_mem_eq_of_sublist`).
+- **`p` prime, `0 < j < p^a` ⇒ `p ∣ C(p^a, j)`** (`prime_dvd_choose_pow`): the absorption
+  identity `j·C(p^a, j) = p^a·C(p^a − 1, j − 1)` and "`p ∤ u`, `p^k ∣ u·v` ⇒ `p^k ∣ v`"
+  (`pow_dvd_of_not_dvd_mul`).
+- **`p ∤ C(p^a·t − 1, p^a − 1)`** for `t ≥ 1` (`not_dvd_choose_pred`): induction on `t`; in
+  Vandermonde's expansion every middle term is divisible by `p`.
+- **`C(p^a·t, p^a) = t·C(p^a·t − 1, p^a − 1)`** (`choose_pow_mul_eq`, absorption cancelling
+  `p^a`). Together: the power of `p` in `C(p^a·t, p^a)` is exactly the power of `p` in `t`, the
+  key to Wielandt's count.
+- Every positive integer is `p^v·t` with `p ∤ t` (`exists_pow_mul_not_dvd`).
+
+Differences from lean-minilib: Lee's core has no `List.Sublist`, so `Sublist` is defined here
+(same constructors). Lengths of `List.filter`s are counts `FiniteGroup.card` here, and
+`List.filter (· ∈ s)` is `filterP`, a filter by a classical predicate.
+-/
+import Leemath.Vandermonde
+import Leemath.NumberTheory
+import Leemath.GroupOrder
+
+namespace Leemath
+
+namespace Sylow
+
+open Leemath.Binomial Leemath.NumberTheory Leemath.FiniteGroup Leemath.Nat Classical
+
+/-! ## Enumerating and counting sublists -/
+
+section Sublists
+
+variable {α : Type}
+
+/-- `l₁` is a sublist (subsequence) of `l₂` (Lean core's `List.Sublist`). -/
+inductive Sublist {α : Type} : List α → List α → Prop where
+  | slnil : Sublist ([] : List α) []
+  | cons (a : α) {l₁ l₂ : List α} : Sublist l₁ l₂ → Sublist l₁ (a :: l₂)
+  | cons_cons (a : α) {l₁ l₂ : List α} : Sublist l₁ l₂ → Sublist (a :: l₁) (a :: l₂)
+
+theorem Sublist.subset {s l : List α} (h : Sublist s l) : ∀ x, x ∈ s → x ∈ l := by
+  induction h with
+  | slnil => exact fun x hx => hx
+  | cons a _ ih => exact fun x hx => List.mem_cons_of_mem a (ih x hx)
+  | cons_cons a _ ih =>
+    intro x hx
+    cases List.mem_cons.mp hx with
+    | inl e =>
+      rw [e]
+      exact List.mem_cons_self _ _
+    | inr hm => exact List.mem_cons_of_mem a (ih x hm)
+
+/-- All sublists of `l`, by recursion. -/
+def sublists : List α → List (List α)
+  | [] => [[]]
+  | a :: l => sublists l ++ (sublists l).map (fun s => a :: s)
+
+theorem sublists_nil : sublists ([] : List α) = [[]] unfolding sublists := rfl
+
+theorem sublists_cons (a : α) (l : List α) :
+    sublists (a :: l) = sublists l ++ (sublists l).map (fun s => a :: s) unfolding sublists :=
+  rfl
+
+/-- `s` is a member of `sublists l` iff it is a subsequence of `l`. -/
+theorem mem_sublists_iff {s l : List α} : s ∈ sublists l ↔ Sublist s l := by
+  constructor
+  · induction l generalizing s with
+    | nil =>
+      intro h
+      rw [sublists_nil] at h
+      cases List.mem_cons.mp h with
+      | inl e =>
+        rw [e]
+        exact Sublist.slnil
+      | inr h' => exact absurd h' (List.not_mem_nil s)
+    | cons a l ih =>
+      intro h
+      rw [sublists_cons] at h
+      cases List.mem_append.mp h with
+      | inl h' => exact Sublist.cons a (ih h')
+      | inr h' =>
+        obtain ⟨t, ht, e⟩ := ListPerm.mem_map_inv h'
+        rw [← e]
+        exact Sublist.cons_cons a (ih ht)
+  · intro h
+    induction h with
+    | slnil =>
+      rw [sublists_nil]
+      exact List.mem_cons_self _ _
+    | cons a _ ih =>
+      rw [sublists_cons]
+      exact List.mem_append_left _ ih
+    | cons_cons a _ ih =>
+      rw [sublists_cons]
+      exact List.mem_append_right _ (List.mem_map_of_mem ih)
+
+/-- After mapping `a :: ·`: `a :: s` has length `m + 1` iff `s` has length `m`. (Stated with
+counts in place of minilib's lengths of filters.) -/
+theorem length_filter_map_cons (a : α) (L : List (List α)) (m : Nat) :
+    card (L.map (fun s => a :: s)) (fun s => s.length = m + 1) = card L (fun s => s.length = m) := by
+  rw [card_map]
+  apply card_congr
+  intro s _
+  show (a :: s).length = m + 1 ↔ s.length = m
+  rw [ListPerm.length_cons']
+  constructor
+  · intro h
+    omega
+  · intro h
+    omega
+
+theorem card_append' (P : Set α) : (l m : List α) → card (l ++ m) P = card l P + card m P
+  | [], m => by rw [List.nil_append, card_nil, _root_.Nat.zero_add]
+  | a :: l, m => by
+    rw [List.cons_append, card_cons, card_cons, card_append' P l m, _root_.Nat.add_assoc]
+
+/-- **Exactly `C(|l|, m)` sublists have length `m`** (Pascal's recursion). (Stated with a
+count in place of minilib's length of a filter.) -/
+theorem length_filter_sublists : (l : List α) → (m : Nat) →
+    card (sublists l) (fun s => s.length = m) = Binomial.choose l.length m
+  | [], 0 => by
+    rw [sublists_nil, card_cons_pos (P := fun s : List α => s.length = 0) [] ListPerm.length_nil',
+      card_nil, ListPerm.length_nil', choose_zero_right]
+  | [], m + 1 => by
+    have h : ¬(([] : List α).length = m + 1) := by
+      rw [ListPerm.length_nil']
+      omega
+    rw [sublists_nil, card_cons_neg (P := fun s : List α => s.length = m + 1) [] h, card_nil,
+      ListPerm.length_nil', choose_zero_succ]
+  | a :: l, 0 => by
+    rw [sublists_cons, card_append', length_filter_sublists l 0]
+    have h0 : card ((sublists l).map (fun s => a :: s)) (fun s => s.length = 0) = 0 := by
+      rw [card_map]
+      apply card_eq_zero
+      intro s
+      show ¬((a :: s).length = 0)
+      rw [ListPerm.length_cons']
+      omega
+    rw [h0, choose_zero_right, choose_zero_right]
+  | a :: l, m + 1 => by
+    rw [sublists_cons, card_append', length_filter_sublists l (m + 1),
+      length_filter_map_cons a _ m, length_filter_sublists l m, ListPerm.length_cons',
+      choose_succ_succ, _root_.Nat.add_comm (Binomial.choose l.length (m + 1))]
+
+/-- Keep the entries satisfying `P` (a classical predicate). -/
+noncomputable def filterP (P : Set α) : List α → List α
+  | [] => []
+  | a :: l => if P a then a :: filterP P l else filterP P l
+
+theorem filterP_nil (P : Set α) : filterP P [] = [] unfolding filterP := rfl
+
+theorem filterP_cons (P : Set α) (a : α) (l : List α) :
+    filterP P (a :: l) = if P a then a :: filterP P l else filterP P l unfolding filterP := rfl
+
+theorem filterP_cons_pos {P : Set α} {a : α} (l : List α) (h : P a) :
+    filterP P (a :: l) = a :: filterP P l := by
+  rw [filterP_cons, if_pos h]
+
+theorem filterP_cons_neg {P : Set α} {a : α} (l : List α) (h : ¬P a) :
+    filterP P (a :: l) = filterP P l := by
+  rw [filterP_cons, if_neg h]
+
+theorem filterP_congr {P Q : Set α} : (l : List α) → (∀ x, x ∈ l → (P x ↔ Q x)) →
+    filterP P l = filterP Q l
+  | [], _ => by rw [filterP_nil, filterP_nil]
+  | a :: l, h => by
+    have ih := filterP_congr l (fun x hx => h x (List.mem_cons_of_mem a hx))
+    by_cases hP : P a
+    · rw [filterP_cons_pos l hP, filterP_cons_pos l ((h a (List.mem_cons_self a l)).mp hP), ih]
+    · have hQ : ¬Q a := fun hq => hP ((h a (List.mem_cons_self a l)).mpr hq)
+      rw [filterP_cons_neg l hP, filterP_cons_neg l hQ, ih]
+
+theorem mem_filterP {P : Set α} {x : α} : (l : List α) → (x ∈ filterP P l ↔ x ∈ l ∧ P x)
+  | [] => by
+    rw [filterP_nil]
+    constructor
+    · intro h
+      exact absurd h (List.not_mem_nil x)
+    · intro h
+      exact absurd h.left (List.not_mem_nil x)
+  | a :: l => by
+    have ih := mem_filterP (P := P) (x := x) l
+    by_cases hP : P a
+    · rw [filterP_cons_pos l hP]
+      constructor
+      · intro h
+        cases List.mem_cons.mp h with
+        | inl e =>
+          rw [e]
+          exact ⟨List.mem_cons_self a l, hP⟩
+        | inr hm => exact ⟨List.mem_cons_of_mem a (ih.mp hm).left, (ih.mp hm).right⟩
+      · intro h
+        cases List.mem_cons.mp h.left with
+        | inl e =>
+          rw [e]
+          exact List.mem_cons_self a _
+        | inr hm => exact List.mem_cons_of_mem a (ih.mpr ⟨hm, h.right⟩)
+    · rw [filterP_cons_neg l hP]
+      constructor
+      · intro h
+        exact ⟨List.mem_cons_of_mem a (ih.mp h).left, (ih.mp h).right⟩
+      · intro h
+        cases List.mem_cons.mp h.left with
+        | inl e =>
+          have hPx := h.right
+          rw [e] at hPx
+          exact absurd hPx hP
+        | inr hm => exact ih.mpr ⟨hm, h.right⟩
+
+/-- `filterP P l` is a sublist of `l`. -/
+theorem filterP_sublist (P : Set α) : (l : List α) → Sublist (filterP P l) l
+  | [] => by
+    rw [filterP_nil]
+    exact Sublist.slnil
+  | a :: l => by
+    by_cases hP : P a
+    · rw [filterP_cons_pos l hP]
+      exact Sublist.cons_cons a (filterP_sublist P l)
+    · rw [filterP_cons_neg l hP]
+      exact Sublist.cons a (filterP_sublist P l)
+
+/-- The length of `filterP P l` is the count of `P` in `l`. -/
+theorem length_filterP (P : Set α) : (l : List α) → (filterP P l).length = card l P
+  | [] => by rw [filterP_nil, card_nil, ListPerm.length_nil']
+  | a :: l => by
+    by_cases hP : P a
+    · rw [filterP_cons_pos l hP, card_cons_pos l hP, ListPerm.length_cons', length_filterP P l]
+      omega
+    · rw [filterP_cons_neg l hP, card_cons_neg l hP, length_filterP P l]
+
+/-- **A sublist is determined by its members**: `e` without duplicates and `Sublist s e` ⇒
+keeping the entries of `e` that lie in `s` gives `s`. -/
+theorem filter_mem_eq_of_sublist {s e : List α} (he : ListPerm.Nodup e) (h : Sublist s e) :
+    filterP (fun x => x ∈ s) e = s := by
+  revert he
+  induction h with
+  | slnil =>
+    intro _
+    rw [filterP_nil]
+  | cons a h ih =>
+    intro he
+    obtain ⟨ha, he'⟩ := ListPerm.nodup_cons.mp he
+    have has : ¬(a ∈ _) := fun has => ha (h.subset a has)
+    rw [filterP_cons_neg _ has, ih he']
+  | cons_cons a h ih =>
+    intro he
+    obtain ⟨ha, he'⟩ := ListPerm.nodup_cons.mp he
+    rw [filterP_cons_pos _ (List.mem_cons_self a _)]
+    have hc := filterP_congr (P := fun x => x ∈ a :: _) (Q := fun x => x ∈ _) _
+      (fun x hx => by
+        constructor
+        · intro hm
+          cases List.mem_cons.mp hm with
+          | inl e =>
+            rw [e] at hx
+            exact absurd hx ha
+          | inr hm => exact hm
+        · intro hm
+          exact List.mem_cons_of_mem a hm)
+    rw [hc, ih he']
+
+end Sublists
+
+/-! ## Binomial coefficients and prime powers -/
+
+/-- `p` prime, `p ∤ u`, `p^k ∣ u·v` ⇒ **`p^k ∣ v`** (Euclid's lemma, one factor at a time). -/
+theorem pow_dvd_of_not_dvd_mul {p u : Nat} (hp : Prime p) (hu : ¬p ∣ u) :
+    ∀ {k v : Nat}, p ^ k ∣ u * v → p ^ k ∣ v := by
+  intro k
+  induction k with
+  | zero =>
+    intro v _
+    rw [Nat.pow_zero]
+    exact one_dvd v
+  | succ k ih =>
+    intro v h
+    have hpv : p ∣ v := by
+      have h1 : p ∣ u * v := dvd_trans (dvd_intro (p ^ k) (by rw [Nat.pow_succ, _root_.Nat.mul_comm])) h
+      cases euclid_lemma hp h1 with
+      | inl h2 => exact absurd h2 hu
+      | inr h2 => exact h2
+    obtain ⟨v', hv'⟩ := dvd_iff.mp hpv
+    rw [hv'] at h ⊢
+    have h2 : p ^ k ∣ u * v' := by
+      obtain ⟨c, hc⟩ := dvd_iff.mp h
+      apply dvd_intro c
+      apply _root_.Nat.eq_of_mul_eq_mul hp.pos
+      have e1 : u * v' * p = u * (p * v') := by ring
+      have e2 : p ^ k * c * p = p ^ (k + 1) * c := by
+        rw [Nat.pow_succ]
+        ring
+      rw [e1, e2, hc]
+    obtain ⟨c, hc⟩ := dvd_iff.mp (ih h2)
+    apply dvd_intro c
+    rw [hc, Nat.pow_succ]
+    ring
+
+/-- **`p` prime, `0 < j < p^a` ⇒ `p ∣ C(p^a, j)`.** -/
+theorem prime_dvd_choose_pow {p a j : Nat} (hp : Prime p)
+    (hj0 : 0 < j) (hj : j < p ^ a) : p ∣ Binomial.choose (p ^ a) j := by
+  apply by_contra
+  intro hnot
+  have hpa : 0 < p ^ a := Nat.pow_pos hp.pos a
+  have habs := succ_mul_choose (p ^ a - 1) (j - 1)
+  have e1 : j - 1 + 1 = j := by omega
+  have e2 : p ^ a - 1 + 1 = p ^ a := by omega
+  rw [e1, e2] at habs
+  -- `p^a ∣ j · C(p^a, j) = C(p^a, j) · j`, and `p ∤ C(p^a, j)` ⇒ `p^a ∣ j`
+  have hdvd : p ^ a ∣ Binomial.choose (p ^ a) j * j :=
+    dvd_intro (Binomial.choose (p ^ a - 1) (j - 1)) (by rw [_root_.Nat.mul_comm (Binomial.choose (p ^ a) j) j]; exact habs)
+  have hja : p ^ a ∣ j := pow_dvd_of_not_dvd_mul hp hnot hdvd
+  have := le_of_dvd hj0 hja
+  omega
+
+/-- If `p` divides every term, it divides the sum. -/
+theorem dvd_sumN {p : Nat} {f : Nat → Nat} :
+    ∀ {m : Nat}, (∀ j, j < m → p ∣ f j) → p ∣ sumN f m := by
+  intro m
+  induction m with
+  | zero =>
+    intro _
+    rw [sumN_at_zero]
+    exact dvd_zero p
+  | succ m ih =>
+    intro h
+    rw [sumN_succ]
+    exact dvd_add (ih (fun j hj => h j (by omega))) (h m (by omega))
+
+/-- **`p ∤ C(p^a·t − 1, p^a − 1)`** (`t ≥ 1`): induction on `t`; every middle term of
+Vandermonde's expansion is divisible by `p`. -/
+theorem not_dvd_choose_pred {p a : Nat} (hp : Prime p) :
+    ∀ t : Nat, 1 ≤ t → ¬p ∣ Binomial.choose (p ^ a * t - 1) (p ^ a - 1) := by
+  intro t
+  induction t with
+  | zero =>
+    intro h
+    omega
+  | succ t ih =>
+    intro _
+    have hpa : 0 < p ^ a := Nat.pow_pos hp.pos a
+    cases _root_.Nat.eq_zero_or_pos t with
+    | inl ht =>
+      rw [ht, _root_.Nat.zero_add, _root_.Nat.mul_one, choose_self]
+      intro h
+      have := le_of_dvd (by omega) h
+      have := hp.two_le
+      omega
+    | inr ht =>
+      have htop : p ^ a * (t + 1) - 1 = p ^ a + (p ^ a * t - 1) := by
+        have h1 : p ^ a * (t + 1) = p ^ a * t + p ^ a := _root_.Nat.mul_succ _ _
+        have h2 : 0 < p ^ a * t := _root_.Nat.mul_pos hpa ht
+        omega
+      have e : p ^ a - 1 + 1 = p ^ a := by omega
+      have hvand := vandermonde (p ^ a * t - 1) (p ^ a) (p ^ a - 1)
+      rw [← htop, e] at hvand
+      -- split off the term `k = 0`
+      have hsplit : sumN (fun k => Binomial.choose (p ^ a) k
+            * Binomial.choose (p ^ a * t - 1) (p ^ a - 1 - k)) (p ^ a)
+          = Binomial.choose (p ^ a * t - 1) (p ^ a - 1)
+            + sumN (fun j => Binomial.choose (p ^ a) (j + 1)
+                * Binomial.choose (p ^ a * t - 1) (p ^ a - 1 - (j + 1))) (p ^ a - 1) := by
+        have hsh := sumN_shift (fun k => Binomial.choose (p ^ a) k
+          * Binomial.choose (p ^ a * t - 1) (p ^ a - 1 - k)) (p ^ a - 1)
+        rw [e] at hsh
+        rw [hsh, choose_zero_right, _root_.Nat.one_mul, Nat.sub_zero]
+      rw [hsplit] at hvand
+      intro hdvd
+      rw [← hvand] at hdvd
+      have hrest : p ∣ sumN (fun j => Binomial.choose (p ^ a) (j + 1)
+            * Binomial.choose (p ^ a * t - 1) (p ^ a - 1 - (j + 1))) (p ^ a - 1) := by
+        apply dvd_sumN
+        intro j hj
+        show p ∣ Binomial.choose (p ^ a) (j + 1) * Binomial.choose (p ^ a * t - 1) (p ^ a - 1 - (j + 1))
+        exact dvd_mul_of_dvd (prime_dvd_choose_pow hp (by omega) (by omega)) _
+      rw [_root_.Nat.add_comm] at hdvd
+      exact ih ht (dvd_add_right hdvd hrest)
+
+/-- **`C(p^a·t, p^a) = t · C(p^a·t − 1, p^a − 1)`** (`t ≥ 1`, absorption identity). -/
+theorem choose_pow_mul_eq {p a t : Nat} (hp : Prime p) (ht : 1 ≤ t) :
+    Binomial.choose (p ^ a * t) (p ^ a) = t * Binomial.choose (p ^ a * t - 1) (p ^ a - 1) := by
+  have hpa : 0 < p ^ a := Nat.pow_pos hp.pos a
+  have habs := succ_mul_choose (p ^ a * t - 1) (p ^ a - 1)
+  have hpt : 0 < p ^ a * t := _root_.Nat.mul_pos hpa (by omega)
+  have e1 : p ^ a - 1 + 1 = p ^ a := by omega
+  have e2 : p ^ a * t - 1 + 1 = p ^ a * t := by omega
+  rw [e1, e2] at habs
+  apply _root_.Nat.eq_of_mul_eq_mul hpa
+  have e : t * Binomial.choose (p ^ a * t - 1) (p ^ a - 1) * p ^ a
+      = p ^ a * t * Binomial.choose (p ^ a * t - 1) (p ^ a - 1) := by ring
+  rw [e, ← habs]
+  exact _root_.Nat.mul_comm _ _
+
+/-- Every positive integer is `p^v · t` with `p ∤ t` (pull out the largest power of `p`). -/
+theorem exists_pow_mul_not_dvd {p : Nat} (hp : Prime p) :
+    ∀ n : Nat, 0 < n → ∃ v t, n = p ^ v * t ∧ ¬p ∣ t ∧ 0 < t := by
+  apply Leemath.Nat.strong_induction (P := fun n => 0 < n → ∃ v t, n = p ^ v * t ∧ ¬p ∣ t ∧ 0 < t)
+  intro n ih hn
+  by_cases h : p ∣ n
+  · obtain ⟨n', hn'⟩ := dvd_iff.mp h
+    have hpos : 0 < n' := by
+      cases _root_.Nat.eq_zero_or_pos n' with
+      | inl h0 =>
+        rw [h0, _root_.Nat.mul_zero] at hn'
+        omega
+      | inr h1 => exact h1
+    have hlt : n' < n := by
+      have h2 : 2 * n' ≤ p * n' := _root_.Nat.mul_le_mul_right n' hp.two_le
+      omega
+    obtain ⟨v, t, ht, hpt, ht0⟩ := ih n' hlt hpos
+    refine ⟨v + 1, t, ?_, hpt, ht0⟩
+    rw [hn', ht, Nat.pow_succ]
+    ring
+  · refine ⟨0, n, ?_, h, hn⟩
+    rw [Nat.pow_zero, _root_.Nat.one_mul]
+
+end Sylow
+
+end Leemath
