@@ -1,0 +1,166 @@
+/-! # Leemath.RingHom
+
+Ring homomorphisms and ideals. Depends only on `Algebra`, `Set` and `Function` (modelled on
+`GroupHom`).
+
+- Ring homomorphisms `IsRingHom` keep `+`, `*` and `1`; hence `0`, negation and subtraction
+  (`hom_zero`, `hom_neg`, `hom_sub`); composites are ring homomorphisms.
+- Ideals `IsIdeal` (commutative rings): contain `0`, closed under `+`, absorb `*`; hence closed
+  under negation.
+- **The kernel is an ideal** (`ker_isIdeal`); **a homomorphism is injective ⇔ its kernel is
+  `{0}`** (`injective_iff_ker`).
+- Principal ideals `span a = {r·a}`; an ideal containing `1` is everything; intersections.
+- **A field has only trivial ideals** (`field_ideal`); **a ring homomorphism out of a field is
+  injective** (`field_hom_injective`).
+-/
+import Leemath.Algebra
+import Leemath.Set
+import Leemath.Function
+
+namespace Leemath
+
+namespace RingHom
+
+open Leemath.Ring Leemath.Set
+
+variable {R S T : Type} [Ring R] [Ring S] [Ring T]
+
+/-- A ring homomorphism keeps `+`, `*` and `1`. -/
+abbrev IsRingHom (f : R → S) : Prop :=
+  (∀ a b, f (a + b) = f a + f b) ∧ (∀ a b, f (a * b) = f a * f b) ∧ f 1 = 1
+
+/-- **Ring homomorphisms keep `0`.** -/
+theorem hom_zero {f : R → S} (hf : IsRingHom f) : f 0 = 0 := by
+  have h : f 0 + f 0 = f 0 + 0 := by rw [← hf.left, add_zero, add_zero]
+  exact add_left_cancel _ _ _ h
+
+/-- **Ring homomorphisms keep negation**: `f(−a) = −f(a)`. -/
+theorem hom_neg {f : R → S} (hf : IsRingHom f) (a : R) : f (-a) = -(f a) := by
+  apply neg_unique
+  rw [← hf.left, add_left_neg, hom_zero hf]
+
+/-- Ring homomorphisms keep subtraction. -/
+theorem hom_sub {f : R → S} (hf : IsRingHom f) (a b : R) : f (a - b) = f a - f b := by
+  rw [sub_eq_add_neg, hf.left, hom_neg hf, sub_eq_add_neg]
+
+/-- A composite of ring homomorphisms is a ring homomorphism. -/
+theorem isRingHom_comp {g : S → T} {f : R → S} (hg : IsRingHom g) (hf : IsRingHom f) :
+    IsRingHom (fun x => g (f x)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro a b
+    show g (f (a + b)) = g (f a) + g (f b)
+    rw [hf.left, hg.left]
+  · intro a b
+    show g (f (a * b)) = g (f a) * g (f b)
+    rw [hf.right.left, hg.right.left]
+  · show g (f 1) = 1
+    rw [hf.right.right, hg.right.right]
+
+/-- The kernel: the elements sent to `0`. -/
+abbrev ker (f : R → S) : Set R := fun a => f a = 0
+
+/-- **A ring homomorphism is injective ⇔ its kernel is `{0}`.** -/
+theorem injective_iff_ker {f : R → S} (hf : IsRingHom f) :
+    Leemath.Function.Injective f ↔ ∀ a, f a = 0 → a = 0 := by
+  constructor
+  · intro hinj a ha
+    apply hinj
+    rw [ha, hom_zero hf]
+  · intro hker a b hab
+    -- `f(a − b) = f a − f b = 0` ⇒ `a − b = 0` ⇒ `a = b`
+    have h : f (a - b) = 0 := by rw [hom_sub hf, hab, sub_self]
+    exact sub_eq_zero (hker _ h)
+
+/-! ## Ideals (commutative rings) -/
+
+section Ideal
+
+variable {A B : Type} [CommRing A] [Ring B]
+
+/-- An ideal: contains `0`, closed under `+`, absorbs `*`. -/
+abbrev IsIdeal (I : Set A) : Prop :=
+  (0 : A) ∈ I ∧ (∀ a b, a ∈ I → b ∈ I → a + b ∈ I) ∧ (∀ r a, a ∈ I → r * a ∈ I)
+
+/-- Ideals are closed under negation: `−a = (−1)·a`. -/
+theorem ideal_neg {I : Set A} (hI : IsIdeal I) {a : A} (ha : a ∈ I) : -a ∈ I := by
+  have h := hI.right.right (-1) a ha
+  rw [neg_mul, Ring.one_mul] at h
+  exact h
+
+/-- **The kernel is an ideal.** -/
+theorem ker_isIdeal {f : A → B} (hf : IsRingHom f) : IsIdeal (ker f) := by
+  refine ⟨hom_zero hf, ?_, ?_⟩
+  · intro a b ha hb
+    have ha' : f a = 0 := ha
+    have hb' : f b = 0 := hb
+    show f (a + b) = 0
+    rw [hf.left, ha', hb', add_zero]
+  · intro r a ha
+    have ha' : f a = 0 := ha
+    show f (r * a) = 0
+    rw [hf.right.left, ha', mul_zero]
+
+/-- The principal ideal `(a) = {r·a}`. -/
+abbrev span (a : A) : Set A := fun x => ∃ r, x = r * a
+
+/-- **A principal ideal is an ideal**, and contains `a`. -/
+theorem span_isIdeal (a : A) : IsIdeal (span a) ∧ a ∈ span a := by
+  refine ⟨⟨⟨0, (zero_mul a).symm⟩, ?_, ?_⟩, ⟨1, (Ring.one_mul a).symm⟩⟩
+  · intro x y hx hy
+    obtain ⟨r, hr⟩ := (hx : ∃ r, x = r * a)
+    obtain ⟨s, hs⟩ := (hy : ∃ s, y = s * a)
+    show ∃ u, x + y = u * a
+    exact ⟨r + s, by rw [hr, hs, right_distrib]⟩
+  · intro t x hx
+    obtain ⟨r, hr⟩ := (hx : ∃ r, x = r * a)
+    show ∃ u, t * x = u * a
+    exact ⟨t * r, by rw [hr, Ring.mul_assoc]⟩
+
+/-- An ideal containing `1` is the whole ring. -/
+theorem ideal_eq_univ {I : Set A} (hI : IsIdeal I) (h1 : (1 : A) ∈ I) (a : A) : a ∈ I := by
+  have h := hI.right.right a 1 h1
+  rw [Ring.mul_one] at h
+  exact h
+
+/-- **An intersection of ideals is an ideal.** -/
+theorem isIdeal_inter {I J : Set A} (hI : IsIdeal I) (hJ : IsIdeal J) : IsIdeal (I ∩ J) := by
+  refine ⟨mem_inter.mpr ⟨hI.left, hJ.left⟩, ?_, ?_⟩
+  · intro a b ha hb
+    have ha' := mem_inter.mp ha
+    have hb' := mem_inter.mp hb
+    exact mem_inter.mpr ⟨hI.right.left a b ha'.left hb'.left, hJ.right.left a b ha'.right hb'.right⟩
+  · intro r a ha
+    have ha' := mem_inter.mp ha
+    exact mem_inter.mpr ⟨hI.right.right r a ha'.left, hJ.right.right r a ha'.right⟩
+
+end Ideal
+
+/-! ## Ideals and homomorphisms of fields -/
+
+section FieldIdeal
+
+variable {F B : Type} [Field F] [Ring B]
+
+/-- **A field has only trivial ideals**: an ideal with a nonzero element is everything. -/
+theorem field_ideal {I : Set F} (hI : IsIdeal I) {a : F} (ha : a ∈ I) (hne : a ≠ 0) (x : F) :
+    x ∈ I := by
+  apply ideal_eq_univ hI _ x
+  have h := hI.right.right (Field.inv a) a ha
+  rw [CommRing.mul_comm, Field.mul_inv_cancel a hne] at h
+  exact h
+
+/-- **A ring homomorphism out of a field is injective**: `f a = 0`, `a ≠ 0` ⇒
+`1 = f(a·a⁻¹) = 0`, a contradiction. -/
+theorem field_hom_injective {f : F → B} (hf : IsRingHom f) : Leemath.Function.Injective f := by
+  apply (injective_iff_ker hf).mpr
+  intro a ha
+  apply by_contra
+  intro hne
+  apply (Ring.zero_ne_one : (0 : B) ≠ 1)
+  rw [← hf.right.right, ← Field.mul_inv_cancel a hne, hf.right.left, ha, zero_mul]
+
+end FieldIdeal
+
+end RingHom
+
+end Leemath

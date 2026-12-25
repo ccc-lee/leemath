@@ -25,6 +25,7 @@ import Leemath.Nicomachus
 import Leemath.FermatNumbers
 import Leemath.Mersenne
 import Leemath.GroupHom
+import Leemath.RingHom
 import Leemath.ChooseIdent
 import Leemath.Vandermonde
 import Leemath.CentralBinom
