@@ -25,7 +25,7 @@ is not … over `Rat`").
 **Workaround.** Port the modules that do not need `Real` first (logic, sets, algebra, number
 theory, combinatorics). For `Real` itself, order lemmas proved by hand from the class fields.
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.16 via `Std.OrderedField` (`LinOrdRing`); leemath bridges to it in `OrderBridge`. `r1` itself still fails by design: it states a generic field without the class.
 
 ## 2. `ring`: internal error on `0`/`1` of a `CommRing` given by `Zero`/`One`
 
@@ -41,7 +41,7 @@ in general) from the class (e.g. optional fields or a `CommRing.ofNat_eq` lemma 
 
 **Workaround.** `rw [← CommRing.intCast_one, ← CommRing.intCast_zero]` before `ring`.
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.17 (`ring` rewrites `0`/`1` with `intCast_zero`/`intCast_one` in scope; reproducer passes).
 
 ## 3. Core library gaps: `Fin`, `Function.Injective`, `Dvd`/`∣`, `List.Perm`, common `Nat` names
 
@@ -61,7 +61,7 @@ Function.lee, Finite.lee), `Leemath.Dvd` + global `∣`, `Leemath.Int.dvd`,
 (src/Leemath/NatBasic.lee). If Lee adds them, leemath switches to Lee's and drops its copies
 (note: leemath's global `∣` operator would clash with a core one).
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.17: `Std.Nat`, `Std.Function`, `Std.Fin`, `Std.Dvd`, `Std.Perm` (reproducer passes with those imports). leemath still uses its own copies; switching is a follow-up.
 
 ## 4. `omega` fails on products of literal subterms
 
@@ -89,7 +89,7 @@ instance: "an abbrev may not list `unfolding`" (`doc/repro/r5a_decide_in_instanc
 
 Another workaround: `by show (0 : Rat) ≠ 1; exact …` (used in `tests/order.lee`).
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.17 (r5a, r5b pass).
 
 ## 6. `linarith` over `Int` fails on an equation with `Nat` casts
 
@@ -101,7 +101,7 @@ Update: casts are not needed. Any `=` goal over `Int` fails the same way:
 
 **Workaround.** `rw [← h2]; ring`.
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.17 (r6, r7_linarith_int_eq pass).
 
 ## 7. Typed `obtain ⟨…⟩ : T := e` is not parsed
 
@@ -112,7 +112,7 @@ type ascription) is used throughout lean-minilib; Lee reports "expected `:=`, fo
 
 **Workaround.** `have h' : ∃ z, x = z + 1 := …` then `obtain ⟨z, hz⟩ := h'`.
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.17 (r7_typed_obtain passes).
 
 ## 8. `ring` over `Int` hits the step limit inside a longer proof
 
@@ -124,7 +124,7 @@ To reproduce: replace `exact cassini_step _ _` in `src/Leemath/Fibonacci.lee` wi
 
 **Workaround.** A separate lemma over plain `Int` variables (`Fibonacci.cassini_step`).
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.17.
 
 ## 9. `omega` cannot combine parity facts with an order fact
 
@@ -139,7 +139,7 @@ compound terms (`countInc L v`), and for goals with `(0 + 1) % 2` on one side.
 **Workaround**: `by_cases e : a = b` (then `rw [e] at h1; omega` / `omega`), and stating the
 arithmetic as small lemmas over variables (`Graph.lt_of_odd_of_even`, `Graph.even_of_add_eq`).
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** fixed in lee 1.4.17.
 
 ## 10. `rw` closes the goal by evaluation, so the next tactic fails with "no goals left"
 
@@ -155,7 +155,7 @@ theorem t (l : List Nat) (h : l.length = 3) : l.length + 1 - 1 = 3 := by
 needs the next tactic depends on this, which makes ported proofs brittle.
 **Workaround**: `all_goals omega` (or `all_goals rfl`) after such a `rw`.
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** planned for lee v2.0.
 
 ## 11. `induction … with | @step y w _ h ih`: no way to name a constructor's implicit fields
 
@@ -174,7 +174,7 @@ The implicit indices stay inaccessible (`v✝`), so they cannot be mentioned in 
 **Workaround**: move the step into a separate lemma taking the hypotheses (implicit arguments are
 then unified): `Graph.reach_erase_leaf_step`, `Graph.exists_unused_incident_step`.
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey). Planned for lee v2.x.
 
 ## 12. `obtain ⟨a, -, b⟩` (clear pattern `-`) is not supported
 
@@ -186,7 +186,7 @@ theorem t (h : ∃ a b : Nat, a = b) : True := by
 
 **Workaround**: `_`.
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey). Planned for lee v2.x.
 
 ## 13. Multi-line structure instances need commas
 
@@ -201,7 +201,7 @@ def p : P :=
 
 Lean accepts fields separated by newlines. **Workaround**: `{ a := 1, b := 2 }` with commas.
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey). Planned for lee v2.x.
 
 ## 14. `instance : DecidableEq T` is refused
 
@@ -219,7 +219,7 @@ instance : DecidableEq C := fun x y => by
 
 **Workaround**: `instance (x y : C) : Decidable (x = y) := …` (`Prod.decEq'`, `Fin.decEq'`).
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey). Planned for lee v2.x.
 
 ## 15. Elaborator `rfl` has no structure eta for pairs
 
@@ -230,7 +230,7 @@ theorem eta (e : Nat × Nat) : (e.1, e.2) = e := rfl   -- error: type mismatch
 The kernel has structure eta (SKILL.md), the elaborator's unifier does not.
 **Workaround**: `by cases e with | mk a b => rfl` (`Leemath.pair_eta`).
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey). Planned for lee v2.x.
 
 ## 16. Core list library gaps (extends lee-requests #3)
 
@@ -245,7 +245,7 @@ Missing in Lee's core/`Std.List`, now in `src/Leemath/ListBasic.lee`: `List.Nodu
 lawful-`==` assumption (`Leemath.LawfulBEq`, with `Nat` and pair instances). Wanted: these
 in `Std.List`, and a `LawfulBEq` class (or `erase` over `DecidableEq`).
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey). Planned for lee v2.x.
 
 ## 17. `decide` cannot range over `Fin n` (no `Fintype`/bounded-∀ decidability)
 
@@ -255,7 +255,7 @@ Lean proves `cycleColor_no_mono` by `decide` on `∀ x y z : Fin 5, ¬MonoTriang
 `by decide` on `allBelow … = true` with `unfolding allBelow cycleColor`
 (`HallRamsey.cycleColor_no_mono_check`).
 
-**Status.** requested 2026-12-25 (found porting Graph/HallRamsey).
+**Status.** requested 2026-12-25 (found porting Graph/HallRamsey). Planned for lee v2.x.
 
 ## 18. `omega` gives up on small `%`/`/` facts over unbounded variables
 
@@ -282,7 +282,7 @@ where clearing them helped.
 `mod_four_of_dvd_sq_add_one`, PrimeThree `exists_prime_mod_four_three`); a small lemma for
 `a3` (SqrtOneMod `half_add_half`); `clear` unrelated hypotheses before `omega`.
 
-**Status.** requested 2026-12-25 (found porting TwoSquares/QuadResidue).
+**Status.** partly fixed in lee 1.4.17: `a3` passes; `a1`, `a2` still fail (need integer bound tightening; planned for v2.x).
 
 ## 19. `linarith` over a non-`Rat` `Std.OrderedField`: `=` facts and the carrier's own `0`/`1`
 
@@ -306,7 +306,7 @@ normalisation lemma.
 **Workaround.** (b) `rw [← intCast_zero, ← intCast_one] at *` before `linarith`; (a) none yet:
 split equalities into `≤` by hand (`le_of_eq`).
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.17 (all three parts; reproducer passes).
 
 ## 20. `linarith` fails in a long context; the same step passes as a standalone lemma
 
@@ -354,4 +354,4 @@ seems dropped, and `rfl` then counts as one argument too many. Lean accepts it.
 
 **Workaround.** Local definitions, as listed.
 
-**Status.** requested 2026-12-26.
+**Status.** requested 2026-12-26. Planned for lee v2.x.
