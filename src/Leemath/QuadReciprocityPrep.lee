@@ -1,0 +1,875 @@
+/-! # Leemath.QuadReciprocityPrep
+
+**The Legendre symbol and Gauss's lemma** (the groundwork for quadratic reciprocity). No axioms
+beyond `propext` and `Classical.choice`. Builds on `PrimitiveRoot` (Euclid's lemma over `Int`) and
+`QuadResidue` (`pow_pred_mod`, `odd_of_prime`).
+
+- `sumTo f n = f 0 + ⋯ + f (n − 1)`, the products `prodTo`/`prodToZ`, and their invariance under
+  permutations (an injective self-map keeps the sum/product): leemath has no `Finset`, and these
+  are the minimal tools for the counting arguments.
+- **Euler's criterion** (`euler_criterion`): for an odd prime `p` and `m = (p − 1)/2`,
+  `aᵐ mod p ∈ {0, 1, p − 1}`, and it is `0` exactly when `p ∣ a`.
+- `legendre p a : Int`, defined by Euler's criterion: `0` if `p ∣ a`, `1` if `aᵐ ≡ 1`, otherwise
+  `−1`. **Multiplicative** (`legendre_mul`), depends only on `a mod p` (`legendre_mod`),
+  `legendre_one`, `legendre_sq` (`p ∤ a ⇒ (a²/p) = 1`).
+- **Gauss's lemma** (`gauss_lemma`): for `p ∤ a`, `(a/p) = (−1)^μ`, where `μ = gaussMu p a` counts
+  the least positive residues of `a, 2a, …, ma` that exceed `m`. Proof: the folded residues
+  `foldRes p a k` are a permutation of `1, …, m`; compare the two products modulo `p`.
+
+Differences from lean-minilib:
+- Lee's `Int` has no `^`: `(x : Int) ^ n` is `npow x n` throughout.
+- `List.range n` is `rangeN n` (`n − 1, …, 0`); `List.prod` on `Nat` is `prodL`; the integer list
+  product is `prodZL` (defined here). `List.Perm` and `Nodup` are `Leemath.ListPerm`'s, and
+  `∀ a ∈ l, …` is written `∀ a, a ∈ l → …`.
+- Lee has no `min`: `sumTo_indicator_lt` states `min t n` as `if t ≤ n then t else n`.
+-/
+import Leemath.PrimitiveRoot
+import Leemath.SqrtOneMod
+import Leemath.FourSquares
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat Leemath.ListPerm
+
+/-! ## Finite sums and products (`sumTo`/`prodTo`) and permutation invariance -/
+
+/-- `sumTo f n = f 0 + f 1 + ⋯ + f (n − 1)`. -/
+def sumTo (f : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => sumTo f n + f n
+
+/-- `prodTo f n = f 0 · f 1 · ⋯ · f (n − 1)`. -/
+def prodTo (f : Nat → Nat) : Nat → Nat
+  | 0 => 1
+  | n + 1 => prodTo f n * f n
+
+/-- The integer product `prodToZ f n = f 0 · ⋯ · f (n − 1)`. -/
+def prodToZ (f : Nat → Int) : Nat → Int
+  | 0 => 1
+  | n + 1 => prodToZ f n * f n
+
+theorem sumTo_zero (f : Nat → Nat) : sumTo f 0 = 0 unfolding sumTo := rfl
+theorem sumTo_succ (f : Nat → Nat) (n : Nat) : sumTo f (n + 1) = sumTo f n + f n
+    unfolding sumTo := rfl
+theorem prodTo_zero (f : Nat → Nat) : prodTo f 0 = 1 unfolding prodTo := rfl
+theorem prodTo_succ (f : Nat → Nat) (n : Nat) : prodTo f (n + 1) = prodTo f n * f n
+    unfolding prodTo := rfl
+theorem prodToZ_zero (f : Nat → Int) : prodToZ f 0 = 1 unfolding prodToZ := rfl
+theorem prodToZ_succ (f : Nat → Int) (n : Nat) : prodToZ f (n + 1) = prodToZ f n * f n
+    unfolding prodToZ := rfl
+
+theorem sumTo_congr {f g : Nat → Nat} {n : Nat} (h : ∀ k, k < n → f k = g k) :
+    sumTo f n = sumTo g n := by
+  induction n with
+  | zero => rw [sumTo_zero, sumTo_zero]
+  | succ n ih =>
+    rw [sumTo_succ, sumTo_succ, ih (fun k hk => h k (by omega)), h n (by omega)]
+
+theorem prodTo_congr {f g : Nat → Nat} {n : Nat} (h : ∀ k, k < n → f k = g k) :
+    prodTo f n = prodTo g n := by
+  induction n with
+  | zero => rw [prodTo_zero, prodTo_zero]
+  | succ n ih =>
+    rw [prodTo_succ, prodTo_succ, ih (fun k hk => h k (by omega)), h n (by omega)]
+
+theorem prodToZ_congr {f g : Nat → Int} {n : Nat} (h : ∀ k, k < n → f k = g k) :
+    prodToZ f n = prodToZ g n := by
+  induction n with
+  | zero => rw [prodToZ_zero, prodToZ_zero]
+  | succ n ih =>
+    rw [prodToZ_succ, prodToZ_succ, ih (fun k hk => h k (by omega)), h n (by omega)]
+
+theorem sumTo_add (f g : Nat → Nat) : (n : Nat) →
+    sumTo (fun k => f k + g k) n = sumTo f n + sumTo g n
+  | 0 => by rw [sumTo_zero, sumTo_zero, sumTo_zero]
+  | n + 1 => by
+    rw [sumTo_succ, sumTo_succ, sumTo_succ, sumTo_add f g n]
+    show sumTo f n + sumTo g n + (f n + g n) = sumTo f n + f n + (sumTo g n + g n)
+    omega
+
+theorem sumTo_const (c : Nat) : (n : Nat) → sumTo (fun _ => c) n = n * c
+  | 0 => by rw [sumTo_zero, _root_.Nat.zero_mul]
+  | n + 1 => by
+    rw [sumTo_succ, sumTo_const c n, _root_.Nat.succ_mul]
+
+theorem mul_sumTo (c : Nat) (f : Nat → Nat) : (n : Nat) →
+    c * sumTo f n = sumTo (fun k => c * f k) n
+  | 0 => by rw [sumTo_zero, sumTo_zero, _root_.Nat.mul_zero]
+  | n + 1 => by
+    rw [sumTo_succ, sumTo_succ, _root_.Nat.mul_add, mul_sumTo c f n]
+
+theorem prodTo_mul (f g : Nat → Nat) : (n : Nat) →
+    prodTo (fun k => f k * g k) n = prodTo f n * prodTo g n
+  | 0 => by rw [prodTo_zero, prodTo_zero, prodTo_zero]
+  | n + 1 => by
+    rw [prodTo_succ, prodTo_succ, prodTo_succ, prodTo_mul f g n]
+    show prodTo f n * prodTo g n * (f n * g n) = prodTo f n * f n * (prodTo g n * g n)
+    ring
+
+theorem prodTo_const (c : Nat) : (n : Nat) → prodTo (fun _ => c) n = c ^ n
+  | 0 => by rw [prodTo_zero, _root_.Nat.pow_zero]
+  | n + 1 => by
+    rw [prodTo_succ, prodTo_const c n, _root_.Nat.pow_succ]
+
+theorem sumTo_zero_fun (m : Nat) : (n : Nat) → sumTo (fun _ => sumTo (fun _ => 0) m) n = 0
+  | 0 => sumTo_zero _
+  | n + 1 => by
+    rw [sumTo_succ, sumTo_zero_fun m n, sumTo_const, _root_.Nat.mul_zero]
+
+/-- Swapping a double sum. -/
+theorem sumTo_sumTo_comm (f : Nat → Nat → Nat) : (m n : Nat) →
+    sumTo (fun k => sumTo (f k) n) m = sumTo (fun j => sumTo (fun k => f k j) m) n
+  | 0, n => by
+    rw [sumTo_zero]
+    have e : (fun j => sumTo (fun k => f k j) 0) = (fun _ => 0) := by
+      funext j
+      rw [sumTo_zero]
+    rw [e, sumTo_const, _root_.Nat.mul_zero]
+  | m + 1, n => by
+    rw [sumTo_succ, sumTo_sumTo_comm f m n, ← sumTo_add]
+    apply sumTo_congr
+    intro j _
+    rw [sumTo_succ]
+
+theorem sumTo_eq_list_sum (f : Nat → Nat) : (n : Nat) →
+    sumTo f n = ((rangeN n).map f).sum
+  | 0 => by rw [sumTo_zero, rangeN_zero, List.map_nil, List.sum_nil]
+  | n + 1 => by
+    rw [sumTo_succ, rangeN_succ, List.map_cons, List.sum_cons, sumTo_eq_list_sum f n]
+    omega
+
+theorem prodTo_eq_list_prod (f : Nat → Nat) : (n : Nat) →
+    prodTo f n = prodL ((rangeN n).map f)
+  | 0 => by rw [prodTo_zero, rangeN_zero, List.map_nil, prodL_nil]
+  | n + 1 => by
+    rw [prodTo_succ, rangeN_succ, List.map_cons, prodL_cons, prodTo_eq_list_prod f n,
+      _root_.Nat.mul_comm]
+
+/-- The product of a list of integers. -/
+def prodZL : List Int → Int
+  | [] => 1
+  | a :: l => a * prodZL l
+
+theorem prodZL_nil : prodZL [] = 1 unfolding prodZL := rfl
+theorem prodZL_cons (a : Int) (l : List Int) : prodZL (a :: l) = a * prodZL l
+    unfolding prodZL := rfl
+
+theorem prodToZ_eq_list_prod (f : Nat → Int) : (n : Nat) →
+    prodToZ f n = prodZL ((rangeN n).map f)
+  | 0 => by rw [prodToZ_zero, rangeN_zero, List.map_nil, prodZL_nil]
+  | n + 1 => by
+    rw [prodToZ_succ, rangeN_succ, List.map_cons, prodZL_cons, prodToZ_eq_list_prod f n]
+    ring
+
+theorem perm_sum_eq {l₁ l₂ : List Nat} (h : Perm l₁ l₂) : l₁.sum = l₂.sum := sum_perm h
+
+theorem perm_prod_eq {l₁ l₂ : List Nat} (h : Perm l₁ l₂) : prodL l₁ = prodL l₂ := prodL_perm h
+
+theorem prodZL_eraseL {x : Int} : {l : List Int} → x ∈ l → prodZL l = x * prodZL (eraseL l x)
+  | [], h => absurd h (List.not_mem_nil x)
+  | b :: l, h => by
+    rw [eraseL_cons]
+    by_cases e : b = x
+    · rw [if_pos e, prodZL_cons, e]
+    · rw [if_neg e, prodZL_cons, prodZL_cons]
+      cases List.mem_cons.mp h with
+      | inl e2 => exact absurd e2.symm e
+      | inr hm =>
+        rw [prodZL_eraseL hm]
+        ring
+
+theorem perm_prodZ_eq : {l₁ l₂ : List Int} → Perm l₁ l₂ → prodZL l₁ = prodZL l₂
+  | [], l₂, h => by rw [Perm.nil_eq h]
+  | x :: l₁, l₂, h => by
+    have hx : x ∈ l₂ := h.mem_iff.mp (List.mem_cons_self x l₁)
+    have h2 : Perm l₁ (eraseL l₂ x) := (h.trans (perm_cons_erase hx)).cons_inv
+    rw [prodZL_cons, prodZL_eraseL hx, perm_prodZ_eq h2]
+
+/-- An injective map keeps a list duplicate-free. -/
+theorem nodup_map_inj_on {f : Nat → Nat} (l : List Nat) (h : Nodup l)
+    (hinj : ∀ a, a ∈ l → ∀ b, b ∈ l → f a = f b → a = b) : Nodup (l.map f) :=
+  nodup_map_injOn h hinj
+
+/-- Duplicate-free, equally long, and included ⇒ a permutation. -/
+theorem perm_of_nodup_subset_length (l₁ l₂ : List Nat) (h₁ : Nodup l₁) (h₂ : Nodup l₂)
+    (hlen : l₁.length = l₂.length) (hsub : ∀ a, a ∈ l₁ → a ∈ l₂) : Perm l₁ l₂ := by
+  apply perm_of_nodup h₁ h₂
+  intro a
+  constructor
+  · exact hsub a
+  · intro ha
+    by_cases ha1 : a ∈ l₁
+    · exact ha1
+    · have hle := length_le_of_subset' (l := l₂) (nodup_cons.mpr ⟨ha1, h₁⟩)
+        (fun x hx => by
+          cases List.mem_cons.mp hx with
+          | inl e => rw [e]; exact ha
+          | inr e => exact hsub x e)
+      rw [length_cons'] at hle
+      omega
+
+/-- **An injective self-map keeps the sum and product**: `f` maps `[0, n)` injectively into
+itself ⇒ `map f` is a permutation of `[0, n)`. -/
+theorem perm_map_range {f : Nat → Nat} {n : Nat}
+    (hlt : ∀ k, k < n → f k < n)
+    (hinj : ∀ a, a < n → ∀ b, b < n → f a = f b → a = b) :
+    Perm ((rangeN n).map f) (rangeN n) := by
+  apply perm_of_nodup_subset_length
+  · exact nodup_map_inj_on (rangeN n) (nodup_rangeN n)
+      (fun a ha b hb => hinj a ((mem_rangeN n).mp ha) b ((mem_rangeN n).mp hb))
+  · exact nodup_rangeN n
+  · rw [List.length_map]
+  · intro x hx
+    obtain ⟨k, hk, e⟩ := List.mem_map.mp hx
+    rw [← e]
+    exact (mem_rangeN n).mpr (hlt k ((mem_rangeN n).mp hk))
+
+theorem map_id_fun (l : List Nat) : l.map (fun k => k) = l := by
+  induction l with
+  | nil => rw [List.map_nil]
+  | cons a l ih => rw [List.map_cons, ih]
+
+theorem sumTo_perm {f : Nat → Nat} {n : Nat}
+    (hlt : ∀ k, k < n → f k < n)
+    (hinj : ∀ a, a < n → ∀ b, b < n → f a = f b → a = b) :
+    sumTo f n = sumTo (fun k => k) n := by
+  rw [sumTo_eq_list_sum, sumTo_eq_list_sum, map_id_fun]
+  exact perm_sum_eq (perm_map_range hlt hinj)
+
+theorem prodTo_perm {f : Nat → Nat} {n : Nat}
+    (hlt : ∀ k, k < n → f k < n)
+    (hinj : ∀ a, a < n → ∀ b, b < n → f a = f b → a = b) :
+    prodTo f n = prodTo (fun k => k) n := by
+  rw [prodTo_eq_list_prod, prodTo_eq_list_prod, map_id_fun]
+  exact perm_prod_eq (perm_map_range hlt hinj)
+
+/-- Indicator sum: `Σ_{k<n} [k < t] = min t n` (Lee has no `min`: written as an `if`). -/
+theorem sumTo_indicator_lt (t : Nat) : (n : Nat) →
+    sumTo (fun k => if k < t then 1 else 0) n = (if t ≤ n then t else n)
+  | 0 => by
+    rw [sumTo_zero]
+    by_cases h : t ≤ 0
+    · rw [if_pos h]
+      omega
+    · rw [if_neg h]
+  | n + 1 => by
+    rw [sumTo_succ, sumTo_indicator_lt t n]
+    show (if t ≤ n then t else n) + (if n < t then 1 else 0) = (if t ≤ n + 1 then t else n + 1)
+    by_cases h : n < t
+    · rw [if_pos h, if_neg (show ¬t ≤ n by omega)]
+      by_cases h2 : t ≤ n + 1
+      · rw [if_pos h2]
+        omega
+      · rw [if_neg h2]
+    · rw [if_neg h, if_pos (show t ≤ n by omega), if_pos (show t ≤ n + 1 by omega)]
+
+/-- Indicator sum: `Σ_{k<n} [t ≤ k] = n − t`. -/
+theorem sumTo_indicator_ge (t : Nat) : (n : Nat) →
+    sumTo (fun k => if t ≤ k then 1 else 0) n = n - t
+  | 0 => by
+    rw [sumTo_zero]
+    omega
+  | n + 1 => by
+    rw [sumTo_succ, sumTo_indicator_ge t n]
+    show n - t + (if t ≤ n then 1 else 0) = n + 1 - t
+    by_cases h : t ≤ n
+    · rw [if_pos h]
+      omega
+    · rw [if_neg h]
+      omega
+
+/-! ## Integer powers -/
+
+theorem npow_add_int (a : Int) (m : Nat) : (n : Nat) → npow a (m + n) = npow a m * npow a n
+  | 0 => by
+    rw [npow_zero]
+    show npow a m = npow a m * 1
+    ring
+  | n + 1 => by
+    show npow a ((m + n) + 1) = npow a m * npow a (n + 1)
+    rw [npow_succ, npow_succ, npow_add_int a m n]
+    ring
+
+theorem npow_mul_int (a b : Int) : (n : Nat) → npow (a * b) n = npow a n * npow b n
+  | 0 => by
+    rw [npow_zero, npow_zero, npow_zero]
+    show (1 : Int) = 1 * 1
+    ring
+  | n + 1 => by
+    rw [npow_succ, npow_succ, npow_succ, npow_mul_int a b n]
+    ring
+
+/-! ## Euler's criterion and the Legendre symbol -/
+
+/-- `(p − 1)/2 ≥ 1` for an odd prime `p`. -/
+theorem half_pos {p : Nat} (hp : Prime p) (h2 : p ≠ 2) : 1 ≤ (p - 1) / 2 := by
+  have hodd := odd_of_prime hp h2
+  have := hp.two_le
+  omega
+
+/-- **Euler's criterion**: for an odd prime `p`, `a^((p−1)/2) mod p ∈ {0, 1, p − 1}`. -/
+theorem euler_criterion {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    a ^ ((p - 1) / 2) % p = 0 ∨ a ^ ((p - 1) / 2) % p = 1 ∨
+      a ^ ((p - 1) / 2) % p = p - 1 := by
+  by_cases ha : p ∣ a
+  · left
+    exact mod_eq_zero_of_dvd (dvd_pow ha (half_pos hp h2))
+  · right
+    exact pow_half_mod hp h2 ha
+
+/-- `a^((p−1)/2) mod p = 0` exactly when `p ∣ a` (the rest of Euler's criterion). -/
+theorem pow_half_mod_eq_zero_iff {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    a ^ ((p - 1) / 2) % p = 0 ↔ p ∣ a := by
+  constructor
+  · intro h
+    cases prime_dvd_pow hp _ (dvd_of_mod_eq_zero h) with
+    | inl h0 =>
+      have := half_pos hp h2
+      omega
+    | inr h1 => exact h1
+  · intro ha
+    exact mod_eq_zero_of_dvd (dvd_pow ha (half_pos hp h2))
+
+/-- **The Legendre symbol** `(a/p)` (Euler's criterion form): `0` if `p ∣ a`, `1` if
+`a^((p−1)/2) ≡ 1 (mod p)`, otherwise `−1`. -/
+def legendre (p a : Nat) : Int :=
+  if a % p = 0 then 0 else if a ^ ((p - 1) / 2) % p = 1 then 1 else -1
+
+theorem legendre_def (p a : Nat) : legendre p a =
+    (if a % p = 0 then 0 else if a ^ ((p - 1) / 2) % p = 1 then 1 else -1) unfolding legendre := rfl
+
+theorem legendre_eq_zero {p a : Nat} (h : a % p = 0) : legendre p a = 0 := by
+  rw [legendre_def, if_pos h]
+
+theorem legendre_of_dvd {p a : Nat} (h : p ∣ a) : legendre p a = 0 :=
+  legendre_eq_zero (mod_eq_zero_of_dvd h)
+
+theorem legendre_eq_one {p a : Nat} (h0 : a % p ≠ 0)
+    (h1 : a ^ ((p - 1) / 2) % p = 1) : legendre p a = 1 := by
+  rw [legendre_def, if_neg h0, if_pos h1]
+
+theorem legendre_eq_neg_one {p a : Nat} (h0 : a % p ≠ 0)
+    (h1 : a ^ ((p - 1) / 2) % p ≠ 1) : legendre p a = -1 := by
+  rw [legendre_def, if_neg h0, if_neg h1]
+
+/-- The Legendre symbol depends only on `a mod p`. -/
+theorem legendre_mod (p a : Nat) : legendre p (a % p) = legendre p a := by
+  rw [legendre_def, legendre_def, Leemath.Nat.mod_mod, ← pow_mod]
+
+/-- `(1/p) = 1` (`p ≥ 2`). -/
+theorem legendre_one {p : Nat} (hp : 2 ≤ p) : legendre p 1 = 1 := by
+  have e : 1 % p = 1 := _root_.Nat.mod_eq_of_lt 1 p (by omega)
+  apply legendre_eq_one
+  · rw [e]
+    omega
+  · rw [Nat.one_pow, e]
+
+/-- `m ∣ a` ⇒ `m ∣ a * b` (integers). -/
+theorem dvd_mul_right_int {m a : Int} (h : m ∣ a) (b : Int) : m ∣ a * b :=
+  Leemath.Int.dvd_mul_of_dvd h b
+
+/-- A small integer divisible by a large prime is zero. -/
+theorem eq_zero_of_dvd_small {p : Nat} {d : Int} (hp : 3 ≤ p)
+    (h : (p : Int) ∣ d) (h1 : -2 ≤ d) (h2 : d ≤ 2) : d = 0 := by
+  have hd := int_dvd_iff_natAbs.mp h
+  rw [Int.natAbs_natCast] at hd
+  cases _root_.Nat.eq_zero_or_pos (Int.natAbs d) with
+  | inl h0 => exact Int.natAbs_zero_iff.mp h0
+  | inr hpos =>
+    exfalso
+    have hle := le_of_dvd hpos hd
+    have h3 : (3 : Int) ≤ ((Int.natAbs d : Nat) : Int) := Int.natCast_le.mpr (by omega)
+    cases int_sign_cases d with
+    | inl e => linarith
+    | inr e => linarith
+
+/-- The values of a "sign": `0`, `1` or `−1`. -/
+def IsSign (x : Int) : Prop := x = 0 ∨ x = 1 ∨ x = -1
+
+theorem isSign_iff {x : Int} : IsSign x ↔ x = 0 ∨ x = 1 ∨ x = -1 unfolding IsSign := Iff.rfl
+
+/-- Case analysis on a sign. -/
+theorem sign_elim {P : Int → Prop} {x : Int} (sx : IsSign x) (h0 : P 0) (h1 : P 1) (h2 : P (-1)) :
+    P x := by
+  cases isSign_iff.mp sx with
+  | inl e => rw [e]; exact h0
+  | inr h =>
+    cases h with
+    | inl e => rw [e]; exact h1
+    | inr e => rw [e]; exact h2
+
+theorem isSign_mul {x y : Int} (sx : IsSign x) (sy : IsSign y) : IsSign (x * y) := by
+  apply sign_elim (P := fun x => IsSign (x * y)) sx
+  · exact sign_elim (P := fun y => IsSign (0 * y)) sy (isSign_iff.mpr (by decide))
+      (isSign_iff.mpr (by decide)) (isSign_iff.mpr (by decide))
+  · exact sign_elim (P := fun y => IsSign (1 * y)) sy (isSign_iff.mpr (by decide))
+      (isSign_iff.mpr (by decide)) (isSign_iff.mpr (by decide))
+  · exact sign_elim (P := fun y => IsSign (-1 * y)) sy (isSign_iff.mpr (by decide))
+      (isSign_iff.mpr (by decide)) (isSign_iff.mpr (by decide))
+
+/-- The conclusion of `eq_of_dvd_sub_sign` for fixed values. -/
+theorem sign_step {p : Nat} (x y : Int)
+    (hb : -2 ≤ x - y → x - y ≤ 2 → x - y = 0)
+    (h1 : -2 ≤ x - y) (h2 : x - y ≤ 2) (h3 : x - y = 0 → x = y) : x = y :=
+  h3 (hb h1 h2)
+
+/-- Two signs congruent modulo a prime `p ≥ 3` are equal. -/
+theorem eq_of_dvd_sub_sign {p : Nat} (hp : 3 ≤ p) {x y : Int} (sx : IsSign x) (sy : IsSign y)
+    (h : (p : Int) ∣ x - y) : x = y := by
+  revert h
+  apply sign_elim (P := fun x => (p : Int) ∣ x - y → x = y) sx
+  · apply sign_elim (P := fun y => (p : Int) ∣ 0 - y → 0 = y) sy <;> intro h <;>
+      exact sign_step (p := p) _ _ (eq_zero_of_dvd_small hp h) (by decide) (by decide)
+        (fun e => by first | rfl | exact absurd e (by decide))
+  · apply sign_elim (P := fun y => (p : Int) ∣ 1 - y → 1 = y) sy <;> intro h <;>
+      exact sign_step (p := p) _ _ (eq_zero_of_dvd_small hp h) (by decide) (by decide)
+        (fun e => by first | rfl | exact absurd e (by decide))
+  · apply sign_elim (P := fun y => (p : Int) ∣ -1 - y → -1 = y) sy <;> intro h <;>
+      exact sign_step (p := p) _ _ (eq_zero_of_dvd_small hp h) (by decide) (by decide)
+        (fun e => by first | rfl | exact absurd e (by decide))
+
+theorem legendre_isSign (p a : Nat) : IsSign (legendre p a) := by
+  apply isSign_iff.mpr
+  rw [legendre_def]
+  by_cases h0 : a % p = 0
+  · rw [if_pos h0]
+    exact Or.inl rfl
+  · rw [if_neg h0]
+    by_cases h1 : a ^ ((p - 1) / 2) % p = 1
+    · rw [if_pos h1]
+      exact Or.inr (Or.inl rfl)
+    · rw [if_neg h1]
+      exact Or.inr (Or.inr rfl)
+
+/-- Euler's criterion as a congruence: `a^((p−1)/2) ≡ (a/p) (mod p)`. -/
+theorem legendre_congr {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    (p : Int) ∣ npow (a : Int) ((p - 1) / 2) - legendre p a := by
+  have hp2 := hp.two_le
+  have hodd := odd_of_prime hp h2
+  have hnz : a ^ ((p - 1) / 2) % p ≠ 0 → a % p ≠ 0 := by
+    intro hne h0
+    exact hne ((pow_half_mod_eq_zero_iff hp h2).mpr (dvd_of_mod_eq_zero h0))
+  rcases euler_criterion (a := a) hp h2 with h | h | h
+  · rw [legendre_of_dvd ((pow_half_mod_eq_zero_iff hp h2).mp h), Int.sub_zero', ← natCast_pow]
+    exact Leemath.Int.natCast_dvd (dvd_of_mod_eq_zero h)
+  · rw [legendre_eq_one (hnz (by omega)) h]
+    have hex : ∃ k, a ^ ((p - 1) / 2) = p * k + 1 := by
+      refine ⟨a ^ ((p - 1) / 2) / p, ?_⟩
+      have := _root_.Nat.div_add_mod (a ^ ((p - 1) / 2)) p
+      omega
+    obtain ⟨k, hk⟩ := hex
+    apply Leemath.Int.dvd_intro (k : Int)
+    rw [← natCast_pow, hk, Int.natCast_add, Int.natCast_mul]
+    show (p : Int) * (k : Int) + ((1 : Nat) : Int) - 1 = (p : Int) * (k : Int)
+    ring
+  · rw [legendre_eq_neg_one (hnz (by omega)) (by omega)]
+    have hex : ∃ k, a ^ ((p - 1) / 2) = p * k + (p - 1) := by
+      refine ⟨a ^ ((p - 1) / 2) / p, ?_⟩
+      have := _root_.Nat.div_add_mod (a ^ ((p - 1) / 2)) p
+      omega
+    obtain ⟨k, hk⟩ := hex
+    apply Leemath.Int.dvd_intro ((k : Int) + 1)
+    rw [← natCast_pow, hk, Int.natCast_add, Int.natCast_mul, natCast_sub_of_le (by omega : 1 ≤ p)]
+    show (p : Int) * (k : Int) + ((p : Int) - ((1 : Nat) : Int)) - -1 = (p : Int) * ((k : Int) + 1)
+    ring
+
+/-- **The Legendre symbol is multiplicative**: `(ab/p) = (a/p)(b/p)` (odd prime `p`). -/
+theorem legendre_mul {p a b : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    legendre p (a * b) = legendre p a * legendre p b := by
+  have hp3 : 3 ≤ p := by
+    have := odd_of_prime hp h2
+    have := hp.two_le
+    omega
+  -- both sides are `≡ (ab)ᵐ` and lie in `{−1, 0, 1}`, with `p ≥ 3`
+  have h1 := legendre_congr (a := a * b) hp h2
+  have h2' := legendre_congr (a := a) hp h2
+  have h3 := legendre_congr (a := b) hp h2
+  rw [Int.natCast_mul, npow_mul_int] at h1
+  have hmul : (p : Int) ∣ npow (a : Int) ((p - 1) / 2) * npow (b : Int) ((p - 1) / 2)
+      - legendre p a * legendre p b := by
+    have e : npow (a : Int) ((p - 1) / 2) * npow (b : Int) ((p - 1) / 2)
+        - legendre p a * legendre p b
+        = (npow (a : Int) ((p - 1) / 2) - legendre p a) * npow (b : Int) ((p - 1) / 2)
+          + legendre p a * (npow (b : Int) ((p - 1) / 2) - legendre p b) := by ring
+    rw [e]
+    exact Leemath.Int.dvd_add (dvd_mul_right_int h2' _) (dvd_mul_left_int h3 _)
+  have hcong : (p : Int) ∣ legendre p (a * b) - legendre p a * legendre p b := by
+    have e : legendre p (a * b) - legendre p a * legendre p b
+        = (npow (a : Int) ((p - 1) / 2) * npow (b : Int) ((p - 1) / 2)
+            - legendre p a * legendre p b)
+          - (npow (a : Int) ((p - 1) / 2) * npow (b : Int) ((p - 1) / 2)
+            - legendre p (a * b)) := by ring
+    rw [e]
+    exact Leemath.Int.dvd_sub hmul h1
+  exact eq_of_dvd_sub_sign hp3 (legendre_isSign p (a * b))
+    (isSign_mul (legendre_isSign p a) (legendre_isSign p b)) hcong
+
+/-- `p ∤ a ⇒ (a²/p) = 1`. -/
+theorem legendre_sq {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a) :
+    legendre p (a * a) = 1 := by
+  rw [legendre_mul hp h2]
+  have h0 : a % p ≠ 0 := fun h => ha (dvd_of_mod_eq_zero h)
+  by_cases h1 : a ^ ((p - 1) / 2) % p = 1
+  · rw [legendre_eq_one h0 h1]
+    decide
+  · rw [legendre_eq_neg_one h0 h1]
+    decide
+
+/-! ## Gauss's lemma -/
+
+/-- Folded residue: `k·a mod p` folded into `[0, (p−1)/2]` (take `p − r` above the half). -/
+def foldRes (p a k : Nat) : Nat :=
+  if (k * a) % p ≤ (p - 1) / 2 then (k * a) % p else p - (k * a) % p
+
+/-- The sign of the fold: `1` when the residue is `≤ (p−1)/2`, otherwise `−1`. -/
+def signZ (p a k : Nat) : Int :=
+  if (k * a) % p ≤ (p - 1) / 2 then 1 else -1
+
+/-- Gauss's `μ`: how many of the least positive residues of `a, 2a, …, ma` (`m = (p−1)/2`)
+exceed `m`. -/
+def gaussMu (p a : Nat) : Nat :=
+  sumTo (fun i => if (p - 1) / 2 < ((i + 1) * a) % p then 1 else 0) ((p - 1) / 2)
+
+theorem foldRes_def (p a k : Nat) : foldRes p a k =
+    (if (k * a) % p ≤ (p - 1) / 2 then (k * a) % p else p - (k * a) % p) unfolding foldRes := rfl
+
+theorem signZ_def (p a k : Nat) : signZ p a k =
+    (if (k * a) % p ≤ (p - 1) / 2 then 1 else -1) unfolding signZ := rfl
+
+theorem gaussMu_def (p a : Nat) : gaussMu p a =
+    sumTo (fun i => if (p - 1) / 2 < ((i + 1) * a) % p then 1 else 0) ((p - 1) / 2)
+    unfolding gaussMu := rfl
+
+theorem prodToZ_mul (f g : Nat → Int) : (n : Nat) →
+    prodToZ (fun k => f k * g k) n = prodToZ f n * prodToZ g n
+  | 0 => by
+    rw [prodToZ_zero, prodToZ_zero, prodToZ_zero]
+    show (1 : Int) = 1 * 1
+    ring
+  | n + 1 => by
+    rw [prodToZ_succ, prodToZ_succ, prodToZ_succ, prodToZ_mul f g n]
+    show prodToZ f n * prodToZ g n * (f n * g n) = prodToZ f n * f n * (prodToZ g n * g n)
+    ring
+
+theorem prodToZ_const (c : Int) : (n : Nat) → prodToZ (fun _ => c) n = npow c n
+  | 0 => by rw [prodToZ_zero, npow_zero]; try rfl
+  | n + 1 => by
+    rw [prodToZ_succ, prodToZ_const c n, npow_succ]
+
+theorem prodToZ_natCast (f : Nat → Nat) : (n : Nat) →
+    prodToZ (fun k => (f k : Int)) n = (prodTo f n : Int)
+  | 0 => by rw [prodToZ_zero, prodTo_zero]; try rfl
+  | n + 1 => by
+    rw [prodToZ_succ, prodTo_succ, prodToZ_natCast f n, Int.natCast_mul]
+
+/-- Termwise congruence ⇒ congruent products (integers). -/
+theorem prodToZ_congr_mod {p : Nat} {f g : Nat → Int} :
+    (n : Nat) → (∀ k, k < n → (p : Int) ∣ f k - g k) →
+      (p : Int) ∣ prodToZ f n - prodToZ g n
+  | 0, _ => by
+    rw [prodToZ_zero, prodToZ_zero]
+    apply Leemath.Int.dvd_intro 0
+    ring
+  | n + 1, h => by
+    have ih := prodToZ_congr_mod (p := p) (f := f) (g := g) n (fun k hk => h k (by omega))
+    have hn := h n (by omega)
+    rw [prodToZ_succ, prodToZ_succ]
+    have e : prodToZ f n * f n - prodToZ g n * g n
+        = (prodToZ f n - prodToZ g n) * f n + prodToZ g n * (f n - g n) := by ring
+    rw [e]
+    exact Leemath.Int.dvd_add (dvd_mul_right_int ih _) (dvd_mul_left_int hn _)
+
+/-- `∏ (−1)^{eₖ} = (−1)^{Σ eₖ}`. -/
+theorem prodToZ_neg_one_pow (e : Nat → Nat) : (n : Nat) →
+    prodToZ (fun k => npow (-1 : Int) (e k)) n = npow (-1 : Int) (sumTo e n)
+  | 0 => by rw [prodToZ_zero, sumTo_zero, npow_zero]; try rfl
+  | n + 1 => by
+    rw [prodToZ_succ, sumTo_succ, prodToZ_neg_one_pow e n, npow_add_int]
+
+theorem neg_one_pow_cases (n : Nat) :
+    npow (-1 : Int) n = 1 ∨ npow (-1 : Int) n = -1 := by
+  induction n with
+  | zero =>
+    left
+    rw [npow_zero]
+    try rfl
+  | succ n ih =>
+    rw [npow_succ]
+    cases ih with
+    | inl h =>
+      right
+      rw [h]
+      try decide
+    | inr h =>
+      left
+      rw [h]
+      try decide
+
+theorem neg_one_pow_isSign (n : Nat) : IsSign (npow (-1 : Int) n) := by
+  apply isSign_iff.mpr
+  cases neg_one_pow_cases n with
+  | inl h => exact Or.inr (Or.inl h)
+  | inr h => exact Or.inr (Or.inr h)
+
+/-- A prime does not divide a product of factors it does not divide. -/
+theorem prodTo_not_dvd {p : Nat} (hp : Prime p) {f : Nat → Nat} :
+    (n : Nat) → (∀ k, k < n → ¬p ∣ f k) → ¬p ∣ prodTo f n
+  | 0, _ => by
+    rw [prodTo_zero]
+    intro h
+    have := dvd_one h
+    have := hp.two_le
+    omega
+  | n + 1, h => by
+    rw [prodTo_succ]
+    intro hd
+    cases euclid_lemma hp hd with
+    | inl h1 => exact prodTo_not_dvd hp n (fun k hk => h k (by omega)) h1
+    | inr h1 => exact h n (by omega) h1
+
+/-- `1 ≤ k ≤ (p−1)/2`, `p ∤ a` ⇒ `(k·a) mod p ≠ 0`. -/
+theorem mul_mod_ne_zero {p a k : Nat} (hp : Prime p) (h2 : p ≠ 2)
+    (ha : ¬p ∣ a) (hk1 : 1 ≤ k) (hk2 : k ≤ (p - 1) / 2) :
+    (k * a) % p ≠ 0 := by
+  intro h0
+  have hd : p ∣ k * a := dvd_of_mod_eq_zero h0
+  cases euclid_lemma hp hd with
+  | inl h =>
+    have hle := le_of_dvd hk1 h
+    have hodd := odd_of_prime hp h2
+    omega
+  | inr h => exact ha h
+
+theorem odd_half {p : Nat} (h : p % 2 = 1) : 2 * ((p - 1) / 2) + 1 = p := by
+  cases p with
+  | zero => omega
+  | succ q =>
+    have e : q + 1 - 1 = q := by omega
+    show 2 * ((q + 1 - 1) / 2) + 1 = q + 1
+    rw [e]
+    have h1 := _root_.Nat.div_add_mod q 2
+    have h2 : q % 2 = 0 := by omega
+    omega
+
+/-- The folded residue lies in `[1, (p−1)/2]`. -/
+theorem foldRes_bounds {p a k : Nat} (hp : Prime p) (h2 : p ≠ 2)
+    (ha : ¬p ∣ a) (hk1 : 1 ≤ k) (hk2 : k ≤ (p - 1) / 2) :
+    1 ≤ foldRes p a k ∧ foldRes p a k ≤ (p - 1) / 2 := by
+  have hp2 := hp.two_le
+  have hodd := odd_of_prime hp h2
+  have hr0 := mul_mod_ne_zero hp h2 ha hk1 hk2
+  have hrp : (k * a) % p < p := _root_.Nat.mod_lt _ p (by omega)
+  rw [foldRes_def]
+  have hm : 2 * ((p - 1) / 2) + 1 = p := odd_half hodd
+  generalize (k * a) % p = r at hr0 hrp ⊢
+  generalize (p - 1) / 2 = m at hm ⊢
+  by_cases h : r ≤ m
+  · rw [if_pos h]
+    omega
+  · rw [if_neg h]
+    omega
+
+/-- `k·a ≡ sign · foldRes (mod p)`. -/
+theorem foldRes_congr (p a k : Nat) (hp : 2 ≤ p) :
+    (p : Int) ∣ ((k * a : Nat) : Int) - signZ p a k * (foldRes p a k : Int) := by
+  have hq : k * a = p * (k * a / p) + (k * a) % p := by
+    have := _root_.Nat.div_add_mod (k * a) p
+    omega
+  have hcast : ((k * a : Nat) : Int) = (p : Int) * ((k * a / p : Nat) : Int)
+      + (((k * a) % p : Nat) : Int) := by
+    rw [← Int.natCast_mul, ← Int.natCast_add, ← hq]
+  have hrp : (k * a) % p < p := _root_.Nat.mod_lt _ p (by omega)
+  rw [signZ_def, foldRes_def, hcast]
+  by_cases h : (k * a) % p ≤ (p - 1) / 2
+  · rw [if_pos h, if_pos h]
+    apply Leemath.Int.dvd_intro ((k * a / p : Nat) : Int)
+    ring
+  · rw [if_neg h, if_neg h, natCast_sub_of_le (_root_.Nat.le_of_lt hrp)]
+    apply Leemath.Int.dvd_intro (((k * a / p : Nat) : Int) + 1)
+    ring
+
+theorem signZ_cases (p a k : Nat) : signZ p a k = 1 ∨ signZ p a k = -1 := by
+  rw [signZ_def]
+  by_cases hc : (k * a) % p ≤ (p - 1) / 2
+  · rw [if_pos hc]
+    exact Or.inl rfl
+  · rw [if_neg hc]
+    exact Or.inr rfl
+
+/-- The folded residues are injective on `k = 1, …, m`. -/
+theorem foldRes_inj {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a)
+    {i j : Nat} (hi : i < (p - 1) / 2) (hj : j < (p - 1) / 2)
+    (h : foldRes p a (i + 1) = foldRes p a (j + 1)) : i = j := by
+  have hp2 := hp.two_le
+  have hodd := odd_of_prime hp h2
+  have hci := foldRes_congr p a (i + 1) hp2
+  have hcj := foldRes_congr p a (j + 1) hp2
+  -- equal signs ⇒ `p ∣ (i − j)·a`; opposite signs ⇒ `p ∣ (i + j + 2)·a`
+  by_cases hs : signZ p a (i + 1) = signZ p a (j + 1)
+  · have hd : (p : Int) ∣ ((i : Int) - j) * a := by
+      have hsub := Leemath.Int.dvd_sub hci hcj
+      have e : (((i + 1) * a : Nat) : Int) - signZ p a (i + 1) * (foldRes p a (i + 1) : Int)
+          - ((((j + 1) * a : Nat) : Int)
+            - signZ p a (j + 1) * (foldRes p a (j + 1) : Int))
+          = ((i : Int) - j) * a := by
+        rw [← hs, h, Int.natCast_mul, Int.natCast_mul, Int.natCast_add, Int.natCast_add]
+        ring
+      rw [e] at hsub
+      exact hsub
+    cases prime_dvd_mul_int hp hd with
+    | inl h1 => exact eq_of_int_dvd_sub h1 (by omega) (by omega)
+    | inr h1 => exact absurd (nat_dvd_of_int_dvd h1) ha
+  · exfalso
+    have hadd : (p : Int) ∣ ((i + j + 2 : Nat) : Int) * a := by
+      have hsum := Leemath.Int.dvd_add hci hcj
+      have e : (((i + 1) * a : Nat) : Int) - signZ p a (i + 1) * (foldRes p a (i + 1) : Int)
+          + ((((j + 1) * a : Nat) : Int)
+            - signZ p a (j + 1) * (foldRes p a (j + 1) : Int))
+          = ((i + j + 2 : Nat) : Int) * a := by
+        rw [Int.natCast_mul, Int.natCast_mul, Int.natCast_add, Int.natCast_add,
+          Int.natCast_add, Int.natCast_add]
+        cases signZ_cases p a (i + 1) with
+        | inl hsi =>
+          cases signZ_cases p a (j + 1) with
+          | inl hsj => exact absurd (hsi.trans hsj.symm) hs
+          | inr hsj =>
+            rw [hsi, hsj, h]
+            show ((i : Int) + ((1 : Nat) : Int)) * (a : Int) - 1 * (foldRes p a (j + 1) : Int)
+              + (((j : Int) + ((1 : Nat) : Int)) * (a : Int) - -1 * (foldRes p a (j + 1) : Int))
+              = ((i : Int) + (j : Int) + ((2 : Nat) : Int)) * (a : Int)
+            ring
+        | inr hsi =>
+          cases signZ_cases p a (j + 1) with
+          | inl hsj =>
+            rw [hsi, hsj, h]
+            show ((i : Int) + ((1 : Nat) : Int)) * (a : Int) - -1 * (foldRes p a (j + 1) : Int)
+              + (((j : Int) + ((1 : Nat) : Int)) * (a : Int) - 1 * (foldRes p a (j + 1) : Int))
+              = ((i : Int) + (j : Int) + ((2 : Nat) : Int)) * (a : Int)
+            ring
+          | inr hsj => exact absurd (hsi.trans hsj.symm) hs
+      rw [e] at hsum
+      exact hsum
+    cases prime_dvd_mul_int hp hadd with
+    | inl h1 =>
+      have hle := le_of_dvd (by omega) (nat_dvd_of_int_dvd h1)
+      omega
+    | inr h1 => exact absurd (nat_dvd_of_int_dvd h1) ha
+
+/-- **The folded residues are a permutation of `1, …, m`**. -/
+theorem foldRes_perm {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a) :
+    Perm ((rangeN ((p - 1) / 2)).map (fun i => foldRes p a (i + 1)))
+      ((rangeN ((p - 1) / 2)).map (fun i => i + 1)) := by
+  apply perm_of_nodup_subset_length
+  · apply nodup_map_inj_on _ (nodup_rangeN _)
+    intro x hx y hy hxy
+    exact foldRes_inj hp h2 ha ((mem_rangeN _).mp hx) ((mem_rangeN _).mp hy) hxy
+  · apply nodup_map_inj_on _ (nodup_rangeN _)
+    intro x _ y _ hxy
+    have e : x + 1 = y + 1 := hxy
+    omega
+  · rw [List.length_map, List.length_map]
+  · intro x hx
+    obtain ⟨i, hi, e⟩ := List.mem_map.mp hx
+    rw [← e]
+    have hi' := (mem_rangeN _).mp hi
+    have hb := foldRes_bounds (k := i + 1) hp h2 ha (by omega) (by omega)
+    apply List.mem_map.mpr
+    refine ⟨foldRes p a (i + 1) - 1, (mem_rangeN _).mpr (by omega), ?_⟩
+    show foldRes p a (i + 1) - 1 + 1 = foldRes p a (i + 1)
+    omega
+
+/-- The product of the folded residues is `1 · 2 · ⋯ · m`. -/
+theorem foldRes_prod {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a) :
+    prodTo (fun i => foldRes p a (i + 1)) ((p - 1) / 2)
+      = prodTo (fun i => i + 1) ((p - 1) / 2) := by
+  rw [prodTo_eq_list_prod, prodTo_eq_list_prod]
+  exact perm_prod_eq (foldRes_perm hp h2 ha)
+
+/-- The sum of the folded residues is `1 + 2 + ⋯ + m`. -/
+theorem foldRes_sum {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a) :
+    sumTo (fun i => foldRes p a (i + 1)) ((p - 1) / 2)
+      = sumTo (fun i => i + 1) ((p - 1) / 2) := by
+  rw [sumTo_eq_list_sum, sumTo_eq_list_sum]
+  exact perm_sum_eq (foldRes_perm hp h2 ha)
+
+/-- `∏_{i<n} (i + 1)·a = aⁿ · ∏_{i<n} (i + 1)` (over `Int`). -/
+theorem prodToZ_mul_cast (a : Nat) : (n : Nat) →
+    prodToZ (fun i => (((i + 1) * a : Nat) : Int)) n
+      = npow (a : Int) n * (prodTo (fun i => i + 1) n : Int)
+  | 0 => by
+    rw [prodToZ_zero, prodTo_zero, npow_zero]
+    show (1 : Int) = 1 * ((1 : Nat) : Int)
+    decide
+  | n + 1 => by
+    rw [prodToZ_succ, prodTo_succ, prodToZ_mul_cast a n, npow_succ]
+    show npow (a : Int) n * (prodTo (fun i => i + 1) n : Int) * (((n + 1) * a : Nat) : Int)
+      = npow (a : Int) n * (a : Int) * ((prodTo (fun i => i + 1) n * (n + 1) : Nat) : Int)
+    rw [Int.natCast_mul, Int.natCast_mul]
+    ring
+
+/-- **Gauss's lemma**: for an odd prime `p` and `p ∤ a`, `(a/p) = (−1)^μ`, where
+`μ = gaussMu p a` counts the residues of `a, 2a, …, ma` above `m = (p−1)/2`. -/
+theorem gauss_lemma {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a) :
+    legendre p a = npow (-1 : Int) (gaussMu p a) := by
+  have hp2 := hp.two_le
+  have hodd := odd_of_prime hp h2
+  have hp3 : 3 ≤ p := by omega
+  -- the product congruence `aᵐ · m! ≡ (−1)^μ · m! (mod p)`
+  have hcong : (p : Int) ∣ prodToZ (fun i => (((i + 1) * a : Nat) : Int)) ((p - 1) / 2)
+      - prodToZ (fun i => signZ p a (i + 1) * (foldRes p a (i + 1) : Int)) ((p - 1) / 2) :=
+    prodToZ_congr_mod ((p - 1) / 2) (fun i _ => foldRes_congr p a (i + 1) hp2)
+  have hsign : prodToZ (fun i => signZ p a (i + 1)) ((p - 1) / 2)
+      = npow (-1 : Int) (gaussMu p a) := by
+    rw [gaussMu_def, ← prodToZ_neg_one_pow]
+    apply prodToZ_congr
+    intro i _
+    show signZ p a (i + 1)
+      = npow (-1 : Int) (if (p - 1) / 2 < ((i + 1) * a) % p then 1 else 0)
+    rw [signZ_def]
+    by_cases hc : ((i + 1) * a) % p ≤ (p - 1) / 2
+    · rw [if_pos hc, if_neg (show ¬((p - 1) / 2 < ((i + 1) * a) % p) by omega), npow_zero]
+      try rfl
+    · rw [if_neg hc, if_pos (show (p - 1) / 2 < ((i + 1) * a) % p by omega), npow_succ,
+        npow_zero]
+      decide
+  have hfold : prodToZ (fun i => (foldRes p a (i + 1) : Int)) ((p - 1) / 2)
+      = (prodTo (fun i => i + 1) ((p - 1) / 2) : Int) := by
+    rw [prodToZ_natCast (fun i => foldRes p a (i + 1)), foldRes_prod hp h2 ha]
+  have hright : prodToZ (fun i => signZ p a (i + 1) * (foldRes p a (i + 1) : Int)) ((p - 1) / 2)
+      = npow (-1 : Int) (gaussMu p a) * (prodTo (fun i => i + 1) ((p - 1) / 2) : Int) := by
+    have hm : prodToZ (fun i => signZ p a (i + 1) * (foldRes p a (i + 1) : Int)) ((p - 1) / 2)
+        = prodToZ (fun i => signZ p a (i + 1)) ((p - 1) / 2)
+          * prodToZ (fun i => (foldRes p a (i + 1) : Int)) ((p - 1) / 2) :=
+      prodToZ_mul _ _ _
+    rw [hm, hsign, hfold]
+  rw [prodToZ_mul_cast, hright] at hcong
+  -- cancel `m!`
+  have hfact : ¬(p : Int) ∣ (prodTo (fun i => i + 1) ((p - 1) / 2) : Int) := by
+    intro hd
+    exact prodTo_not_dvd hp _ (fun i hi hdvd => by
+      have hle := le_of_dvd (by omega) hdvd
+      omega) (nat_dvd_of_int_dvd hd)
+  have hcancel : (p : Int) ∣ npow (a : Int) ((p - 1) / 2) - npow (-1 : Int) (gaussMu p a) := by
+    have e : npow (a : Int) ((p - 1) / 2) * (prodTo (fun i => i + 1) ((p - 1) / 2) : Int)
+        - npow (-1 : Int) (gaussMu p a) * (prodTo (fun i => i + 1) ((p - 1) / 2) : Int)
+        = (npow (a : Int) ((p - 1) / 2) - npow (-1 : Int) (gaussMu p a))
+          * (prodTo (fun i => i + 1) ((p - 1) / 2) : Int) := by ring
+    rw [e] at hcong
+    cases prime_dvd_mul_int hp hcong with
+    | inl h => exact h
+    | inr h => exact absurd h hfact
+  -- compare with Euler's criterion
+  have hleg := legendre_congr (a := a) hp h2
+  have hdiff : (p : Int) ∣ legendre p a - npow (-1 : Int) (gaussMu p a) := by
+    have e : legendre p a - npow (-1 : Int) (gaussMu p a)
+        = (npow (a : Int) ((p - 1) / 2) - npow (-1 : Int) (gaussMu p a))
+          - (npow (a : Int) ((p - 1) / 2) - legendre p a) := by ring
+    rw [e]
+    exact Leemath.Int.dvd_sub hcancel hleg
+  exact eq_of_dvd_sub_sign hp3 (legendre_isSign p a) (neg_one_pow_isSign _) hdiff
+
+end NumberTheory
+
+end Leemath

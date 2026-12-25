@@ -1,0 +1,57 @@
+import Leemath.QuadReciprocity
+
+open Leemath Leemath.NumberTheory
+
+-- primitive roots
+example {p : Nat} (hp : Prime p) : ∃ g, g < p ∧ ordMod p g = p - 1 := primitive_root_exists hp
+
+example {p a : Nat} (hp : Prime p) (ha : ¬p ∣ a) : ordMod p a ∣ p - 1 := ordMod_dvd_pred hp ha
+
+example {p d : Nat} (hp : Prime p) : psi p d ≤ totient d := psi_le_totient hp
+
+example {p d : Nat} (hp : Prime p) (hd : 0 < d) (rs : List Nat) (hnd : ListPerm.Nodup rs)
+    (h : ∀ r, r ∈ rs → r < p ∧ r ^ d % p = 1) : rs.length ≤ d :=
+  card_roots_pow_eq_one_le hp hd rs hnd h
+
+-- Euler's criterion, the Legendre symbol and Gauss's lemma
+example {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    (p : Int) ∣ npow (a : Int) ((p - 1) / 2) - legendre p a := legendre_congr hp h2
+
+example {p a b : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    legendre p (a * b) = legendre p a * legendre p b := legendre_mul hp h2
+
+example {p a : Nat} (hp : Prime p) (h2 : p ≠ 2) (ha : ¬p ∣ a) :
+    legendre p a = npow (-1 : Int) (gaussMu p a) := gauss_lemma hp h2 ha
+
+-- quadratic reciprocity and the supplementary laws
+example {p q : Nat} (hp : Prime p) (h2p : p ≠ 2) (hq : Prime q) (h2q : q ≠ 2) (hne : p ≠ q) :
+    legendre q p * legendre p q = npow (-1 : Int) (((p - 1) / 2) * ((q - 1) / 2)) :=
+  quadratic_reciprocity hp h2p hq h2q hne
+
+example {p q : Nat} (hp : Prime p) (h2p : p ≠ 2) (hq : Prime q) (h2q : q ≠ 2) (hne : p ≠ q) :
+    eisensteinSum p q + eisensteinSum q p = ((p - 1) / 2) * ((q - 1) / 2) :=
+  lattice_count hp h2p hq h2q hne
+
+example {p : Nat} (hp : Prime p) (h2 : p ≠ 2) : legendre p (p - 1) = 1 ↔ p % 4 = 1 :=
+  legendre_neg_one_eq_one_iff hp h2
+
+example {p : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    legendre p 2 = npow (-1 : Int) ((p * p - 1) / 8) := legendre_two hp h2
+
+example {p : Nat} (hp : Prime p) (h2 : p ≠ 2) : legendre p 2 = 1 ↔ p % 8 = 1 ∨ p % 8 = 7 :=
+  legendre_two_eq_one_iff hp h2
+
+#eval units 7
+-- expect: [6, 5, 4, 3, 2, 1]
+#eval (List.range 11).map (legendre 11)
+-- expect: [0, 1, -1, 1, 1, 1, -1, -1, -1, 1, -1]
+#eval (List.range 7).map (fun k => foldRes 13 5 (k + 1))
+-- expect: [5, 3, 2, 6, 1, 4, 4]
+#eval (gaussMu 11 3, gaussMu 13 5, gaussMu 13 2)
+-- expect: (2, 3, 3)
+#eval (eisensteinSum 7 11, eisensteinSum 11 7, (7 - 1) / 2 * ((11 - 1) / 2))
+-- expect: (8, 7, 15)
+#eval (legendre 7 11 * legendre 11 7, legendre 5 13 * legendre 13 5)
+-- expect: (-1, 1)
+#eval sumTo (fun i => i + 1) 10
+-- expect: 55

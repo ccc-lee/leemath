@@ -52,6 +52,9 @@ import Leemath.HarmonicPythag
 import Leemath.PowerSeries
 import Leemath.Limits
 import Leemath.UniformLimit
+import Leemath.PrimitiveRoot
+import Leemath.QuadReciprocityPrep
+import Leemath.QuadReciprocity
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

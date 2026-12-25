@@ -1,0 +1,649 @@
+/-! # Leemath.QuadReciprocity
+
+**Quadratic reciprocity** and its two supplementary laws. No axioms beyond `propext` and
+`Classical.choice`. Builds on `QuadReciprocityPrep` (Euler's criterion, the Legendre symbol,
+Gauss's lemma).
+
+The proof follows Gauss and Eisenstein (counting lattice points):
+
+- **Eisenstein's lemma** (`gaussMu_parity`): for odd `a`, Gauss's `μ ≡ Σ_{k=1}^{m} ⌊ka/p⌋ (mod 2)`,
+  `m = (p − 1)/2`. Compare `Σ ka = p·Σ⌊ka/p⌋ + Σ rₖ` with the sum of the folded residues mod 2.
+- **Lattice point count** (`lattice_count`): `Σ_{k=1}^{m} ⌊kq/p⌋ + Σ_{j=1}^{n} ⌊jp/q⌋ = m·n`
+  (`n = (q − 1)/2`): the points of the rectangle `[1, m] × [1, n]` split by `pj < kq` or
+  `qk < pj` (equality is impossible).
+- **Quadratic reciprocity** (`quadratic_reciprocity`): for distinct odd primes `p, q`,
+  `(p/q)(q/p) = (−1)^{((p−1)/2)((q−1)/2)}`.
+- **Supplementary laws**: `legendre_neg_one`: `(−1/p) = (−1)^{(p−1)/2}` (stated for
+  `legendre p (p − 1)`); `legendre_two`: `(2/p) = (−1)^{(p²−1)/8}`, and the `p mod 8` form
+  `legendre_two_eq_one_iff`.
+
+Differences from lean-minilib: Lee's `Int` has no `^`, so `(-1 : Int) ^ n` is `npow (-1 : Int) n`.
+-/
+import Leemath.QuadReciprocityPrep
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat Leemath.ListPerm
+
+theorem even_diff {a b : Nat} (h : a % 2 = b % 2) (hab : a ≤ b) : b = a + 2 * ((b - a) / 2) := by
+  have hc : ∃ c, b = a + c := ⟨b - a, by omega⟩
+  obtain ⟨c, hc⟩ := hc
+  rw [hc] at h ⊢
+  have e : a + c - a = c := by omega
+  rw [e]
+  have := _root_.Nat.div_add_mod c 2
+  omega
+
+/-- `(−1)^a = (−1)^b` when `a ≡ b (mod 2)`. -/
+theorem neg_one_pow_eq_of_mod {a b : Nat} (h : a % 2 = b % 2) :
+    npow (-1 : Int) a = npow (-1 : Int) b := by
+  have key : ∀ x k : Nat, npow (-1 : Int) (x + 2 * k) = npow (-1 : Int) x := by
+    intro x k
+    rw [npow_add_int, neg_one_pow_even, Int.mul_one']
+  cases _root_.Nat.le_total a b with
+  | inl hab =>
+    have hb : b = a + 2 * ((b - a) / 2) := even_diff h hab
+    rw [hb, key]
+  | inr hab =>
+    have ha : a = b + 2 * ((a - b) / 2) := even_diff h.symm hab
+    rw [ha, key]
+
+theorem neg_one_pow_of_even {m : Nat} (h : m % 2 = 0) : npow (-1 : Int) m = 1 := by
+  rw [neg_one_pow_eq_of_mod (b := 0) (by omega), npow_zero]
+  try rfl
+
+theorem neg_one_pow_of_odd {m : Nat} (h : m % 2 = 1) : npow (-1 : Int) m = -1 := by
+  rw [neg_one_pow_eq_of_mod (b := 1) (by omega), npow_succ, npow_zero]
+  try decide
+
+/-! ## Eisenstein's lemma -/
+
+/-- **Eisenstein's lemma**: for an odd prime `p`, odd `a` and `p ∤ a`,
+`μ ≡ Σ_{k=1}^{m} ⌊ka/p⌋ (mod 2)`, where `m = (p−1)/2` and `μ = gaussMu p a`. -/
+theorem gaussMu_parity {p a : Nat} (hp : Prime p) (h2 : p ≠ 2)
+    (ha : ¬p ∣ a) (haodd : a % 2 = 1) :
+    gaussMu p a % 2
+      = sumTo (fun i => ((i + 1) * a) / p) ((p - 1) / 2) % 2 := by
+  have hp2 := hp.two_le
+  have hodd := odd_of_prime hp h2
+  -- T0 = Σ(i+1), S = Σ⌊(i+1)a/p⌋, R = Σ((i+1)a mod p)
+  -- first equation: a·T0 = p·S + R
+  have heq1 : a * sumTo (fun i => i + 1) ((p - 1) / 2)
+      = p * sumTo (fun i => ((i + 1) * a) / p) ((p - 1) / 2)
+        + sumTo (fun i => ((i + 1) * a) % p) ((p - 1) / 2) := by
+    have h1 : a * sumTo (fun i => i + 1) ((p - 1) / 2)
+        = sumTo (fun i => a * (i + 1)) ((p - 1) / 2) := mul_sumTo _ _ _
+    have h2 : p * sumTo (fun i => ((i + 1) * a) / p) ((p - 1) / 2)
+        = sumTo (fun i => p * (((i + 1) * a) / p)) ((p - 1) / 2) := mul_sumTo _ _ _
+    have h3 : sumTo (fun i => p * (((i + 1) * a) / p) + ((i + 1) * a) % p) ((p - 1) / 2)
+        = sumTo (fun i => p * (((i + 1) * a) / p)) ((p - 1) / 2)
+          + sumTo (fun i => ((i + 1) * a) % p) ((p - 1) / 2) := sumTo_add _ _ _
+    rw [h1, h2, ← h3]
+    apply sumTo_congr
+    intro i _
+    show a * (i + 1) = p * (((i + 1) * a) / p) + ((i + 1) * a) % p
+    rw [_root_.Nat.mul_comm a (i + 1), _root_.Nat.div_add_mod]
+  -- second equation: R + 2·Tneg = T0 + μ·p
+  have heq2 : sumTo (fun i => ((i + 1) * a) % p) ((p - 1) / 2)
+        + 2 * sumTo (fun i => if (p - 1) / 2 < ((i + 1) * a) % p
+            then foldRes p a (i + 1) else 0) ((p - 1) / 2)
+      = sumTo (fun i => i + 1) ((p - 1) / 2) + gaussMu p a * p := by
+    have hpoint : ∀ i, i < (p - 1) / 2 →
+        ((i + 1) * a) % p
+          + 2 * (if (p - 1) / 2 < ((i + 1) * a) % p then foldRes p a (i + 1) else 0)
+        = foldRes p a (i + 1)
+          + (if (p - 1) / 2 < ((i + 1) * a) % p then p else 0) := by
+      intro i _
+      have hrp : ((i + 1) * a) % p < p := _root_.Nat.mod_lt _ p (by omega)
+      rw [foldRes_def]
+      generalize ((i + 1) * a) % p = r at hrp ⊢
+      by_cases hc : (p - 1) / 2 < r
+      · rw [if_pos hc, if_pos hc, if_neg (show ¬(r ≤ (p - 1) / 2) by omega)]
+        omega
+      · rw [if_neg hc, if_neg hc, if_pos (show r ≤ (p - 1) / 2 by omega)]
+    have hsum := sumTo_congr hpoint
+    have hA : sumTo (fun i => ((i + 1) * a) % p
+          + 2 * (if (p - 1) / 2 < ((i + 1) * a) % p then foldRes p a (i + 1) else 0))
+          ((p - 1) / 2)
+        = sumTo (fun i => ((i + 1) * a) % p) ((p - 1) / 2)
+          + sumTo (fun i => 2 * (if (p - 1) / 2 < ((i + 1) * a) % p
+              then foldRes p a (i + 1) else 0)) ((p - 1) / 2) := sumTo_add _ _ _
+    have hB : sumTo (fun i => foldRes p a (i + 1)
+          + (if (p - 1) / 2 < ((i + 1) * a) % p then p else 0)) ((p - 1) / 2)
+        = sumTo (fun i => foldRes p a (i + 1)) ((p - 1) / 2)
+          + sumTo (fun i => if (p - 1) / 2 < ((i + 1) * a) % p then p else 0)
+            ((p - 1) / 2) := sumTo_add _ _ _
+    have hmul : 2 * sumTo (fun i => if (p - 1) / 2 < ((i + 1) * a) % p
+          then foldRes p a (i + 1) else 0) ((p - 1) / 2)
+        = sumTo (fun i => 2 * (if (p - 1) / 2 < ((i + 1) * a) % p
+          then foldRes p a (i + 1) else 0)) ((p - 1) / 2) := mul_sumTo _ _ _
+    have hmu : sumTo (fun i => if (p - 1) / 2 < ((i + 1) * a) % p then p else 0)
+          ((p - 1) / 2)
+        = gaussMu p a * p := by
+      have hm : p * gaussMu p a
+          = sumTo (fun i => p * (if (p - 1) / 2 < ((i + 1) * a) % p then 1 else 0))
+            ((p - 1) / 2) := by
+        rw [gaussMu_def]
+        exact mul_sumTo _ _ _
+      rw [_root_.Nat.mul_comm, hm]
+      apply sumTo_congr
+      intro i _
+      show (if (p - 1) / 2 < ((i + 1) * a) % p then p else 0)
+        = p * (if (p - 1) / 2 < ((i + 1) * a) % p then 1 else 0)
+      by_cases hc : (p - 1) / 2 < ((i + 1) * a) % p
+      · rw [if_pos hc, if_pos hc, _root_.Nat.mul_one]
+      · rw [if_neg hc, if_neg hc, _root_.Nat.mul_zero]
+    rw [hA, hB, foldRes_sum hp h2 ha, hmu] at hsum
+    rw [hmul]
+    exact hsum
+  -- combine modulo 2
+  generalize sumTo (fun i => i + 1) ((p - 1) / 2) = T0 at heq1 heq2
+  generalize sumTo (fun i => ((i + 1) * a) / p) ((p - 1) / 2) = S at heq1 ⊢
+  generalize sumTo (fun i => ((i + 1) * a) % p) ((p - 1) / 2) = R at heq1 heq2
+  generalize sumTo (fun i => if (p - 1) / 2 < ((i + 1) * a) % p
+    then foldRes p a (i + 1) else 0) ((p - 1) / 2) = N at heq2
+  generalize gaussMu p a = μ at heq2 ⊢
+  have ha1 : a = 2 * (a / 2) + 1 := by omega
+  have hp1 : p = 2 * (p / 2) + 1 := by omega
+  generalize a / 2 = a1 at ha1
+  generalize p / 2 = p1 at hp1
+  rw [ha1] at heq1
+  rw [hp1] at heq1 heq2
+  have e1 : (2 * a1 + 1) * T0 = 2 * (a1 * T0) + T0 := by ring
+  have e2 : (2 * p1 + 1) * S = 2 * (p1 * S) + S := by ring
+  have e3 : μ * (2 * p1 + 1) = 2 * (μ * p1) + μ := by ring
+  rw [e1, e2] at heq1
+  rw [e3] at heq2
+  generalize a1 * T0 = X at heq1
+  generalize p1 * S = Y at heq1
+  generalize μ * p1 = Z at heq2
+  omega
+
+/-! ## Lattice points and quadratic reciprocity -/
+
+/-- The Eisenstein sum `Σ_{k=1}^{m} ⌊kq/p⌋`, `m = (p−1)/2`. -/
+def eisensteinSum (p q : Nat) : Nat :=
+  sumTo (fun i => ((i + 1) * q) / p) ((p - 1) / 2)
+
+theorem eisensteinSum_def (p q : Nat) :
+    eisensteinSum p q = sumTo (fun i => ((i + 1) * q) / p) ((p - 1) / 2)
+    unfolding eisensteinSum := rfl
+
+/-- Distinct primes do not divide each other. -/
+theorem not_dvd_of_prime_ne {p q : Nat} (hq : Prime q) (h : p ≠ q) (hp : 2 ≤ p) :
+    ¬p ∣ q := by
+  intro hd
+  cases hq.eq_one_or_self hd with
+  | inl h1 => omega
+  | inr h1 => exact h h1
+
+/-- `p ∤ (i + 1)·q` for `i < (p−1)/2` and a prime `q ≠ p`. -/
+theorem not_dvd_mul_of_lt {p q i : Nat} (hp : Prime p) (h2p : p ≠ 2) (hq : Prime q)
+    (hne : p ≠ q) (hi : i < (p - 1) / 2) : ¬p ∣ (i + 1) * q := by
+  intro hd
+  cases euclid_lemma hp hd with
+  | inl h =>
+    have hle := le_of_dvd (by omega) h
+    have := odd_of_prime hp h2p
+    omega
+  | inr h => exact not_dvd_of_prime_ne hq hne hp.two_le h
+
+/-- `⌊kq/p⌋` is the number of `j` in the rectangle with `pj < kq` (`1 ≤ k ≤ m`). -/
+theorem div_eq_count {p q : Nat} (hp : Prime p) (h2p : p ≠ 2)
+    (hq : Prime q) (h2q : q ≠ 2) (hne : p ≠ q)
+    {i : Nat} (hi : i < (p - 1) / 2) :
+    ((i + 1) * q) / p
+      = sumTo (fun j => if p * (j + 1) < (i + 1) * q then 1 else 0)
+          ((q - 1) / 2) := by
+  have hp2 := hp.two_le
+  have hm : 2 * ((p - 1) / 2) + 1 = p := odd_half (odd_of_prime hp h2p)
+  have hn : 2 * ((q - 1) / 2) + 1 = q := odd_half (odd_of_prime hq h2q)
+  have hndvd := not_dvd_mul_of_lt hp h2p hq hne hi
+  have hdm := _root_.Nat.div_add_mod ((i + 1) * q) p
+  have hr := _root_.Nat.mod_lt ((i + 1) * q) p (by omega)
+  -- `t = ⌊(i+1)q/p⌋ ≤ n`
+  have ht : ((i + 1) * q) / p ≤ (q - 1) / 2 := by
+    apply _root_.Nat.le_of_not_lt
+    intro hlt
+    have h1 : p * ((q - 1) / 2 + 1) ≤ (i + 1) * q := by
+      have := _root_.Nat.mul_le_mul_left p hlt
+      omega
+    have h2 : (i + 1) * q ≤ ((p - 1) / 2) * q := _root_.Nat.mul_le_mul_right q (by omega)
+    have h3 : p * ((q - 1) / 2 + 1) ≤ ((p - 1) / 2) * q := _root_.Nat.le_trans h1 h2
+    generalize (p - 1) / 2 = m at h3 hm
+    generalize (q - 1) / 2 = n at h3 hn
+    rw [← hm, ← hn] at h3
+    have e1 : (2 * m + 1) * (n + 1) = 2 * (m * n) + 2 * m + n + 1 := by ring
+    have e2 : m * (2 * n + 1) = 2 * (m * n) + m := by ring
+    rw [e1, e2] at h3
+    generalize m * n = mn at h3
+    omega
+  -- `p(j+1) < (i+1)q ↔ j < t`
+  have hiff : ∀ j, (p * (j + 1) < (i + 1) * q) ↔ j < ((i + 1) * q) / p := by
+    intro j
+    constructor
+    · intro hlt
+      apply by_contra
+      intro hle0
+      have hle : (i + 1) * q / p ≤ j := by omega
+      have h2 : p * (((i + 1) * q) / p + 1) ≤ p * (j + 1) :=
+        _root_.Nat.mul_le_mul_left p (by omega)
+      rw [_root_.Nat.mul_add, _root_.Nat.mul_one] at h2
+      omega
+    · intro hlt
+      have h1 : p * (j + 1) ≤ p * (((i + 1) * q) / p) := _root_.Nat.mul_le_mul_left p hlt
+      have hne' : p * (j + 1) ≠ (i + 1) * q := fun heq => hndvd (dvd_intro (j + 1) heq.symm)
+      omega
+  have hsum : sumTo (fun j => if p * (j + 1) < (i + 1) * q then 1 else 0) ((q - 1) / 2)
+      = sumTo (fun j => if j < ((i + 1) * q) / p then 1 else 0) ((q - 1) / 2) := by
+    apply sumTo_congr
+    intro j _
+    show (if p * (j + 1) < (i + 1) * q then 1 else 0) = (if j < ((i + 1) * q) / p then 1 else 0)
+    by_cases hc : p * (j + 1) < (i + 1) * q
+    · rw [if_pos hc, if_pos ((hiff j).mp hc)]
+    · rw [if_neg hc, if_neg (fun h => hc ((hiff j).mpr h))]
+  rw [hsum, sumTo_indicator_lt, if_pos ht]
+
+/-- The two indicators of a lattice point: exactly one holds. -/
+theorem indicator_sum_one {p q i j : Nat} (hp : Prime p) (h2p : p ≠ 2) (hq : Prime q)
+    (hne : p ≠ q) (hi : i < (p - 1) / 2) :
+    (if p * (j + 1) < (i + 1) * q then 1 else 0)
+      + (if q * (i + 1) < (j + 1) * p then 1 else 0) = 1 := by
+  have hndvd := not_dvd_mul_of_lt hp h2p hq hne hi
+  have hne' : p * (j + 1) ≠ (i + 1) * q := fun heq => hndvd (dvd_intro (j + 1) heq.symm)
+  rw [_root_.Nat.mul_comm q (i + 1), _root_.Nat.mul_comm (j + 1) p]
+  by_cases hc : p * (j + 1) < (i + 1) * q
+  · rw [if_pos hc, if_neg (show ¬((i + 1) * q < p * (j + 1)) by omega)]
+  · rw [if_neg hc, if_pos (show (i + 1) * q < p * (j + 1) by omega)]
+
+/-- **Counting lattice points**: `Σ_{k=1}^{m} ⌊kq/p⌋ + Σ_{j=1}^{n} ⌊jp/q⌋ = m·n`. -/
+theorem lattice_count {p q : Nat} (hp : Prime p) (h2p : p ≠ 2)
+    (hq : Prime q) (h2q : q ≠ 2) (hne : p ≠ q) :
+    eisensteinSum p q + eisensteinSum q p = ((p - 1) / 2) * ((q - 1) / 2) := by
+  have hA : eisensteinSum p q = sumTo (fun i => sumTo
+      (fun j => if p * (j + 1) < (i + 1) * q then 1 else 0) ((q - 1) / 2)) ((p - 1) / 2) := by
+    rw [eisensteinSum_def]
+    exact sumTo_congr (fun i hi => div_eq_count hp h2p hq h2q hne hi)
+  have hB : eisensteinSum q p = sumTo (fun j => sumTo
+      (fun i => if q * (i + 1) < (j + 1) * p then 1 else 0) ((p - 1) / 2)) ((q - 1) / 2) := by
+    rw [eisensteinSum_def]
+    exact sumTo_congr (fun j hj => div_eq_count hq h2q hp h2p (fun h => hne h.symm) hj)
+  have hC : sumTo (fun j => sumTo
+      (fun i => if q * (i + 1) < (j + 1) * p then 1 else 0) ((p - 1) / 2)) ((q - 1) / 2)
+      = sumTo (fun i => sumTo
+      (fun j => if q * (i + 1) < (j + 1) * p then 1 else 0) ((q - 1) / 2)) ((p - 1) / 2) :=
+    sumTo_sumTo_comm (fun j i => if q * (i + 1) < (j + 1) * p then 1 else 0) _ _
+  have hD : sumTo (fun i => sumTo
+      (fun j => if p * (j + 1) < (i + 1) * q then 1 else 0) ((q - 1) / 2)
+      + sumTo (fun j => if q * (i + 1) < (j + 1) * p then 1 else 0) ((q - 1) / 2)) ((p - 1) / 2)
+      = sumTo (fun i => sumTo
+        (fun j => if p * (j + 1) < (i + 1) * q then 1 else 0) ((q - 1) / 2)) ((p - 1) / 2)
+        + sumTo (fun i => sumTo
+        (fun j => if q * (i + 1) < (j + 1) * p then 1 else 0) ((q - 1) / 2)) ((p - 1) / 2) :=
+    sumTo_add _ _ _
+  rw [hA, hB, hC, ← hD]
+  -- termwise: exactly one of the two indicators is `1`
+  have hpoint : ∀ i, i < (p - 1) / 2 →
+      sumTo (fun j => if p * (j + 1) < (i + 1) * q then 1 else 0) ((q - 1) / 2)
+        + sumTo (fun j => if q * (i + 1) < (j + 1) * p then 1 else 0) ((q - 1) / 2)
+      = (q - 1) / 2 := by
+    intro i hi
+    have hE : sumTo (fun j => (if p * (j + 1) < (i + 1) * q then 1 else 0)
+          + (if q * (i + 1) < (j + 1) * p then 1 else 0)) ((q - 1) / 2)
+        = sumTo (fun j => if p * (j + 1) < (i + 1) * q then 1 else 0) ((q - 1) / 2)
+          + sumTo (fun j => if q * (i + 1) < (j + 1) * p then 1 else 0) ((q - 1) / 2) :=
+      sumTo_add _ _ _
+    have hF : sumTo (fun j => (if p * (j + 1) < (i + 1) * q then 1 else 0)
+          + (if q * (i + 1) < (j + 1) * p then 1 else 0)) ((q - 1) / 2)
+        = sumTo (fun _ => 1) ((q - 1) / 2) :=
+      sumTo_congr (fun j _ => indicator_sum_one (j := j) hp h2p hq hne hi)
+    rw [← hE, hF, sumTo_const, _root_.Nat.mul_one]
+  have hG : sumTo (fun i => sumTo
+      (fun j => if p * (j + 1) < (i + 1) * q then 1 else 0) ((q - 1) / 2)
+      + sumTo (fun j => if q * (i + 1) < (j + 1) * p then 1 else 0) ((q - 1) / 2)) ((p - 1) / 2)
+      = sumTo (fun _ => (q - 1) / 2) ((p - 1) / 2) := sumTo_congr hpoint
+  rw [hG, sumTo_const]
+
+/-- **Quadratic reciprocity**: for distinct odd primes `p, q`,
+`(p/q)·(q/p) = (−1)^{((p−1)/2)·((q−1)/2)}`. -/
+theorem quadratic_reciprocity {p q : Nat} (hp : Prime p) (h2p : p ≠ 2)
+    (hq : Prime q) (h2q : q ≠ 2) (hne : p ≠ q) :
+    legendre q p * legendre p q
+      = npow (-1 : Int) (((p - 1) / 2) * ((q - 1) / 2)) := by
+  have hp2 := hp.two_le
+  have hq2 := hq.two_le
+  have hoddp := odd_of_prime hp h2p
+  have hoddq := odd_of_prime hq h2q
+  rw [gauss_lemma hq h2q (not_dvd_of_prime_ne hp (fun h => hne h.symm) hq2),
+    gauss_lemma hp h2p (not_dvd_of_prime_ne hq hne hp2), ← npow_add_int]
+  apply neg_one_pow_eq_of_mod
+  have h1 := gaussMu_parity hp h2p (not_dvd_of_prime_ne hq hne hp2) hoddq
+  have h2 := gaussMu_parity hq h2q (not_dvd_of_prime_ne hp (fun h => hne h.symm) hq2) hoddp
+  have h3 := lattice_count hp h2p hq h2q hne
+  rw [eisensteinSum_def, eisensteinSum_def] at h3
+  generalize ((p - 1) / 2) * ((q - 1) / 2) = mn at h3 ⊢
+  generalize gaussMu p q = A at h1 ⊢
+  generalize gaussMu q p = B at h2 ⊢
+  generalize sumTo (fun i => ((i + 1) * q) / p) ((p - 1) / 2) = S1 at h1 h3
+  generalize sumTo (fun i => ((i + 1) * p) / q) ((q - 1) / 2) = S2 at h2 h3
+  omega
+
+/-! ## Parity facts -/
+
+/-- `m(m + 1) = 2·⌊m(m+1)/2⌋`. -/
+theorem mul_succ_even (m : Nat) : m * (m + 1) = 2 * (m * (m + 1) / 2) := by
+  have h := _root_.Nat.div_add_mod (m * (m + 1)) 2
+  have h2 : m * (m + 1) % 2 = 0 := by
+    have hm := _root_.Nat.div_add_mod m 2
+    cases _root_.Nat.mod_two_eq m with
+    | inl h0 =>
+      have hk : m = 2 * (m / 2) := by omega
+      generalize m / 2 = k at hk
+      rw [hk]
+      have e : 2 * k * (2 * k + 1) = 2 * (k * (2 * k + 1)) := by ring
+      rw [e]
+      exact mul_mod_left_self _ 2
+    | inr h1 =>
+      have hk : m = 2 * (m / 2) + 1 := by omega
+      generalize m / 2 = k at hk
+      rw [hk]
+      have e : (2 * k + 1) * (2 * k + 1 + 1) = 2 * ((2 * k + 1) * (k + 1)) := by ring
+      rw [e]
+      exact mul_mod_left_self _ 2
+  omega
+
+/-- Every `m` is `4t`, `4t + 1`, `4t + 2` or `4t + 3`. -/
+theorem mod4_cases (m : Nat) :
+    ∃ t, m = 4 * t ∨ m = 4 * t + 1 ∨ m = 4 * t + 2 ∨ m = 4 * t + 3 := by
+  have h := _root_.Nat.div_add_mod m 4
+  have hr := _root_.Nat.mod_lt m 4 (by omega)
+  generalize m % 4 = r at h hr
+  generalize m / 4 = t at h
+  exact ⟨t, by omega⟩
+
+/-- Parity: `(m − ⌊m/2⌋) ≡ m(m+1)/2 (mod 2)` (by cases on `m mod 4`). -/
+theorem parity_mu_two (m : Nat) :
+    (m - m / 2) % 2 = (m * (m + 1) / 2) % 2 := by
+  have hE := mul_succ_even m
+  generalize m * (m + 1) / 2 = X at hE ⊢
+  obtain ⟨t, ht⟩ := mod4_cases m
+  cases ht with
+  | inl h =>
+    rw [h] at hE ⊢
+    have e : (4 * t) * (4 * t + 1) = 2 * (8 * (t * t) + 2 * t) := by ring
+    rw [e] at hE
+    generalize t * t = T at hE
+    have h1 : (4 * t) / 2 = 2 * t := by omega
+    rw [h1]
+    have h2 : 4 * t - (2 * t) = 2 * t := by omega
+    rw [h2]
+    omega
+  | inr h =>
+    cases h with
+    | inl h =>
+      rw [h] at hE ⊢
+      have e : (4 * t + 1) * (4 * t + 1 + 1) = 2 * (8 * (t * t) + 6 * t + 1) := by ring
+      rw [e] at hE
+      generalize t * t = T at hE
+      have h1 : (4 * t + 1) / 2 = 2 * t := by omega
+      rw [h1]
+      have h2 : 4 * t + 1 - (2 * t) = 2 * t + 1 := by omega
+      rw [h2]
+      omega
+    | inr h =>
+      cases h with
+      | inl h =>
+        rw [h] at hE ⊢
+        have e : (4 * t + 2) * (4 * t + 2 + 1) = 2 * (8 * (t * t) + 10 * t + 3) := by ring
+        rw [e] at hE
+        generalize t * t = T at hE
+        have h1 : (4 * t + 2) / 2 = 2 * t + 1 := by omega
+        rw [h1]
+        have h2 : 4 * t + 2 - (2 * t + 1) = 2 * t + 1 := by omega
+        rw [h2]
+        omega
+      | inr h =>
+        rw [h] at hE ⊢
+        have e : (4 * t + 3) * (4 * t + 3 + 1) = 2 * (8 * (t * t) + 14 * t + 6) := by ring
+        rw [e] at hE
+        generalize t * t = T at hE
+        have h1 : (4 * t + 3) / 2 = 2 * t + 1 := by omega
+        rw [h1]
+        have h2 : 4 * t + 3 - (2 * t + 1) = 2 * t + 2 := by omega
+        rw [h2]
+        omega
+
+/-- `m` is even exactly when `2m + 1 ≡ 1 (mod 4)`. -/
+theorem even_iff_mod_four (m : Nat) : m % 2 = 0 ↔ (2 * m + 1) % 4 = 1 := by
+  obtain ⟨t, ht⟩ := mod4_cases m
+  cases ht with
+  | inl h =>
+    rw [h]
+    have h3 : 2 * (4 * t) + 1 = 4 * (2 * t) + 1 := by omega
+    rw [h3]
+    constructor
+    · intro hh
+      clear h h3
+      omega
+    · intro hh
+      clear h h3
+      omega
+  | inr h =>
+    cases h with
+    | inl h =>
+      rw [h]
+      have h3 : 2 * (4 * t + 1) + 1 = 4 * (2 * t) + 3 := by omega
+      rw [h3]
+      constructor
+      · intro hh
+        clear h h3
+        omega
+      · intro hh
+        clear h h3
+        omega
+    | inr h =>
+      cases h with
+      | inl h =>
+        rw [h]
+        have h3 : 2 * (4 * t + 2) + 1 = 4 * (2 * t + 1) + 1 := by omega
+        rw [h3]
+        constructor
+        · intro hh
+          clear h h3
+          omega
+        · intro hh
+          clear h h3
+          omega
+      | inr h =>
+        rw [h]
+        have h3 : 2 * (4 * t + 3) + 1 = 4 * (2 * t + 1) + 3 := by omega
+        rw [h3]
+        constructor
+        · intro hh
+          clear h h3
+          omega
+        · intro hh
+          clear h h3
+          omega
+
+/-- `m − ⌊m/2⌋` is even exactly when `2m + 1 ≡ ±1 (mod 8)`. -/
+theorem mu_two_even_iff (m : Nat) :
+    (m - m / 2) % 2 = 0 ↔ (2 * m + 1) % 8 = 1 ∨ (2 * m + 1) % 8 = 7 := by
+  obtain ⟨t, ht⟩ := mod4_cases m
+  cases ht with
+  | inl h =>
+    rw [h]
+    have h1 : (4 * t) / 2 = 2 * t := by omega
+    rw [h1]
+    have h2 : 4 * t - (2 * t) = 2 * t := by omega
+    have h3 : 2 * (4 * t) + 1 = 8 * t + 1 := by omega
+    rw [h2, h3]
+    constructor
+    · intro hh
+      clear h h1 h2 h3
+      omega
+    · intro hh
+      clear h h1 h2 h3
+      omega
+  | inr h =>
+    cases h with
+    | inl h =>
+      rw [h]
+      have h1 : (4 * t + 1) / 2 = 2 * t := by omega
+      rw [h1]
+      have h2 : 4 * t + 1 - (2 * t) = 2 * t + 1 := by omega
+      have h3 : 2 * (4 * t + 1) + 1 = 8 * t + 3 := by omega
+      rw [h2, h3]
+      constructor
+      · intro hh
+        clear h h1 h2 h3
+        omega
+      · intro hh
+        clear h h1 h2 h3
+        omega
+    | inr h =>
+      cases h with
+      | inl h =>
+        rw [h]
+        have h1 : (4 * t + 2) / 2 = 2 * t + 1 := by omega
+        rw [h1]
+        have h2 : 4 * t + 2 - (2 * t + 1) = 2 * t + 1 := by omega
+        have h3 : 2 * (4 * t + 2) + 1 = 8 * t + 5 := by omega
+        rw [h2, h3]
+        constructor
+        · intro hh
+          clear h h1 h2 h3
+          omega
+        · intro hh
+          clear h h1 h2 h3
+          omega
+      | inr h =>
+        rw [h]
+        have h1 : (4 * t + 3) / 2 = 2 * t + 1 := by omega
+        rw [h1]
+        have h2 : 4 * t + 3 - (2 * t + 1) = 2 * t + 2 := by omega
+        have h3 : 2 * (4 * t + 3) + 1 = 8 * t + 7 := by omega
+        rw [h2, h3]
+        constructor
+        · intro hh
+          clear h h1 h2 h3
+          omega
+        · intro hh
+          clear h h1 h2 h3
+          omega
+
+/-! ## The supplementary laws -/
+
+/-- **First supplementary law**: `(−1/p) = (−1)^{(p−1)/2}` (stated for `legendre p (p − 1)`). -/
+theorem legendre_neg_one {p : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    legendre p (p - 1) = npow (-1 : Int) ((p - 1) / 2) := by
+  have hp2 := hp.two_le
+  have h0 : (p - 1) % p ≠ 0 := by
+    rw [_root_.Nat.mod_eq_of_lt (p - 1) p (by omega)]
+    omega
+  by_cases hm : ((p - 1) / 2) % 2 = 0
+  · rw [neg_one_pow_of_even hm]
+    apply legendre_eq_one h0
+    rw [pow_pred_mod hp2, if_pos hm]
+  · rw [neg_one_pow_of_odd (by omega)]
+    apply legendre_eq_neg_one h0
+    rw [pow_pred_mod hp2, if_neg hm]
+    omega
+
+/-- `(−1/p) = 1 ⇔ p ≡ 1 (mod 4)`. -/
+theorem legendre_neg_one_eq_one_iff {p : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    legendre p (p - 1) = 1 ↔ p % 4 = 1 := by
+  rw [legendre_neg_one hp h2]
+  have hodd := odd_of_prime hp h2
+  have hm := odd_half hodd
+  generalize (p - 1) / 2 = m at hm ⊢
+  rw [← hm]
+  constructor
+  · intro h
+    apply (even_iff_mod_four m).mp
+    cases _root_.Nat.mod_two_eq m with
+    | inl hm2 => exact hm2
+    | inr hm2 =>
+      rw [neg_one_pow_of_odd hm2] at h
+      exact absurd h (by decide)
+  · intro h
+    exact neg_one_pow_of_even ((even_iff_mod_four m).mpr h)
+
+/-- Gauss's `μ` for `a = 2` is `m − ⌊m/2⌋`, `m = (p−1)/2`. -/
+theorem gaussMu_two {p : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    gaussMu p 2 = (p - 1) / 2 - ((p - 1) / 2) / 2 := by
+  have hp2 := hp.two_le
+  have hm := odd_half (odd_of_prime hp h2)
+  rw [gaussMu_def]
+  have hpoint : ∀ i, i < (p - 1) / 2 →
+      (if (p - 1) / 2 < ((i + 1) * 2) % p then 1 else 0)
+        = (if ((p - 1) / 2) / 2 ≤ i then 1 else 0) := by
+    intro i hi
+    have hmod : ((i + 1) * 2) % p = (i + 1) * 2 :=
+      _root_.Nat.mod_eq_of_lt _ p (by omega)
+    rw [hmod]
+    by_cases hc : (p - 1) / 2 < (i + 1) * 2
+    · rw [if_pos hc, if_pos (show ((p - 1) / 2) / 2 ≤ i by omega)]
+    · rw [if_neg hc, if_neg (show ¬(((p - 1) / 2) / 2 ≤ i) by omega)]
+  rw [sumTo_congr hpoint, sumTo_indicator_ge]
+
+/-- **Second supplementary law**: `(2/p) = (−1)^{(p²−1)/8}` (odd prime `p`). -/
+theorem legendre_two {p : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    legendre p 2 = npow (-1 : Int) ((p * p - 1) / 8) := by
+  have hp2 := hp.two_le
+  have hm := odd_half (odd_of_prime hp h2)
+  have h2nd : ¬p ∣ 2 := by
+    intro hd
+    have hle := le_of_dvd (by omega) hd
+    have := odd_of_prime hp h2
+    omega
+  rw [gauss_lemma hp h2 h2nd, gaussMu_two hp h2]
+  apply neg_one_pow_eq_of_mod
+  rw [← hm]
+  generalize (p - 1) / 2 = m
+  have e : ((2 * m + 1) * (2 * m + 1) - 1) / 8 = m * (m + 1) / 2 := by
+    have hE := mul_succ_even m
+    have h : (2 * m + 1) * (2 * m + 1) - 1 = 4 * (m * (m + 1)) := by
+      have e2 : (2 * m + 1) * (2 * m + 1) = 4 * (m * (m + 1)) + 1 := by ring
+      rw [e2]
+      try omega
+    rw [h]
+    generalize m * (m + 1) / 2 = X at hE ⊢
+    rw [hE]
+    have e3 : 4 * (2 * X) = 8 * X := by ring
+    rw [e3, mul_div_cancel_left' X (by omega : 0 < 8)]
+  have e4 : (2 * m + 1 - 1) / 2 = m := by
+    have e5 : 2 * m + 1 - 1 = 2 * m := by omega
+    rw [e5, mul_div_cancel_left' m (by omega : 0 < 2)]
+  rw [e, e4]
+  exact parity_mu_two m
+
+/-- `(2/p) = 1 ⇔ p ≡ ±1 (mod 8)`. -/
+theorem legendre_two_eq_one_iff {p : Nat} (hp : Prime p) (h2 : p ≠ 2) :
+    legendre p 2 = 1 ↔ p % 8 = 1 ∨ p % 8 = 7 := by
+  have hp2 := hp.two_le
+  have hm := odd_half (odd_of_prime hp h2)
+  have h2nd : ¬p ∣ 2 := by
+    intro hd
+    have hle := le_of_dvd (by omega) hd
+    have := odd_of_prime hp h2
+    omega
+  rw [gauss_lemma hp h2 h2nd, gaussMu_two hp h2]
+  generalize (p - 1) / 2 = m at hm ⊢
+  rw [← hm]
+  constructor
+  · intro h
+    apply (mu_two_even_iff m).mp
+    cases _root_.Nat.mod_two_eq (m - m / 2) with
+    | inl hm2 => exact hm2
+    | inr hm2 =>
+      rw [neg_one_pow_of_odd hm2] at h
+      exact absurd h (by decide)
+  · intro h
+    exact neg_one_pow_of_even ((mu_two_even_iff m).mpr h)
+
+end NumberTheory
+
+end Leemath

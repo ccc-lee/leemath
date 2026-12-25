@@ -282,6 +282,9 @@ where clearing them helped.
 `mod_four_of_dvd_sq_add_one`, PrimeThree `exists_prime_mod_four_three`); a small lemma for
 `a3` (SqrtOneMod `half_add_half`); `clear` unrelated hypotheses before `omega`.
 
+More cases from the reciprocity port: `(8 * t + 1) % 4 = 1`, and `(2 * m + 1) % 4 = 1` from
+`m % 2 = 0`.
+
 **Status.** partly fixed in lee 1.4.17: `a3` passes; `a1`, `a2` still fail (need integer bound tightening; planned for v2.x).
 
 ## 19. `linarith` over a non-`Rat` `Std.OrderedField`: `=` facts and the carrier's own `0`/`1`
@@ -384,3 +387,18 @@ argument that no caller can infer ("failed to synthesize instance `C ?m F`").
 the theorems about `X → F` take `{X : Type} [DistSpace X F]` as explicit binders.
 
 **Status.** requested 2026-12-26 (found porting Limits; fails on 1.4.17).
+
+## 25. `rcases h with a | a | a <;> rcases …` mixes up hypotheses
+
+**Request.** Two three-way `rcases` chained by `<;>` give wrong contexts: in some branches a
+hypothesis about the first variable appears again under the second pattern's name, and the
+following `rw [h1, h2]` reports that it cannot find `x` even though `h1 : x = 1` is in context.
+
+**Reproducer.** `doc/repro/r25_rcases_three_way.lee` (fails with
+"`rw`: did not find an instance of the pattern x" and a context holding `h2 : y = 0` and
+`h2 : x = 1`).
+
+**Workaround.** No `<;>` after a three-way `rcases`: a case-analysis lemma over the three values
+(`sign_elim` in `QuadReciprocityPrep.lee`), or nested `cases … with | inl | inr`.
+
+**Status.** requested 2026-12-26 (found porting QuadReciprocityPrep; fails on 1.4.17).

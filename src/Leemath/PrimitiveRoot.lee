@@ -1,0 +1,642 @@
+/-! # Leemath.PrimitiveRoot
+
+**Primitive roots exist**: the multiplicative group modulo a prime `p` is cyclic. No axioms beyond
+`propext` and `Classical.choice`. Builds on `MobiusInversion` (`Σ_{d∣n} φ(d) = n`) and
+`Polynomial` (the factor theorem).
+
+- `ordMod p a`: the **multiplicative order** of `a` modulo `p` (the least `d > 0` with
+  `a^d ≡ 1 (mod p)`; an arbitrary value when there is none).
+- **`primitive_root_exists`**: `p` prime ⇒ some `g < p` has `ordMod p g = p − 1`.
+  The classical counting argument: let `ψ(d)` be the number of residues of order exactly `d`.
+  `x^d − 1` has at most `d` roots modulo `p` (`card_roots_pow_eq_one_le`, from the factor theorem
+  for integer polynomials, `card_roots_mod_le`), so if some `g` has order `d`, the elements of
+  order `d` are among the powers `g^i` with `gcd(i, d) = 1`, and `ψ(d) ≤ φ(d)`. Since
+  `Σ_{d∣p−1} ψ(d) = p − 1 = Σ_{d∣p−1} φ(d)` and `φ(p − 1) ≥ 1`, `ψ(p − 1) > 0`.
+
+Differences from lean-minilib:
+- Lee's `Int` has no `^`: integer powers are `npow` (`eval_replicate_zero_append_one`,
+  `eval_x_pow_sub_one`).
+- `Nodup` is `Leemath.ListPerm.Nodup`, and `∀ r ∈ rs, …` is written `∀ r, r ∈ rs → …`.
+- `units p` filters `rangeN p` (`p − 1, …, 0`) instead of `List.range p`; `List.map`/`List.sum`
+  over `divisors` are as in `MobiusInversion`.
+- No field structure on `ZMod p` is needed: the root bound is proved, as in the original, for
+  integer polynomials whose leading coefficient is not divisible by `p`.
+-/
+import Leemath.MobiusInversion
+import Leemath.Polynomial
+import Leemath.QuadResidue
+import Leemath.GroupOrder
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat Leemath.ListPerm Classical
+
+/-! ## The multiplicative order -/
+
+/-- Least element of `Nat`: if `P n` then there is a least `d` with `P d`. -/
+theorem exists_least_nat {P : Nat → Prop} : ∀ n, P n → ∃ d, P d ∧ ∀ k, k < d → ¬P k :=
+  FiniteGroup.exists_least
+
+/-- The order exists in minimal form: if some positive exponent gives `a^d ≡ 1`, there is a
+least one. -/
+theorem exists_ordMod (p a : Nat) :
+    ∃ d, (∃ e, 0 < e ∧ a ^ e % p = 1) →
+      0 < d ∧ a ^ d % p = 1 ∧ ∀ k, 0 < k → k < d → a ^ k % p ≠ 1 := by
+  by_cases h : ∃ e, 0 < e ∧ a ^ e % p = 1
+  · obtain ⟨e, he⟩ := h
+    obtain ⟨d, hd, hmin⟩ := exists_least_nat (P := fun d => 0 < d ∧ a ^ d % p = 1) e he
+    exact ⟨d, fun _ => ⟨hd.left, hd.right, fun k hk1 hk2 h3 => hmin k hk2 ⟨hk1, h3⟩⟩⟩
+  · exact ⟨0, fun hh => absurd hh h⟩
+
+/-- The multiplicative order of `a` modulo `p`: the least `d > 0` with `a^d % p = 1` (arbitrary
+when there is none). -/
+noncomputable def ordMod (p a : Nat) : Nat := Classical.choose (exists_ordMod p a)
+
+/-- The order exists when `p ∤ a` (Fermat gives `a^(p−1) ≡ 1`). -/
+theorem ordMod_exists {p a : Nat} (hp : Prime p) (ha : ¬p ∣ a) :
+    ∃ d, 0 < d ∧ a ^ d % p = 1 :=
+  ⟨p - 1, by have := hp.two_le; omega, fermat_mod hp ha⟩
+
+theorem ordMod_spec {p a : Nat} (hp : Prime p) (ha : ¬p ∣ a) :
+    0 < ordMod p a ∧ a ^ ordMod p a % p = 1 ∧
+      ∀ k, 0 < k → k < ordMod p a → a ^ k % p ≠ 1 unfolding ordMod :=
+  Classical.choose_spec (exists_ordMod p a) (ordMod_exists hp ha)
+
+/-- The order is positive. -/
+theorem ordMod_pos {p a : Nat} (hp : Prime p) (ha : ¬p ∣ a) : 0 < ordMod p a :=
+  (ordMod_spec hp ha).left
+
+/-- **`a^(ordMod p a) ≡ 1 (mod p)`**. -/
+theorem pow_ordMod {p a : Nat} (hp : Prime p) (ha : ¬p ∣ a) :
+    a ^ ordMod p a % p = 1 :=
+  (ordMod_spec hp ha).right.left
+
+/-- The order is least: smaller positive exponents do not give `1`. -/
+theorem ordMod_min {p a e : Nat} (hp : Prime p) (ha : ¬p ∣ a)
+    (he : 0 < e) (hlt : e < ordMod p a) : a ^ e % p ≠ 1 :=
+  (ordMod_spec hp ha).right.right e he hlt
+
+/-- If `a^d ≡ 1 (mod p)`, then `a^(dq + r) ≡ a^r (mod p)`. -/
+theorem pow_mod_of_pow_eq_one {p a d : Nat} (hp : 2 ≤ p) (h : a ^ d % p = 1)
+    (q r : Nat) : a ^ (d * q + r) % p = a ^ r % p := by
+  have h1 : a ^ (d * q + r) = (a ^ d) ^ q * a ^ r := by
+    rw [Nat.pow_add, Nat.pow_mul]
+  have h2 : (a ^ d) ^ q % p = 1 := by
+    rw [pow_mod (a ^ d) p q, h, Nat.one_pow]
+    exact _root_.Nat.mod_eq_of_lt 1 p (by omega)
+  rw [h1, Leemath.Nat.mul_mod, h2, _root_.Nat.one_mul, Leemath.Nat.mod_mod]
+
+/-- **The order divides every exponent `n` with `a^n ≡ 1`**. -/
+theorem ordMod_dvd_of_pow_eq_one {p a n : Nat} (hp : Prime p) (ha : ¬p ∣ a)
+    (h : a ^ n % p = 1) : ordMod p a ∣ n := by
+  have hd := ordMod_pos hp ha
+  have hdecomp : n = ordMod p a * (n / ordMod p a) + n % ordMod p a := by
+    have hdm := _root_.Nat.div_add_mod n (ordMod p a)
+    omega
+  have hr : a ^ (n % ordMod p a) % p = 1 := by
+    have h3 := pow_mod_of_pow_eq_one hp.two_le (pow_ordMod hp ha) (n / ordMod p a)
+      (n % ordMod p a)
+    rw [← hdecomp, h] at h3
+    exact h3.symm
+  have hmod : n % ordMod p a = 0 := by
+    by_cases hne : n % ordMod p a = 0
+    · exact hne
+    · exact absurd hr (ordMod_min hp ha (by omega) (_root_.Nat.mod_lt n (ordMod p a) hd))
+  exact dvd_of_mod_eq_zero hmod
+
+/-- **The order divides `p − 1`**. -/
+theorem ordMod_dvd_pred {p a : Nat} (hp : Prime p) (ha : ¬p ∣ a) :
+    ordMod p a ∣ p - 1 :=
+  ordMod_dvd_of_pow_eq_one hp ha (fermat_mod hp ha)
+
+/-- Cancellation modulo `p` (for `a` coprime to `p`). -/
+theorem mul_mod_cancel_left {p a x y : Nat} (hp : 2 ≤ p) (hcop : _root_.Nat.gcd a p = 1)
+    (h : a * x % p = a * y % p) : x % p = y % p := by
+  obtain ⟨b, hb⟩ := exists_inv_mod hp hcop
+  have hx : x % p = (b * (a * x)) % p := by
+    have e : b * (a * x) = (a * b) * x := by ring
+    rw [e, Leemath.Nat.mul_mod (a * b) x p, hb, _root_.Nat.one_mul, Leemath.Nat.mod_mod]
+  have hy : y % p = (b * (a * y)) % p := by
+    have e : b * (a * y) = (a * b) * y := by ring
+    rw [e, Leemath.Nat.mul_mod (a * b) y p, hb, _root_.Nat.one_mul, Leemath.Nat.mod_mod]
+  rw [hx, hy, Leemath.Nat.mul_mod b (a * x) p, Leemath.Nat.mul_mod b (a * y) p, h]
+
+/-- A prime dividing a power divides the base. -/
+theorem prime_dvd_pow {p a : Nat} (hp : Prime p) :
+    ∀ n : Nat, p ∣ a ^ n → n = 0 ∨ p ∣ a := by
+  intro n
+  induction n with
+  | zero => intro _; exact Or.inl rfl
+  | succ n ih =>
+    intro h
+    rw [Nat.pow_succ] at h
+    cases euclid_lemma hp h with
+    | inl h1 =>
+      cases ih h1 with
+      | inl hn =>
+        rw [hn, Nat.pow_zero] at h1
+        have := dvd_one h1
+        have := hp.two_le
+        omega
+      | inr h2 => exact Or.inr h2
+    | inr h1 => exact Or.inr h1
+
+/-- Coprime to a prime: `p ∤ a` ⇒ `gcd(a, p) = 1`. -/
+theorem gcd_prime_eq_one {p a : Nat} (hp : Prime p) (ha : ¬p ∣ a) :
+    _root_.Nat.gcd a p = 1 := by
+  cases hp.eq_one_or_self (gcd_dvd_right a p) with
+  | inl h1 => exact h1
+  | inr h1 =>
+    have h2 := gcd_dvd_left a p
+    rw [h1] at h2
+    exact absurd h2 ha
+
+/-! ## Roots of `x^d − 1` modulo `p` -/
+
+/-- A prime dividing an integer product divides a factor (Euclid's lemma over `Int`). -/
+theorem prime_dvd_mul_int {p : Nat} (hp : Prime p) {x y : Int}
+    (h : (p : Int) ∣ x * y) : (p : Int) ∣ x ∨ (p : Int) ∣ y := by
+  have h' := int_dvd_iff_natAbs.mp h
+  rw [Int.natAbs_natCast, Int.natAbs_mul] at h'
+  cases euclid_lemma hp h' with
+  | inl h1 =>
+    left
+    apply int_dvd_iff_natAbs.mpr
+    rw [Int.natAbs_natCast]
+    exact h1
+  | inr h1 =>
+    right
+    apply int_dvd_iff_natAbs.mpr
+    rw [Int.natAbs_natCast]
+    exact h1
+
+/-- `p ∣ s − r` (over `Int`) with `s, r < p` forces `s = r`. -/
+theorem eq_of_int_dvd_sub {p s r : Nat} (h : (p : Int) ∣ (s : Int) - (r : Int))
+    (hs : s < p) (hr : r < p) : s = r := by
+  cases _root_.Nat.le_total r s with
+  | inl hle =>
+    rw [← natCast_sub_of_le hle] at h
+    have h1 := nat_dvd_of_int_dvd h
+    cases _root_.Nat.eq_zero_or_pos (s - r) with
+    | inl h0 => omega
+    | inr hpos =>
+      have := le_of_dvd hpos h1
+      omega
+  | inr hle =>
+    have e : (s : Int) - (r : Int) = -((r - s : Nat) : Int) := by
+      rw [natCast_sub_of_le hle]
+      ring
+    rw [e] at h
+    have h2 := int_dvd_iff_natAbs.mp h
+    rw [Int.natAbs_neg, Int.natAbs_natCast, Int.natAbs_natCast] at h2
+    cases _root_.Nat.eq_zero_or_pos (r - s) with
+    | inl h0 => omega
+    | inr hpos =>
+      have := le_of_dvd hpos h2
+      omega
+
+/-- **Root bound for integer polynomials modulo a prime**: a polynomial of degree `n` whose
+leading coefficient is not divisible by `p` has at most `n` roots in `[0, p)` (strip one factor
+`x − r` at a time by the factor theorem). -/
+theorem card_roots_mod_le {p : Nat} (hp : Prime p) (n : Nat) :
+    ∀ (q : List Int) (k : Int), q.length = n → ¬(p : Int) ∣ k →
+    ∀ rs : List Nat, Nodup rs →
+      (∀ r, r ∈ rs → r < p ∧ (p : Int) ∣ Poly.eval (q ++ [k]) (r : Int)) →
+      rs.length ≤ n := by
+  induction n with
+  | zero =>
+    intro q k hq hk rs _ hroot
+    cases rs with
+    | nil => rw [length_nil']; omega
+    | cons r _ =>
+      have hq0 : q = [] := List.eq_nil_of_length_eq_zero hq
+      have h := (hroot r (List.mem_cons_self r _)).right
+      rw [hq0, List.nil_append, Poly.eval_cons, Poly.eval_nil] at h
+      have e : k + (r : Int) * (0 : Int) = k := by ring
+      rw [e] at h
+      exact absurd h hk
+  | succ n ih =>
+    intro q k hq hk rs hnd hroot
+    cases rs with
+    | nil => rw [length_nil']; omega
+    | cons r rs =>
+      have hqne : q ≠ [] := by
+        intro h
+        rw [h, length_nil'] at hq
+        omega
+      obtain ⟨q', k', hd, hk', hl⟩ := Poly.divLin_append q k (r : Int) hqne
+      have hnd' := nodup_cons.mp hnd
+      have hr := hroot r (List.mem_cons_self r rs)
+      have hrs : ∀ s, s ∈ rs → s < p ∧ (p : Int) ∣ Poly.eval (q' ++ [k]) (s : Int) := by
+        intro s hs
+        have hs' := hroot s (List.mem_cons_of_mem r hs)
+        refine ⟨hs'.left, ?_⟩
+        have hfac0 := Poly.eval_eq_divLin (q ++ [k]) (r : Int) (s : Int)
+        rw [hd, hk', Leemath.Ring.sub_eq_add_neg] at hfac0
+        have hfac : ((s : Int) - r) * Poly.eval (q' ++ [k]) (s : Int)
+            = Poly.eval (q ++ [k]) (s : Int) - Poly.eval (q ++ [k]) (r : Int) := by
+          rw [hfac0]
+          ring
+        have hdvd : (p : Int) ∣ ((s : Int) - r) * Poly.eval (q' ++ [k]) (s : Int) := by
+          rw [hfac]
+          exact Leemath.Int.dvd_sub hs'.right hr.right
+        cases prime_dvd_mul_int hp hdvd with
+        | inl h1 =>
+          have e := eq_of_int_dvd_sub h1 hs'.left hr.left
+          rw [e] at hs
+          exact absurd hs hnd'.left
+        | inr h1 => exact h1
+      have := ih q' k (by omega) hk rs hnd'.right hrs
+      rw [length_cons']
+      omega
+
+theorem length_replicate {α : Type} (a : α) : (n : Nat) → (List.replicate n a).length = n
+  | 0 => by rw [List.replicate, length_nil']
+  | n + 1 => by rw [List.replicate, length_cons', length_replicate a n]
+
+/-- `eval (0…0 1) r = rⁿ` (coefficients `replicate n 0 ++ [1]`). -/
+theorem eval_replicate_zero_append_one (n : Nat) (r : Int) :
+    Poly.eval (List.replicate n (0 : Int) ++ [1]) r = npow r n := by
+  induction n with
+  | zero =>
+    rw [List.replicate, List.nil_append, Poly.eval_cons, Poly.eval_nil, npow_zero]
+    show (1 : Int) + r * 0 = 1
+    ring
+  | succ n ih =>
+    rw [List.replicate, List.cons_append, Poly.eval_cons, ih, npow_succ]
+    show (0 : Int) + r * npow r n = npow r n * r
+    ring
+
+/-- Evaluating the coefficient list of `x^d − 1`. -/
+theorem eval_x_pow_sub_one {d : Nat} (hd : 1 ≤ d) (r : Nat) :
+    Poly.eval ((-1 : Int) :: List.replicate (d - 1) 0 ++ [1]) (r : Int)
+      = npow (r : Int) d - 1 := by
+  have hex : ∃ d', d = d' + 1 := ⟨d - 1, by omega⟩
+  obtain ⟨d', hd'⟩ := hex
+  rw [hd']
+  have e : d' + 1 - 1 = d' := by omega
+  rw [List.cons_append, Poly.eval_cons, e, eval_replicate_zero_append_one, npow_succ]
+  show (-1 : Int) + (r : Int) * npow (r : Int) d' = npow (r : Int) d' * (r : Int) - 1
+  ring
+
+/-- **`x^d ≡ 1 (mod p)` has at most `d` solutions in `[0, p)`** (`d ≥ 1`). -/
+theorem card_roots_pow_eq_one_le {p d : Nat} (hp : Prime p) (hd : 0 < d)
+    (rs : List Nat) (hnd : Nodup rs)
+    (hroot : ∀ r, r ∈ rs → r < p ∧ r ^ d % p = 1) : rs.length ≤ d := by
+  refine card_roots_mod_le hp d ((-1 : Int) :: List.replicate (d - 1) 0) 1 ?_ ?_ rs hnd ?_
+  · rw [length_cons', length_replicate]
+    omega
+  · intro h
+    have h1 : p ∣ 1 := by
+      apply nat_dvd_of_int_dvd
+      exact h
+    have := dvd_one h1
+    have := hp.two_le
+    omega
+  · intro r hr
+    have hr' := hroot r hr
+    refine ⟨hr'.left, ?_⟩
+    rw [eval_x_pow_sub_one hd r]
+    have hex : ∃ c, r ^ d = p * c + 1 := by
+      refine ⟨r ^ d / p, ?_⟩
+      have := _root_.Nat.div_add_mod (r ^ d) p
+      rw [hr'.right] at this
+      omega
+    obtain ⟨c, hq⟩ := hex
+    apply Leemath.Int.dvd_intro (c : Int)
+    rw [← natCast_pow, hq, Int.natCast_add, Int.natCast_mul]
+    show (p : Int) * (c : Int) + ((1 : Nat) : Int) - 1 = (p : Int) * (c : Int)
+    ring
+
+/-! ## Counting: `ψ(d) ≤ φ(d)` -/
+
+/-- The nonzero residues modulo `p`: `[1, p)` (listed as `p − 1, …, 1`). -/
+def units (p : Nat) : List Nat := (rangeN p).filter (fun k => decide (k ≠ 0))
+
+theorem units_eq (p : Nat) : units p = (rangeN p).filter (fun k => decide (k ≠ 0))
+    unfolding units := rfl
+
+theorem mem_units {p a : Nat} : a ∈ units p ↔ a < p ∧ a ≠ 0 := by
+  rw [units_eq, List.mem_filter, mem_rangeN]
+  constructor
+  · intro h
+    exact ⟨h.left, of_decide_eq_true h.right⟩
+  · intro h
+    exact ⟨h.left, decide_eq_true_of h.right⟩
+
+theorem nodup_units (p : Nat) : Nodup (units p) := by
+  rw [units_eq]
+  exact nodup_filter' _ (nodup_rangeN p)
+
+/-- There are `p − 1` nonzero residues. -/
+theorem length_units : (p : Nat) → (units p).length = p - 1
+  | 0 => by rw [units_eq, rangeN_zero, List.filter_nil, length_nil']
+  | m + 1 => by
+    have ih := length_units m
+    rw [units_eq] at ih
+    rw [units_eq, rangeN_succ]
+    by_cases hm : m = 0
+    · rw [List.filter_cons_of_neg (p := fun k => decide (k ≠ 0)) (rangeN m)
+        (decide_eq_false_of (fun h : m ≠ 0 => h hm)), ih]
+      omega
+    · rw [List.filter_cons_of_pos (p := fun k => decide (k ≠ 0)) (rangeN m)
+        (decide_eq_true_of hm), length_cons', ih]
+      omega
+
+/-- `ψ(d)`: the number of residues modulo `p` of order exactly `d`. -/
+noncomputable def psi (p d : Nat) : Nat :=
+  ((units p).filter fun a => decide (ordMod p a = d)).length
+
+theorem psi_eq (p d : Nat) :
+    psi p d = ((units p).filter fun a => decide (ordMod p a = d)).length unfolding psi := rfl
+
+theorem nodup_toList : {l : List Nat} → Nodup l → List.Nodup l
+  | [], _ => List.Nodup.nil
+  | a :: l, h => by
+    obtain ⟨ha, hl⟩ := nodup_cons.mp h
+    exact List.Nodup.cons ha (nodup_toList hl)
+
+/-- A duplicate-free list inside another list is no longer. -/
+theorem length_le_of_subset' {l m : List Nat} (hm : Nodup m)
+    (h : ∀ x, x ∈ m → x ∈ l) : m.length ≤ l.length :=
+  List.Nodup.length_le_of_subset (nodup_toList hm) h
+
+/-- The roots of `x^d ≡ 1` among the nonzero residues. -/
+def rootsL (p d : Nat) : List Nat := (units p).filter (fun a => decide (a ^ d % p = 1))
+
+theorem rootsL_eq (p d : Nat) :
+    rootsL p d = (units p).filter (fun a => decide (a ^ d % p = 1)) unfolding rootsL := rfl
+
+theorem mem_rootsL {p d a : Nat} : a ∈ rootsL p d ↔ a ∈ units p ∧ a ^ d % p = 1 := by
+  rw [rootsL_eq, List.mem_filter]
+  constructor
+  · intro h
+    exact ⟨h.left, of_decide_eq_true h.right⟩
+  · intro h
+    exact ⟨h.left, decide_eq_true_of h.right⟩
+
+/-- The powers `g^i % p`, `i < d`. -/
+def powsL (p g d : Nat) : List Nat := (rangeN d).map (fun i => g ^ i % p)
+
+theorem powsL_eq (p g d : Nat) : powsL p g d = (rangeN d).map (fun i => g ^ i % p)
+    unfolding powsL := rfl
+
+/-- Skolemization over `Nat`. -/
+theorem exists_fun {P : Nat → Nat → Prop} (h : ∀ a, ∃ i, P a i) : ∃ f : Nat → Nat, ∀ a, P a (f a) :=
+  ⟨fun a => Classical.choose (h a), fun a => Classical.choose_spec (h a)⟩
+
+/-- If `g` has order `d`, every nonzero solution of `x^d ≡ 1 (mod p)` is a power of `g`:
+`g^0, …, g^(d−1)` are already `d` distinct roots, and there are at most `d` roots. -/
+theorem exists_pow_mod_of_pow_eq_one {p d g a : Nat} (hp : Prime p)
+    (hgU : g < p ∧ g ≠ 0) (hord : ordMod p g = d)
+    (ha : a ∈ units p) (ha1 : a ^ d % p = 1) :
+    ∃ i, i < d ∧ a = g ^ i % p := by
+  have hp2 := hp.two_le
+  have hgp : ¬p ∣ g := fun h => by
+    have := le_of_dvd (by omega) h
+    omega
+  have hdpos : 0 < d := by
+    rw [← hord]
+    exact ordMod_pos hp hgp
+  have hgcd : _root_.Nat.gcd g p = 1 := gcd_prime_eq_one hp hgp
+  have hgd : g ^ d % p = 1 := by
+    rw [← hord]
+    exact pow_ordMod hp hgp
+  have key : ∀ i j : Nat, i ≤ j → j < d → g ^ i % p = g ^ j % p → i = j := by
+    intro i j hij hj h
+    by_cases heq : i = j
+    · exact heq
+    · have hji : 0 < j - i := by omega
+      have hpow : g ^ j = g ^ i * g ^ (j - i) := by
+        have e : i + (j - i) = j := by omega
+        rw [← Nat.pow_add, e]
+      have h1 : g ^ i * g ^ (j - i) % p = g ^ i * 1 % p := by
+        rw [← hpow, ← h, _root_.Nat.mul_one]
+      have h2 := mul_mod_cancel_left hp2 (coprime_pow hgcd i) h1
+      rw [_root_.Nat.mod_eq_of_lt 1 p (by omega)] at h2
+      exact absurd h2 (ordMod_min hp hgp hji (by rw [hord]; omega))
+  have hPnodup : Nodup (powsL p g d) := by
+    rw [powsL_eq]
+    apply nodup_map_injOn (nodup_rangeN d)
+    intro i hi j hj hij
+    have hij' : g ^ i % p = g ^ j % p := hij
+    have hi' := (mem_rangeN d).mp hi
+    have hj' := (mem_rangeN d).mp hj
+    cases _root_.Nat.le_total i j with
+    | inl hle => exact key i j hle hj' hij'
+    | inr hle => exact (key j i hle hi' hij'.symm).symm
+  have hPsubR : ∀ x, x ∈ powsL p g d → x ∈ rootsL p d := by
+    intro x hx
+    rw [powsL_eq] at hx
+    obtain ⟨i, hi, e⟩ := List.mem_map.mp hx
+    rw [← e]
+    apply mem_rootsL.mpr
+    refine ⟨mem_units.mpr ⟨_root_.Nat.mod_lt _ p (by omega), ?_⟩, ?_⟩
+    · intro h0
+      have hdvd : p ∣ g ^ i := dvd_of_mod_eq_zero h0
+      cases prime_dvd_pow hp i hdvd with
+      | inl hi0 =>
+        rw [hi0, Nat.pow_zero, _root_.Nat.mod_eq_of_lt 1 p (by omega)] at h0
+        omega
+      | inr h1 => exact hgp h1
+    · show (g ^ i % p) ^ d % p = 1
+      rw [← pow_mod (g ^ i) p d, ← Nat.pow_mul, _root_.Nat.mul_comm i d, Nat.pow_mul,
+        pow_mod (g ^ d) p i, hgd, Nat.one_pow]
+      exact _root_.Nat.mod_eq_of_lt 1 p (by omega)
+  have hRnodup : Nodup (rootsL p d) := by
+    rw [rootsL_eq]
+    exact nodup_filter' _ (nodup_units p)
+  have hRle : (rootsL p d).length ≤ d := by
+    refine card_roots_pow_eq_one_le hp hdpos (rootsL p d) hRnodup (fun r hr => ?_)
+    have hr' := mem_rootsL.mp hr
+    exact ⟨(mem_units.mp hr'.left).left, hr'.right⟩
+  have hPlen : (powsL p g d).length = d := by
+    rw [powsL_eq, List.length_map, length_rangeN]
+  have haR : a ∈ rootsL p d := mem_rootsL.mpr ⟨ha, ha1⟩
+  have haP : a ∈ powsL p g d := by
+    by_cases haP : a ∈ powsL p g d
+    · exact haP
+    · have hlen := length_le_of_subset' (l := rootsL p d) (nodup_cons.mpr ⟨haP, hPnodup⟩)
+        (fun x hx => by
+          cases List.mem_cons.mp hx with
+          | inl h => rw [h]; exact haR
+          | inr h => exact hPsubR x h)
+      rw [length_cons', hPlen] at hlen
+      omega
+  rw [powsL_eq] at haP
+  obtain ⟨i, hi, hai⟩ := List.mem_map.mp haP
+  exact ⟨i, (mem_rangeN d).mp hi, hai.symm⟩
+
+/-- Elements of order `d` are powers `g^i` with `gcd(i, d) = 1`, when `g` has order `d`. -/
+theorem exists_coprime_pow {p d g a : Nat} (hp : Prime p)
+    (hgU : g < p ∧ g ≠ 0) (hord : ordMod p g = d)
+    (ha : a ∈ units p) (had : ordMod p a = d) :
+    ∃ i, i < d ∧ a = g ^ i % p ∧ _root_.Nat.gcd i d = 1 := by
+  have hp2 := hp.two_le
+  have hgp : ¬p ∣ g := fun h => by
+    have := le_of_dvd (by omega) h
+    omega
+  have hdpos : 0 < d := by
+    rw [← hord]
+    exact ordMod_pos hp hgp
+  have hgd : g ^ d % p = 1 := by
+    rw [← hord]
+    exact pow_ordMod hp hgp
+  have haU := mem_units.mp ha
+  have hap : ¬p ∣ a := fun h => by
+    have := le_of_dvd (by omega) h
+    omega
+  obtain ⟨i, hi, hai⟩ := exists_pow_mod_of_pow_eq_one hp hgU hord ha
+    (by rw [← had]; exact pow_ordMod hp hap)
+  refine ⟨i, hi, hai, ?_⟩
+  by_cases hgcdid : _root_.Nat.gcd i d = 1
+  · exact hgcdid
+  · exfalso
+    have hepos : 0 < _root_.Nat.gcd i d := _root_.Nat.gcd_pos_of_right i hdpos
+    have he2 : 2 ≤ _root_.Nat.gcd i d := by omega
+    obtain ⟨i', hi'⟩ := dvd_iff.mp (gcd_dvd_left i d)
+    obtain ⟨d', hd'⟩ := dvd_iff.mp (gcd_dvd_right i d)
+    generalize hE : _root_.Nat.gcd i d = e at hi' hd' he2 hepos
+    have hpow : a ^ d' % p = 1 := by
+      have hexp_eq : i * d' = d * i' := by
+        rw [hi', hd']
+        ring
+      rw [hai, ← pow_mod (g ^ i) p d', ← Nat.pow_mul, hexp_eq, Nat.pow_mul,
+        pow_mod (g ^ d) p i', hgd, Nat.one_pow]
+      exact _root_.Nat.mod_eq_of_lt 1 p (by omega)
+    have hdvd : d ∣ d' := by
+      have h0 := ordMod_dvd_of_pow_eq_one hp hap hpow
+      rw [had] at h0
+      exact h0
+    have hpos : 0 < d' := by
+      cases _root_.Nat.eq_zero_or_pos d' with
+      | inl h0 =>
+        rw [h0, _root_.Nat.mul_zero] at hd'
+        omega
+      | inr h => exact h
+    have hle : d ≤ d' := le_of_dvd hpos hdvd
+    have hmul : 2 * d' ≤ e * d' := _root_.Nat.mul_le_mul_right d' he2
+    omega
+
+/-- **`ψ(d) ≤ φ(d)`**: if some element has order `d`, the elements of order `d` are powers `g^i`
+(`i < d`, `gcd(i, d) = 1`), since `x^d ≡ 1` has at most `d` roots while `g^0, …, g^(d−1)` are
+already `d` distinct ones. -/
+theorem psi_le_totient {p d : Nat} (hp : Prime p) : psi p d ≤ totient d := by
+  by_cases hzero : psi p d = 0
+  · omega
+  · have hlen : 0 < ((units p).filter (fun a => decide (ordMod p a = d))).length := by
+      rw [← psi_eq]
+      omega
+    obtain ⟨g, hg⟩ := List.exists_mem_of_length_pos hlen
+    have hg' := List.mem_filter.mp hg
+    have hgU : g < p ∧ g ≠ 0 := mem_units.mp hg'.left
+    have hord : ordMod p g = d := of_decide_eq_true hg'.right
+    have hexp' : ∀ a : Nat, ∃ i, (a ∈ units p ∧ ordMod p a = d) →
+        i < d ∧ a = g ^ i % p ∧ _root_.Nat.gcd i d = 1 := by
+      intro a
+      by_cases ha : a ∈ units p ∧ ordMod p a = d
+      · obtain ⟨i, hi⟩ := exists_coprime_pow hp hgU hord ha.left ha.right
+        exact ⟨i, fun _ => hi⟩
+      · exact ⟨0, fun hh => absurd hh ha⟩
+    obtain ⟨f, hf⟩ := exists_fun hexp'
+    have hfa : ∀ a, a ∈ (units p).filter (fun a => decide (ordMod p a = d)) →
+        f a < d ∧ a = g ^ f a % p ∧ _root_.Nat.gcd (f a) d = 1 := by
+      intro a ha
+      have ha' := List.mem_filter.mp ha
+      exact hf a ⟨ha'.left, of_decide_eq_true ha'.right⟩
+    rw [psi_eq, totient_eq, ← coprimeList_eq,
+      ← List.length_map f ((units p).filter (fun a => decide (ordMod p a = d)))]
+    apply length_le_of_subset'
+    · apply nodup_map_injOn (nodup_filter' _ (nodup_units p))
+      intro a ha b hb hfab
+      rw [(hfa a ha).right.left, (hfa b hb).right.left, hfab]
+    · intro x hx
+      obtain ⟨a, ha, e⟩ := List.mem_map.mp hx
+      rw [← e]
+      have ha' := hfa a ha
+      exact mem_coprimeList.mpr ⟨ha'.left, ha'.right.right⟩
+
+/-! ## Primitive roots exist -/
+
+/-- `φ(n) ≥ 1` (`n ≥ 1`). -/
+theorem totient_pos {n : Nat} (hn : 0 < n) : 0 < totient n := by
+  rw [totient_eq, ← coprimeList_eq]
+  by_cases hn1 : n = 1
+  · rw [hn1]
+    exact List.length_pos_of_mem (mem_coprimeList.mpr ⟨by omega, gcd_zero_left 1⟩)
+  · exact List.length_pos_of_mem (mem_coprimeList.mpr ⟨by omega, gcd_one_left n⟩)
+
+/-- Termwise `≤` ⇒ sum `≤`. -/
+theorem sum_map_le (l : List Nat) (f g : Nat → Nat)
+    (h : ∀ d, d ∈ l → f d ≤ g d) : (l.map f).sum ≤ (l.map g).sum := by
+  induction l with
+  | nil => rw [List.map_nil, List.map_nil]; omega
+  | cons a l ih =>
+    rw [List.map_cons, List.map_cons, List.sum_cons, List.sum_cons]
+    have h1 := h a (List.mem_cons_self a l)
+    have h2 := ih (fun d hd => h d (List.mem_cons_of_mem a hd))
+    omega
+
+/-- Termwise `≤` and one term `<` ⇒ sum `<`. -/
+theorem sum_map_lt (l : List Nat) (f g : Nat → Nat)
+    (h : ∀ d, d ∈ l → f d ≤ g d) {x : Nat} (hx : x ∈ l) (hlt : f x < g x) :
+    (l.map f).sum < (l.map g).sum := by
+  induction l with
+  | nil => exact absurd hx (List.not_mem_nil x)
+  | cons a l ih =>
+    rw [List.map_cons, List.map_cons, List.sum_cons, List.sum_cons]
+    cases List.mem_cons.mp hx with
+    | inl hax =>
+      have hlt' : f a < g a := by
+        rw [← hax]
+        exact hlt
+      have h2 := sum_map_le l f g (fun d hd => h d (List.mem_cons_of_mem a hd))
+      omega
+    | inr hx' =>
+      have h1 := h a (List.mem_cons_self a l)
+      have h2 := ih (fun d hd => h d (List.mem_cons_of_mem a hd)) hx'
+      omega
+
+/-- **Primitive roots exist**: `p` prime ⇒ some `g < p` has order exactly `p − 1` modulo `p`
+(the multiplicative group modulo `p` is cyclic). Counting: `Σ_{d∣p−1} ψ(d) = p − 1
+= Σ_{d∣p−1} φ(d)` with `ψ(d) ≤ φ(d)` termwise and `φ(p − 1) ≥ 1`, so `ψ(p − 1) > 0`. -/
+theorem primitive_root_exists {p : Nat} (hp : Prime p) :
+    ∃ g, g < p ∧ ordMod p g = p - 1 := by
+  have hp2 := hp.two_le
+  have hpp : 0 < p - 1 := by omega
+  have hsum_psi : ((divisors (p - 1)).map (psi p)).sum = p - 1 := by
+    have h1 := length_eq_sum_filter (units p) (divisors (p - 1)) (nodup_divisors _)
+      (ordMod p) (fun a ha => by
+        have haU := mem_units.mp ha
+        have hap : ¬p ∣ a := fun h => by
+          have := le_of_dvd (by omega) h
+          omega
+        exact (mem_divisors hpp).mpr (ordMod_dvd_pred hp hap))
+    rw [length_units] at h1
+    have e : (fun b => ((units p).filter (fun x => decide (ordMod p x = b))).length) = psi p := by
+      funext b
+      rw [psi_eq]
+    rw [e] at h1
+    exact h1.symm
+  have hsum_phi : ((divisors (p - 1)).map totient).sum = p - 1 :=
+    sum_totient_divisors hpp
+  by_cases hpsi : psi p (p - 1) = 0
+  · exfalso
+    have hlt := sum_map_lt (divisors (p - 1)) (psi p) totient
+      (fun d _ => psi_le_totient hp)
+      ((mem_divisors hpp).mpr (dvd_refl _))
+      (by rw [hpsi]; exact totient_pos hpp)
+    rw [hsum_psi, hsum_phi] at hlt
+    omega
+  · have hlen : 0 < ((units p).filter (fun a => decide (ordMod p a = p - 1))).length := by
+      rw [← psi_eq]
+      omega
+    obtain ⟨g, hg⟩ := List.exists_mem_of_length_pos hlen
+    have hg' := List.mem_filter.mp hg
+    exact ⟨g, (mem_units.mp hg'.left).left, of_decide_eq_true hg'.right⟩
+
+end NumberTheory
+
+end Leemath
