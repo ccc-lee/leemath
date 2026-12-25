@@ -55,6 +55,8 @@ import Leemath.UniformLimit
 import Leemath.PrimitiveRoot
 import Leemath.QuadReciprocityPrep
 import Leemath.QuadReciprocity
+import Leemath.BertrandPrep
+import Leemath.Bertrand
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

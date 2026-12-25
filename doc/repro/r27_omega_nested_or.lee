@@ -1,0 +1,6 @@
+-- omega cannot prove a goal that is a disjunction of disjunctions,
+-- although it proves the flat `s = 0 ∨ s = 1 ∨ s = 2 ∨ s = 3`.
+import Std.Arith
+
+theorem nested_or (s : Nat) (h : s < 4) : (s = 0 ∨ s = 1) ∨ (s = 2 ∨ s = 3) := by
+  omega

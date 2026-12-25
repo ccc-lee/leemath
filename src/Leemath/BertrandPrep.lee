@@ -1,0 +1,943 @@
+/-! # Leemath.BertrandPrep
+
+**Preparation for Bertrand's postulate** (Erdős's proof): a bound on the product of primes and
+`p`-adic valuations. Depends on `NumberTheory` and `BinomUnimodal` (`4ⁿ ≤ (2n+1)·C(2n,n)`).
+No axioms beyond `propext`, `Classical.choice` and `Quot.sound`.
+
+- `primeB p`: a computable primality test (`primeB_iff`: it agrees with `Prime`), so that "the
+  product of the primes `≤ n`" is the finite product `primorial n`.
+- **`primorial_lt_four_pow`**: `∏_{p ≤ n} p < 4ⁿ` (strong induction on `n`: the even step is
+  trivial; for odd `2t+1` the primes in `(t+1, 2t+1]` divide `C(2t+1, t) ≤ 4ᵗ`).
+- `vp p k`: the exponent of `p` in `k` (the largest `a` with `pᵃ ∣ k`), `vp_mul` (additive for a
+  prime), and **Legendre's formula** `vp_fact_sum`: `vp p (m!) = Σ_{i ≥ 1} ⌊m / pⁱ⌋`.
+- Valuation bounds for the central binomial coefficient: `p ^ vp p C(2n,n) ≤ 2n`,
+  `p² > 2n ⇒ vp ≤ 1`, `2n/3 < p ≤ n ⇒ vp = 0`.
+
+Differences from lean-minilib: `primeB` checks for a divisor `2 ≤ m < p` by recursion
+(`noDivBelow`) instead of `List.all`, with the same `primeB_iff`; `fact_succ` is
+`NumberTheory.fact_succ`; the indicator sums use classical decidability (`open Classical`);
+`Nat.min` is written out. A few `Nat` facts lean-minilib takes from Lean's core are proved here
+(`BertrandPrep.mul_le_mul'`, `pow_le_pow_right'`, `div_eq_of_bounds`, …).
+-/
+import Leemath.NumberTheory
+import Leemath.BinomUnimodal
+import Leemath.Logic
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat Leemath.Binomial
+
+/-! ## `Nat` helpers -/
+
+namespace BertrandPrep
+
+theorem mul_le_mul' {a b c d : Nat} (h1 : a ≤ b) (h2 : c ≤ d) : a * c ≤ b * d :=
+  _root_.Nat.le_trans (_root_.Nat.mul_le_mul_right c h1) (_root_.Nat.mul_le_mul_left b h2)
+
+theorem mul_lt_mul_right' {a b c : Nat} (h : a < b) (hc : 0 < c) : a * c < b * c := by
+  have h1 : (a + 1) * c ≤ b * c := _root_.Nat.mul_le_mul_right c h
+  rw [_root_.Nat.add_mul, _root_.Nat.one_mul] at h1
+  omega
+
+theorem mul_lt_mul_left' {a b c : Nat} (h : a < b) (hc : 0 < c) : c * a < c * b := by
+  rw [_root_.Nat.mul_comm c a, _root_.Nat.mul_comm c b]
+  exact mul_lt_mul_right' h hc
+
+theorem mul_lt_mul_of_lt_of_le' {a b c d : Nat} (h1 : a < b) (h2 : c ≤ d) (hd : 0 < d) :
+    a * c < b * d :=
+  _root_.Nat.lt_of_le_of_lt (_root_.Nat.mul_le_mul_left a h2) (mul_lt_mul_right' h1 hd)
+
+theorem le_mul_of_one_le {a b : Nat} (hb : 1 ≤ b) : a ≤ a * b := by
+  have h := _root_.Nat.mul_le_mul_left a hb
+  rw [_root_.Nat.mul_one] at h
+  exact h
+
+theorem pow_le_pow_right' {a : Nat} (ha : 0 < a) {m n : Nat} (h : m ≤ n) : a ^ m ≤ a ^ n := by
+  obtain ⟨c, hc⟩ : ∃ c, n = m + c := ⟨n - m, by omega⟩
+  rw [hc, Nat.pow_add]
+  exact le_mul_of_one_le (_root_.Nat.pos_pow ha c)
+
+theorem pow_one' (a : Nat) : a ^ 1 = a := by
+  rw [_root_.Nat.pow_succ_eq, _root_.Nat.pow_zero_eq, _root_.Nat.one_mul]
+
+theorem pow_zero_add_one (a : Nat) : a ^ (0 + 1) = a := by
+  rw [_root_.Nat.pow_succ_eq, _root_.Nat.pow_zero_eq, _root_.Nat.one_mul]
+
+theorem pow_two' (a : Nat) : a ^ 2 = a * a := by
+  rw [_root_.Nat.pow_succ_eq, _root_.Nat.pow_succ_eq, _root_.Nat.pow_zero_eq, _root_.Nat.one_mul]
+
+/-- `q·t ≤ m < q·t + q` ⇒ `m / q = t`. -/
+theorem div_eq_of_bounds {m q t : Nat} (hq : 0 < q) (h1 : q * t ≤ m) (h2 : m < q * t + q) :
+    m / q = t := by
+  have hdm := _root_.Nat.div_add_mod m q
+  have hmod := _root_.Nat.mod_lt m q hq
+  by_cases hlt : m / q < t
+  · have h : m / q + 1 ≤ t := hlt
+    have h3 : q * (m / q + 1) ≤ q * t := _root_.Nat.mul_le_mul_left q h
+    have e : q * (m / q + 1) = q * (m / q) + q := by ring
+    omega
+  by_cases hgt : t < m / q
+  · have h : t + 1 ≤ m / q := hgt
+    have h3 : q * (t + 1) ≤ q * (m / q) := _root_.Nat.mul_le_mul_left q h
+    have e : q * (t + 1) = q * t + q := by ring
+    omega
+  omega
+
+/-- `m < q` ⇒ `m / q = 0`. -/
+theorem div_eq_zero_of_lt {m q : Nat} (h : m < q) : m / q = 0 :=
+  div_eq_of_bounds (by omega) (by rw [_root_.Nat.mul_zero]; omega)
+    (by rw [_root_.Nat.mul_zero, _root_.Nat.zero_add]; exact h)
+
+theorem ite_one_zero_le_one (c : Prop) [Decidable c] : (if c then 1 else 0) ≤ 1 := by
+  by_cases h : c
+  · rw [if_pos h]
+    omega
+  · rw [if_neg h]
+    omega
+
+theorem min_eq (a b : Nat) : Nat.min a b = if a ≤ b then a else b unfolding Nat.min := rfl
+
+theorem div_mul_le (m q : Nat) : q * (m / q) ≤ m := by
+  have hdm := _root_.Nat.div_add_mod m q
+  omega
+
+theorem lt_div_mul_add (m : Nat) {q : Nat} (hq : 0 < q) : m < q * (m / q) + q := by
+  have hdm := _root_.Nat.div_add_mod m q
+  have hmod := _root_.Nat.mod_lt m q hq
+  omega
+
+theorem lt_two_pow (n : Nat) : n < 2 ^ n := by
+  induction n with
+  | zero => rw [_root_.Nat.pow_zero_eq]; omega
+  | succ n ih =>
+    rw [_root_.Nat.pow_succ_eq]
+    have := _root_.Nat.pos_pow (show 0 < 2 by omega) n
+    omega
+
+theorem eq_false_of_ne_true {b : Bool} (h : ¬b = true) : b = false := by
+  cases b with
+  | false => rfl
+  | true => exact absurd rfl h
+
+end BertrandPrep
+
+open BertrandPrep
+
+/-! ## A computable primality test -/
+
+/-- `noDivBelow p k`: no `m` with `2 ≤ m < k` divides `p`. -/
+def noDivBelow (p : Nat) : Nat → Bool
+  | 0 => true
+  | k + 1 => if 2 ≤ k ∧ p % k = 0 then false else noDivBelow p k
+
+theorem noDivBelow_zero (p : Nat) : noDivBelow p 0 = true unfolding noDivBelow := rfl
+
+theorem noDivBelow_succ (p k : Nat) :
+    noDivBelow p (k + 1) = if 2 ≤ k ∧ p % k = 0 then false else noDivBelow p k
+    unfolding noDivBelow := rfl
+
+theorem noDivBelow_iff (p : Nat) : ∀ k,
+    noDivBelow p k = true ↔ ∀ m, 2 ≤ m → m < k → p % m ≠ 0
+  | 0 => by
+    rw [noDivBelow_zero]
+    constructor
+    · intro _ m _ hm
+      omega
+    · intro _
+      rfl
+  | k + 1 => by
+    rw [noDivBelow_succ]
+    by_cases hc : 2 ≤ k ∧ p % k = 0
+    · rw [if_pos hc]
+      constructor
+      · intro h
+        exact absurd h Bool.false_ne_true
+      · intro h
+        exact absurd hc.right (h k hc.left (by omega))
+    · rw [if_neg hc, noDivBelow_iff p k]
+      constructor
+      · intro h m h2 hm
+        by_cases hmk : m = k
+        · rw [hmk]
+          intro h0
+          exact hc ⟨by omega, h0⟩
+        · exact h m h2 (by omega)
+      · intro h m h2 hm
+        exact h m h2 (by omega)
+
+/-- A computable primality test: `2 ≤ p` and no `m` with `2 ≤ m < p` divides `p`. -/
+def primeB (p : Nat) : Bool := if 2 ≤ p then noDivBelow p p else false
+
+theorem primeB_eq (p : Nat) : primeB p = if 2 ≤ p then noDivBelow p p else false
+    unfolding primeB := rfl
+
+/-- **`primeB` agrees with `Prime`**. -/
+theorem primeB_iff {p : Nat} : primeB p = true ↔ Prime p := by
+  rw [primeB_eq]
+  constructor
+  · intro h
+    by_cases h2 : 2 ≤ p
+    · rw [if_pos h2, noDivBelow_iff] at h
+      apply prime_def.mpr
+      refine ⟨h2, fun m hm => ?_⟩
+      have hle : m ≤ p := le_of_dvd (by omega) hm
+      have hpos : 0 < m := pos_of_dvd_of_pos hm (by omega)
+      by_cases h1 : m = 1
+      · exact Or.inl h1
+      · by_cases hmp : m = p
+        · exact Or.inr hmp
+        · exact absurd (mod_eq_zero_of_dvd hm) (h m (by omega) (by omega))
+    · rw [if_neg h2] at h
+      exact absurd h Bool.false_ne_true
+  · intro h
+    have h2 := h.two_le
+    rw [if_pos h2, noDivBelow_iff]
+    intro m hm2 hmp h0
+    cases h.eq_one_or_self (dvd_of_mod_eq_zero h0) with
+    | inl e => omega
+    | inr e => omega
+
+theorem prime_of_primeB {p : Nat} (h : primeB p = true) : Prime p := primeB_iff.mp h
+
+theorem primeB_of_prime {p : Nat} (h : Prime p) : primeB p = true := primeB_iff.mpr h
+
+/-- An even number `≥ 4` is not prime. -/
+theorem primeB_even_ge_four {k : Nat} (hk : 4 ≤ k) (he : 2 ∣ k) : primeB k = false := by
+  apply eq_false_of_ne_true
+  intro hb
+  cases (prime_of_primeB hb).eq_one_or_self he with
+  | inl h => omega
+  | inr h => omega
+
+/-! ## Finite products `genProd` -/
+
+/-- The finite product `f 0 · f 1 · ⋯ · f (n-1)`. -/
+def genProd (f : Nat → Nat) : Nat → Nat
+  | 0 => 1
+  | n + 1 => f n * genProd f n
+
+theorem genProd_zero (f : Nat → Nat) : genProd f 0 = 1 unfolding genProd := rfl
+
+theorem genProd_succ (f : Nat → Nat) (n : Nat) : genProd f (n + 1) = f n * genProd f n
+    unfolding genProd := rfl
+
+theorem genProd_congr {f g : Nat → Nat} {n : Nat} (h : ∀ k, k < n → f k = g k) :
+    genProd f n = genProd g n := by
+  induction n with
+  | zero => rw [genProd_zero, genProd_zero]
+  | succ n ih =>
+    rw [genProd_succ, genProd_succ, h n (by omega), ih (fun k hk => h k (by omega))]
+
+theorem genProd_pos {f : Nat → Nat} (hf : ∀ k, 0 < f k) : ∀ n, 0 < genProd f n
+  | 0 => by rw [genProd_zero]; omega
+  | n + 1 => by
+    rw [genProd_succ]
+    exact _root_.Nat.mul_pos (hf n) (genProd_pos hf n)
+
+theorem genProd_le {f g : Nat → Nat} (h : ∀ k, f k ≤ g k) : ∀ n, genProd f n ≤ genProd g n
+  | 0 => by rw [genProd_zero, genProd_zero]; omega
+  | n + 1 => by
+    rw [genProd_succ, genProd_succ]
+    exact mul_le_mul' (h n) (genProd_le h n)
+
+/-- Splitting a product at `a`: `∏_{k<a+b} = ∏_{k<a} · ∏_{k<b} f (a+k)`. -/
+theorem genProd_split (f : Nat → Nat) (a : Nat) : ∀ b,
+    genProd f (a + b) = genProd f a * genProd (fun k => f (a + k)) b
+  | 0 => by
+    rw [genProd_zero, _root_.Nat.mul_one]
+  | b + 1 => by
+    have e : genProd (fun k => f (a + k)) (b + 1) = f (a + b) * genProd (fun k => f (a + k)) b :=
+      genProd_succ _ b
+    rw [e, show a + (b + 1) = a + b + 1 by omega, genProd_succ, genProd_split f a b]
+    ring
+
+/-- With factors `≥ 1`, the product grows with the range. -/
+theorem genProd_le_of_le {f : Nat → Nat} (hf : ∀ k, 1 ≤ f k) {a b : Nat} (h : a ≤ b) :
+    genProd f a ≤ genProd f b := by
+  obtain ⟨c, hc⟩ : ∃ c, b = a + c := ⟨b - a, by omega⟩
+  rw [hc, genProd_split]
+  exact le_mul_of_one_le (genProd_pos (fun k => hf (a + k)) c)
+
+theorem genProd_eq_one {f : Nat → Nat} {n : Nat} (h : ∀ k, k < n → f k = 1) :
+    genProd f n = 1 := by
+  induction n with
+  | zero => rw [genProd_zero]
+  | succ n ih =>
+    rw [genProd_succ, h n (by omega), ih (fun k hk => h k (by omega))]
+
+/-! ## The primorial -/
+
+/-- The prime factor: `k` if `k` is prime, else `1`. -/
+def primeFactor (k : Nat) : Nat := if primeB k = true then k else 1
+
+theorem primeFactor_eq (k : Nat) : primeFactor k = if primeB k = true then k else 1
+    unfolding primeFactor := rfl
+
+theorem primeFactor_pos (k : Nat) : 0 < primeFactor k := by
+  rw [primeFactor_eq]
+  by_cases hb : primeB k = true
+  · rw [if_pos hb]
+    have := (prime_of_primeB hb).two_le
+    omega
+  · rw [if_neg hb]
+    omega
+
+theorem primeFactor_of_prime {k : Nat} (h : Prime k) : primeFactor k = k := by
+  rw [primeFactor_eq, if_pos (primeB_of_prime h)]
+
+/-- **`primorial n = ∏_{p ≤ n} p`**. -/
+def primorial (n : Nat) : Nat := genProd primeFactor (n + 1)
+
+theorem primorial_eq (n : Nat) : primorial n = genProd primeFactor (n + 1) unfolding primorial := rfl
+
+theorem primorial_pos (n : Nat) : 0 < primorial n := by
+  rw [primorial_eq]
+  exact genProd_pos primeFactor_pos (n + 1)
+
+/-- A prime dividing `m!` is at most `m`. -/
+theorem prime_le_of_dvd_fact {p m : Nat} (hp : Prime p) (h : p ∣ fact m) : p ≤ m := by
+  induction m with
+  | zero =>
+    rw [fact_zero] at h
+    have := le_of_dvd (by omega) h
+    have := hp.two_le
+    omega
+  | succ m ih =>
+    rw [fact_succ] at h
+    cases euclid_lemma hp h with
+    | inl h1 => exact le_of_dvd (by omega) h1
+    | inr h2 =>
+      have := ih h2
+      omega
+
+/-- Factorials and binomial coefficients: `C(m,k) · k! · (m-k)! = m!`. -/
+theorem choose_mul_fact : ∀ m k, k ≤ m → choose m k * fact k * fact (m - k) = fact m
+  | m, 0, _ => by rw [choose_zero_right, Nat.sub_zero, fact_zero]; omega
+  | 0, k + 1, h => absurd h (by omega)
+  | m + 1, k + 1, h => by
+    by_cases hkm : k = m
+    · rw [hkm, choose_self, show m + 1 - (m + 1) = 0 by omega, fact_zero]
+      omega
+    · have e1 := choose_mul_fact m k (by omega)
+      have e2 := choose_mul_fact m (k + 1) (by omega)
+      obtain ⟨j, hj⟩ : ∃ j, m - (k + 1) = j := ⟨_, rfl⟩
+      have hmk : m - k = j + 1 := by omega
+      have hmk' : m + 1 - (k + 1) = j + 1 := by omega
+      rw [hmk, fact_succ j] at e1
+      rw [hj, fact_succ k] at e2
+      rw [hmk', choose_succ_succ, fact_succ k, fact_succ j, fact_succ m]
+      have key : (choose m k + choose m (k + 1)) * ((k + 1) * fact k) * ((j + 1) * fact j)
+          = (k + 1) * (choose m k * fact k * ((j + 1) * fact j))
+            + (j + 1) * (choose m (k + 1) * ((k + 1) * fact k) * fact j) := by ring
+      rw [key, e1, e2, show m + 1 = (k + 1) + (j + 1) by omega]
+      ring
+
+/-- `C(m,k) > 0` for `k ≤ m`. -/
+theorem choose_pos {m k : Nat} (h : k ≤ m) : 0 < choose m k := by
+  have e := choose_mul_fact m k h
+  have hfact := fact_pos m
+  cases _root_.Nat.eq_zero_or_pos (choose m k) with
+  | inl h0 =>
+    rw [h0, _root_.Nat.zero_mul, _root_.Nat.zero_mul] at e
+    omega
+  | inr hpos => exact hpos
+
+/-! ## `primorial n < 4ⁿ` -/
+
+/-- The primes in `(t+1, 2t+1]` divide `C(2t+1, t)`. -/
+theorem prime_dvd_choose_odd {p t : Nat} (hp : Prime p) (h1 : t + 1 < p)
+    (h2 : p ≤ 2 * t + 1) : p ∣ choose (2 * t + 1) t := by
+  have e := choose_mul_fact (2 * t + 1) t (by omega)
+  rw [show 2 * t + 1 - t = t + 1 by omega] at e
+  have hdvd : p ∣ fact (2 * t + 1) := dvd_fact (by have := hp.two_le; omega) h2
+  rw [← e, _root_.Nat.mul_assoc] at hdvd
+  cases euclid_lemma hp hdvd with
+  | inl h => exact h
+  | inr h =>
+    cases euclid_lemma hp h with
+    | inl h1' =>
+      have := prime_le_of_dvd_fact hp h1'
+      omega
+    | inr h2' =>
+      have := prime_le_of_dvd_fact hp h2'
+      omega
+
+/-- A prime dividing a finite product divides one of the factors. -/
+theorem prime_dvd_genProd {p : Nat} (hp : Prime p) (f : Nat → Nat) :
+    ∀ {n : Nat}, p ∣ genProd f n → ∃ k, k < n ∧ p ∣ f k
+  | 0, h => by
+    rw [genProd_zero] at h
+    have := le_of_dvd (by omega) h
+    have := hp.two_le
+    omega
+  | n + 1, h => by
+    rw [genProd_succ] at h
+    cases euclid_lemma hp h with
+    | inl h1 => exact ⟨n, by omega, h1⟩
+    | inr h2 =>
+      obtain ⟨k, hk, hpk⟩ := prime_dvd_genProd hp f h2
+      exact ⟨k, by omega, hpk⟩
+
+/-- The value of the interval factor `[k prime ∧ a < k] ? k : 1`. -/
+theorem intervalFactor_cases (a k : Nat) :
+    ((primeB k = true ∧ a < k) ∧ (if primeB k = true ∧ a < k then k else 1) = k) ∨
+    (¬(primeB k = true ∧ a < k) ∧ (if primeB k = true ∧ a < k then k else 1) = 1) := by
+  by_cases hb : primeB k = true ∧ a < k
+  · exact Or.inl ⟨hb, by rw [if_pos hb]⟩
+  · exact Or.inr ⟨hb, by rw [if_neg hb]⟩
+
+/-- The product of the distinct primes in `(a, N)` divides `M` if each of them does. -/
+theorem genProd_interval_prime_dvd (a M : Nat) :
+    ∀ N, (∀ p, Prime p → a < p → p < N → p ∣ M) →
+      genProd (fun k => if primeB k = true ∧ a < k then k else 1) N ∣ M
+  | 0, _ => by rw [genProd_zero]; exact one_dvd M
+  | N + 1, hM => by
+    have ih := genProd_interval_prime_dvd a M N
+      (fun p hp h1 h2 => hM p hp h1 (by omega))
+    rw [genProd_succ]
+    show (if primeB N = true ∧ a < N then N else 1)
+        * genProd (fun k => if primeB k = true ∧ a < k then k else 1) N ∣ M
+    by_cases hb : primeB N = true ∧ a < N
+    · have hpN : Prime N := prime_of_primeB hb.left
+      rw [if_pos hb]
+      have hcop : _root_.Nat.gcd N
+          (genProd (fun k => if primeB k = true ∧ a < k then k else 1) N) = 1 := by
+        cases hpN.eq_one_or_self (gcd_dvd_left N
+            (genProd (fun k => if primeB k = true ∧ a < k then k else 1) N)) with
+        | inl h1 => exact h1
+        | inr hN =>
+          exfalso
+          have hdvd : N ∣ genProd (fun k => if primeB k = true ∧ a < k then k else 1) N := by
+            have h2 := gcd_dvd_right N
+              (genProd (fun k => if primeB k = true ∧ a < k then k else 1) N)
+            rw [hN] at h2
+            exact h2
+          obtain ⟨k, hk, hpk⟩ := prime_dvd_genProd hpN _ hdvd
+          have hpk' : N ∣ (if primeB k = true ∧ a < k then k else 1) := hpk
+          rcases intervalFactor_cases a k with ⟨hbk, e⟩ | ⟨_, e⟩
+          · rw [e] at hpk'
+            have hkpos : 0 < k := (prime_of_primeB hbk.left).pos
+            have := le_of_dvd hkpos hpk'
+            omega
+          · rw [e] at hpk'
+            have := le_of_dvd (by omega) hpk'
+            have := hpN.two_le
+            omega
+      obtain ⟨M', hM'⟩ := dvd_iff.mp (hM N hpN hb.right (by omega))
+      rw [hM'] at ih
+      rw [hM']
+      exact dvd_mul_mul (dvd_refl N) (dvd_of_dvd_mul_coprime hcop ih)
+    · rw [if_neg hb, _root_.Nat.one_mul]
+      exact ih
+
+/-- The sum of two distinct terms is at most the whole sum. -/
+theorem sumN_pair_le (f : Nat → Nat) {a b m : Nat} (hab : a < b) (hbm : b < m) :
+    f a + f b ≤ sumN f m := by
+  induction m with
+  | zero => omega
+  | succ m ih =>
+    rw [sumN_succ]
+    cases Nat.lt_or_ge b m with
+    | inl hlt =>
+      have := ih hlt
+      omega
+    | inr hge =>
+      have hb : b = m := by omega
+      rw [← hb]
+      have := le_sumN f (show a < b by omega)
+      omega
+
+/-- **`C(2t+1, t) ≤ 4ᵗ`** (with its mirror term, at most `2^(2t+1)`). -/
+theorem choose_odd_le (t : Nat) : choose (2 * t + 1) t ≤ 4 ^ t := by
+  have hpair := sumN_pair_le (choose (2 * t + 1)) (show t < t + 1 by omega)
+    (show t + 1 < 2 * t + 1 + 1 by omega)
+  rw [sum_choose_nat] at hpair
+  have hsymm : choose (2 * t + 1) (t + 1) = choose (2 * t + 1) t := by
+    rw [choose_symm (2 * t + 1) (t + 1) (by omega), show 2 * t + 1 - (t + 1) = t by omega]
+  rw [hsymm] at hpair
+  have hpow : 2 ^ (2 * t + 1) = 2 * 4 ^ t := by
+    rw [_root_.Nat.pow_succ_eq, Nat.pow_mul, show (2 : Nat) ^ 2 = 4 by decide, _root_.Nat.mul_comm]
+  rw [hpow] at hpair
+  omega
+
+/-- **`∏_{p ≤ n} p < 4ⁿ`** for `n ≥ 1` (Erdős). -/
+theorem primorial_lt_four_pow : ∀ n, 1 ≤ n → primorial n < 4 ^ n := by
+  apply Nat.strong_induction
+  intro n ih hn
+  cases Nat.lt_or_ge n 3 with
+  | inl hlt =>
+    have : n = 1 ∨ n = 2 := by omega
+    cases this with
+    | inl h =>
+      rw [h]
+      decide
+    | inr h =>
+      rw [h]
+      decide
+  | inr hge =>
+    by_cases heven : 2 ∣ n
+    · have hn4 : 4 ≤ n := by
+        have := mod_eq_zero_of_dvd heven
+        omega
+      have heq : primorial n = primorial (n - 1) := by
+        rw [primorial_eq, primorial_eq, show n - 1 + 1 = n by omega, genProd_succ,
+          primeFactor_eq, if_neg (by rw [primeB_even_ge_four hn4 heven]; exact Bool.false_ne_true),
+          _root_.Nat.one_mul]
+      rw [heq]
+      have h1 := ih (n - 1) (by omega) (by omega)
+      have h2 : 4 ^ (n - 1) < 4 ^ n := Nat.pow_lt_pow_right (by omega) n (by omega)
+      omega
+    · obtain ⟨t, ht⟩ : ∃ t, n = 2 * t + 1 := by
+        refine ⟨n / 2, ?_⟩
+        have : ¬n % 2 = 0 := fun h0 => heven (dvd_of_mod_eq_zero h0)
+        omega
+      rw [ht]
+      have ht1 : 1 ≤ t := by omega
+      have hsplit : primorial (2 * t + 1)
+          = primorial (t + 1) * genProd (fun k => primeFactor (t + 2 + k)) t := by
+        rw [primorial_eq, primorial_eq, show 2 * t + 1 + 1 = (t + 2) + t by omega,
+          genProd_split, show t + 1 + 1 = t + 2 by omega]
+      have hinterval : genProd (fun k => primeFactor (t + 2 + k)) t
+          = genProd (fun k => if primeB k = true ∧ t + 1 < k then k else 1) (2 * t + 2) := by
+        rw [show 2 * t + 2 = (t + 2) + t by omega, genProd_split,
+          genProd_eq_one (f := fun k => if primeB k = true ∧ t + 1 < k then k else 1)
+            (n := t + 2) (fun k hk => by
+              show (if primeB k = true ∧ t + 1 < k then k else 1) = 1
+              rw [if_neg (fun (hc : primeB k = true ∧ t + 1 < k) => by
+                have := hc.right
+                omega)]),
+          _root_.Nat.one_mul]
+        exact genProd_congr (fun k _ => by
+          show primeFactor (t + 2 + k) = (if primeB (t + 2 + k) = true ∧ t + 1 < t + 2 + k
+            then t + 2 + k else 1)
+          rw [primeFactor_eq]
+          by_cases hb : primeB (t + 2 + k) = true
+          · have hc : primeB (t + 2 + k) = true ∧ t + 1 < t + 2 + k := ⟨hb, by omega⟩
+            rw [if_pos hb, if_pos hc]
+          · have hc : ¬(primeB (t + 2 + k) = true ∧ t + 1 < t + 2 + k) := fun hc => hb hc.left
+            rw [if_neg hb, if_neg hc])
+      have hdvd : genProd (fun k => primeFactor (t + 2 + k)) t ∣ choose (2 * t + 1) t := by
+        rw [hinterval]
+        exact genProd_interval_prime_dvd (t + 1) (choose (2 * t + 1) t) (2 * t + 2)
+          (fun p hp h1 h2 => prime_dvd_choose_odd hp h1 (by omega))
+      have hle : genProd (fun k => primeFactor (t + 2 + k)) t ≤ 4 ^ t :=
+        _root_.Nat.le_trans (le_of_dvd (choose_pos (by omega)) hdvd) (choose_odd_le t)
+      have hprim : primorial (t + 1) < 4 ^ (t + 1) := ih (t + 1) (by omega) (by omega)
+      rw [hsplit]
+      have hprod := mul_lt_mul_of_lt_of_le' hprim hle (_root_.Nat.pos_pow (by omega) t)
+      have hpow : 4 ^ (t + 1) * 4 ^ t = 4 ^ (2 * t + 1) := by
+        rw [← Nat.pow_add, show t + 1 + t = 2 * t + 1 by omega]
+      omega
+
+/-! ## The `p`-adic valuation `vp` -/
+
+/-- A largest exponent exists: `pᵃ ∣ k` and `pᵃ⁺¹ ∤ k`. -/
+theorem exists_vp_spec (p : Nat) : ∀ k, 0 < k → 2 ≤ p →
+    ∃ a, p ^ a ∣ k ∧ ¬ p ^ (a + 1) ∣ k := by
+  apply Nat.strong_induction
+  intro k ih hk hp
+  by_cases hdvd : p ∣ k
+  · obtain ⟨k', hk'⟩ := dvd_iff.mp hdvd
+    have hk'pos : 0 < k' := by
+      by_cases h0 : k' = 0
+      · rw [h0, _root_.Nat.mul_zero] at hk'
+        omega
+      · omega
+    have hk'lt : k' < k := by
+      have := _root_.Nat.mul_le_mul_right k' hp
+      omega
+    obtain ⟨a, ha1, ha2⟩ := ih k' hk'lt hk'pos hp
+    refine ⟨a + 1, ?_, ?_⟩
+    · obtain ⟨c, hc⟩ := dvd_iff.mp ha1
+      exact dvd_intro c (by rw [hk', hc, _root_.Nat.pow_succ_eq]; ring)
+    · intro hcon
+      apply ha2
+      obtain ⟨c, hc⟩ := dvd_iff.mp hcon
+      refine dvd_intro c ?_
+      have he : k' * p = (p ^ (a + 1) * c) * p := by
+        have e2 : p * k' = p ^ (a + 1 + 1) * c := by rw [← hk', hc]
+        rw [_root_.Nat.pow_succ_eq p (a + 1)] at e2
+        rw [_root_.Nat.mul_comm k' p, e2]
+        ring
+      exact _root_.Nat.eq_of_mul_eq_mul (by omega) he
+  · refine ⟨0, ?_, ?_⟩
+    · rw [_root_.Nat.pow_zero_eq]
+      exact one_dvd k
+    · rw [pow_zero_add_one]
+      exact hdvd
+
+/-- **`vp p k`**: the exponent of `p` in `k` (`0` when `k = 0` or `p < 2`). -/
+noncomputable def vp (p k : Nat) : Nat :=
+  if h : 2 ≤ p ∧ 0 < k then Classical.choose (exists_vp_spec p k h.right h.left) else 0
+
+/-- The specification of `vp`: `p ^ vp p k ∣ k` and `p ^ (vp p k + 1) ∤ k`. -/
+theorem vp_spec {p k : Nat} (hp : 2 ≤ p) (hk : 0 < k) :
+    p ^ vp p k ∣ k ∧ ¬ p ^ (vp p k + 1) ∣ k := by
+  unfold vp
+  rw [dif_pos (show 2 ≤ p ∧ 0 < k from ⟨hp, hk⟩)]
+  exact Classical.choose_spec (exists_vp_spec p k hk hp)
+
+/-- `pᵃ ∣ k` ⇒ `a ≤ vp p k`. -/
+theorem le_vp_of_pow_dvd {p k a : Nat} (hp : 2 ≤ p) (hk : 0 < k) (h : p ^ a ∣ k) :
+    a ≤ vp p k := by
+  apply by_contra
+  intro hcon
+  have hle : vp p k + 1 ≤ a := by omega
+  exact (vp_spec hp hk).right (dvd_trans (pow_dvd_pow p hle) h)
+
+/-- `vp p 1 = 0`. -/
+theorem vp_one {p : Nat} (hp : 2 ≤ p) : vp p 1 = 0 := by
+  apply by_contra
+  intro hv
+  have h := le_of_dvd (by omega) (vp_spec hp (show 0 < 1 by omega)).left
+  have h2 : p ^ 1 ≤ p ^ vp p 1 := pow_le_pow_right' (by omega) (by omega)
+  rw [pow_one'] at h2
+  omega
+
+/-- `p ∤ a'` when `a = pᵛ·a'` and `pᵛ⁺¹ ∤ a`. -/
+theorem not_dvd_cofactor {p v a a' : Nat} (ha : a = p ^ v * a') (h : ¬ p ^ (v + 1) ∣ a) :
+    ¬ p ∣ a' := by
+  intro hd
+  obtain ⟨c, hc⟩ := dvd_iff.mp hd
+  apply h
+  exact dvd_intro c (by rw [ha, hc, _root_.Nat.pow_succ_eq]; ring)
+
+/-- **`vp` is additive** (for a prime `p`). -/
+theorem vp_mul {p a b : Nat} (hp : Prime p) (ha : 0 < a) (hb : 0 < b) :
+    vp p (a * b) = vp p a + vp p b := by
+  have hp2 := hp.two_le
+  obtain ⟨ha1, ha2⟩ := vp_spec hp2 ha
+  obtain ⟨hb1, hb2⟩ := vp_spec hp2 hb
+  obtain ⟨a', ha'⟩ := dvd_iff.mp ha1
+  obtain ⟨b', hb'⟩ := dvd_iff.mp hb1
+  have hpa' := not_dvd_cofactor ha' ha2
+  have hpb' := not_dvd_cofactor hb' hb2
+  have hspec1 : p ^ (vp p a + vp p b) ∣ a * b := by
+    rw [Nat.pow_add]
+    exact dvd_mul_mul ha1 hb1
+  have hspec2 : ¬ p ^ (vp p a + vp p b + 1) ∣ a * b := by
+    intro hcon
+    obtain ⟨c, hc⟩ := dvd_iff.mp hcon
+    have he : (a' * b') * p ^ (vp p a + vp p b) = (p * c) * p ^ (vp p a + vp p b) := by
+      have e1 : a * b = p ^ (vp p a + vp p b) * (a' * b') := by
+        rw [Nat.pow_add]
+        conv => lhs; rw [ha', hb']
+        ring
+      have e2 : a * b = p ^ (vp p a + vp p b) * (p * c) := by
+        rw [hc, _root_.Nat.pow_succ_eq]
+        ring
+      rw [_root_.Nat.mul_comm (a' * b'), _root_.Nat.mul_comm (p * c), ← e1, e2]
+    have hcancel : a' * b' = p * c :=
+      _root_.Nat.eq_of_mul_eq_mul (_root_.Nat.pos_pow (by omega) _) he
+    cases euclid_lemma hp (dvd_intro c hcancel) with
+    | inl h => exact hpa' h
+    | inr h => exact hpb' h
+  have hle1 : vp p a + vp p b ≤ vp p (a * b) :=
+    le_vp_of_pow_dvd hp2 (_root_.Nat.mul_pos ha hb) hspec1
+  have hle2 : vp p (a * b) ≤ vp p a + vp p b := by
+    apply by_contra
+    intro hcon
+    have hle : vp p a + vp p b + 1 ≤ vp p (a * b) := by omega
+    exact hspec2 (dvd_trans (pow_dvd_pow p hle) (vp_spec hp2 (_root_.Nat.mul_pos ha hb)).left)
+  omega
+
+/-! ## Legendre's formula -/
+
+theorem sumN_mono {f g : Nat → Nat} (h : ∀ k, f k ≤ g k) :
+    ∀ m, sumN f m ≤ sumN g m
+  | 0 => by rw [sumN_at_zero, sumN_at_zero]; omega
+  | m + 1 => by
+    rw [sumN_succ, sumN_succ]
+    have := sumN_mono h m
+    have := h m
+    omega
+
+theorem sumN_comm (g : Nat → Nat → Nat) (M : Nat) :
+    ∀ m, sumN (fun k => sumN (g k) M) m = sumN (fun i => sumN (fun k => g k i) m) M
+  | 0 => by
+    have h : sumN (fun i => sumN (fun k => g k i) 0) M = sumN (fun _ => 0) M :=
+      sumN_congr (fun j _ => sumN_at_zero _)
+    rw [sumN_at_zero, h, sumN_zero]
+  | m + 1 => by
+    have h1 : sumN (fun k => sumN (g k) M) (m + 1)
+        = sumN (fun k => sumN (g k) M) m + sumN (g m) M := sumN_succ _ m
+    have h2 : sumN (fun i => sumN (fun k => g k i) (m + 1)) M
+        = sumN (fun i => sumN (fun k => g k i) m + g m i) M :=
+      sumN_congr (fun j _ => sumN_succ _ m)
+    have h3 : sumN (fun i => sumN (fun k => g k i) m + g m i) M
+        = sumN (fun i => sumN (fun k => g k i) m) M + sumN (g m) M :=
+      sumN_add (fun i => sumN (fun k => g k i) m) (g m) M
+    rw [h1, h2, h3, sumN_comm g M m]
+
+theorem sumN_indicator_lt (a : Nat) : ∀ m,
+    sumN (fun i => if i < a then 1 else 0) m = Nat.min m a
+  | 0 => by rw [sumN_at_zero, min_eq, if_pos (_root_.Nat.zero_le a)]
+  | m + 1 => by
+    rw [sumN_succ, sumN_indicator_lt a m]
+    show Nat.min m a + (if m < a then 1 else 0) = Nat.min (m + 1) a
+    rw [min_eq, min_eq]
+    by_cases h : m < a
+    · rw [if_pos h, if_pos (show m ≤ a by omega), if_pos (show m + 1 ≤ a by omega)]
+    · rw [if_neg h, if_neg (show ¬m + 1 ≤ a by omega)]
+      by_cases h' : m ≤ a
+      · rw [if_pos h']
+        omega
+      · rw [if_neg h']
+
+section Legendre
+
+open Classical
+
+/-- `vp p k` is the number of `i` with `pⁱ⁺¹ ∣ k` (for a large enough range). -/
+theorem vp_eq_sum_indicator {p k M : Nat} (hp : 2 ≤ p) (hk : 0 < k)
+    (hM : vp p k ≤ M) :
+    vp p k = sumN (fun i => if p ^ (i + 1) ∣ k then 1 else 0) M := by
+  have he : sumN (fun i => if p ^ (i + 1) ∣ k then 1 else 0) M
+      = sumN (fun i => if i < vp p k then 1 else 0) M := by
+    apply sumN_congr
+    intro i _
+    show (if p ^ (i + 1) ∣ k then 1 else 0) = (if i < vp p k then 1 else 0)
+    by_cases hi : i < vp p k
+    · have hdvd : p ^ (i + 1) ∣ k := dvd_trans (pow_dvd_pow p (by omega)) (vp_spec hp hk).left
+      rw [if_pos hdvd, if_pos hi]
+    · have hndvd : ¬ p ^ (i + 1) ∣ k := by
+        intro h
+        have := le_vp_of_pow_dvd hp hk h
+        omega
+      rw [if_neg hndvd, if_neg hi]
+  rw [he, sumN_indicator_lt, min_eq]
+  by_cases h : M ≤ vp p k
+  · rw [if_pos h]
+    omega
+  · rw [if_neg h]
+
+/-- Division by `q` steps up at multiples: `(m+1)/q = m/q + [q ∣ m+1]`. -/
+theorem div_succ_indicator {q : Nat} (hq : 0 < q) (m : Nat) :
+    (m + 1) / q = m / q + (if q ∣ m + 1 then 1 else 0) := by
+  by_cases h : q ∣ m + 1
+  · obtain ⟨t, ht⟩ := dvd_iff.mp h
+    have htpos : 0 < t := by
+      by_cases h0 : t = 0
+      · rw [h0, _root_.Nat.mul_zero] at ht
+        omega
+      · omega
+    obtain ⟨s, hs⟩ : ∃ s, t = s + 1 := ⟨t - 1, by omega⟩
+    rw [hs] at ht
+    have e : q * (s + 1) = q * s + q := by ring
+    have h1 : (m + 1) / q = s + 1 := div_eq_of_bounds hq (by omega) (by omega)
+    have h2 : m / q = s := div_eq_of_bounds hq (by omega) (by omega)
+    rw [if_pos h, h1, h2]
+  · have hdm := _root_.Nat.div_add_mod m q
+    have hmod := _root_.Nat.mod_lt m q hq
+    have hr : m % q + 1 ≠ q := by
+      intro hr
+      apply h
+      refine dvd_intro (m / q + 1) ?_
+      have e : q * (m / q + 1) = q * (m / q) + q := by ring
+      omega
+    have h2 : (m + 1) / q = m / q := div_eq_of_bounds hq (by omega) (by omega)
+    rw [if_neg h, h2]
+
+/-- Counting multiples: `#{k < m : q ∣ k+1} = m / q`. -/
+theorem sumN_dvd_indicator {q : Nat} (hq : 0 < q) : ∀ m,
+    sumN (fun k => if q ∣ k + 1 then 1 else 0) m = m / q
+  | 0 => by rw [sumN_at_zero, div_eq_zero_of_lt hq]
+  | m + 1 => by
+    rw [sumN_succ, sumN_dvd_indicator hq m, div_succ_indicator hq m]
+
+/-- `vp p (m!) = Σ_{k<m} vp p (k+1)`. -/
+theorem vp_fact_eq_sum {p : Nat} (hp : Prime p) : ∀ m,
+    vp p (fact m) = sumN (fun k => vp p (k + 1)) m
+  | 0 => by rw [fact_zero, vp_one hp.two_le, sumN_at_zero]
+  | m + 1 => by
+    rw [fact_succ, vp_mul hp (by omega) (fact_pos m), vp_fact_eq_sum hp m, sumN_succ]
+    omega
+
+/-- **Legendre's formula**: `vp p (m!) = Σ_{i<M} ⌊m / pⁱ⁺¹⌋` (for `m ≤ M`). -/
+theorem vp_fact_sum {p m M : Nat} (hp : Prime p) (hmM : m ≤ M) :
+    vp p (fact m) = sumN (fun i => m / p ^ (i + 1)) M := by
+  rw [vp_fact_eq_sum hp m]
+  have step1 : sumN (fun k => vp p (k + 1)) m
+      = sumN (fun k => sumN (fun i => if p ^ (i + 1) ∣ k + 1 then 1 else 0) M) m := by
+    apply sumN_congr
+    intro k hk
+    apply vp_eq_sum_indicator hp.two_le (by omega)
+    have hdvd := (vp_spec hp.two_le (show 0 < k + 1 by omega)).left
+    have hle1 : p ^ vp p (k + 1) ≤ k + 1 := le_of_dvd (by omega) hdvd
+    have hle2 : 2 ^ vp p (k + 1) ≤ p ^ vp p (k + 1) := Nat.pow_le_pow_left hp.two_le _
+    have hlt : vp p (k + 1) < 2 ^ vp p (k + 1) := lt_two_pow _
+    omega
+  rw [step1]
+  refine Eq.trans (sumN_comm (fun k i => if p ^ (i + 1) ∣ k + 1 then 1 else 0) M m) ?_
+  apply sumN_congr
+  intro i _
+  exact sumN_dvd_indicator (_root_.Nat.pos_pow hp.pos _) m
+
+end Legendre
+
+/-! ## Valuations of the central binomial coefficient -/
+
+/-- `vp p C(2n,n) + 2·Σ⌊n/pⁱ⁺¹⌋ = Σ⌊2n/pⁱ⁺¹⌋`. -/
+theorem vp_choose_eq {p n : Nat} (hp : Prime p) :
+    vp p (choose (n + n) n)
+      + 2 * sumN (fun i => n / p ^ (i + 1)) (n + n)
+      = sumN (fun i => (n + n) / p ^ (i + 1)) (n + n) := by
+  have e := choose_mul_fact (n + n) n (by omega)
+  rw [show n + n - n = n by omega] at e
+  have hvp : vp p (choose (n + n) n) + vp p (fact n) + vp p (fact n)
+      = vp p (fact (n + n)) := by
+    rw [← e, vp_mul hp (_root_.Nat.mul_pos (choose_pos (by omega)) (fact_pos n)) (fact_pos n),
+      vp_mul hp (choose_pos (by omega)) (fact_pos n)]
+  rw [vp_fact_sum hp (show n ≤ n + n by omega),
+    vp_fact_sum hp (_root_.Nat.le_refl (n + n))] at hvp
+  omega
+
+/-- `⌊2n/q⌋ ≤ 2⌊n/q⌋ + 1`. -/
+theorem div_two_mul_le {n q : Nat} (hq : 0 < q) :
+    (n + n) / q ≤ 2 * (n / q) + 1 := by
+  apply by_contra
+  intro hcon
+  have h : 2 * (n / q) + 2 ≤ (n + n) / q := by omega
+  have h1 := _root_.Nat.mul_le_mul_left q h
+  have e : q * (2 * (n / q) + 2) = 2 * (q * (n / q)) + 2 * q := by ring
+  have h2 := div_mul_le (n + n) q
+  have h3 := lt_div_mul_add n hq
+  omega
+
+/-- **`p ^ vp p C(2n,n) ≤ 2n`**. -/
+theorem vp_choose_pow_le {p n : Nat} (hp : Prime p) (hn : 1 ≤ n) :
+    p ^ vp p (choose (n + n) n) ≤ n + n := by
+  have hp2 := hp.two_le
+  obtain ⟨t, ht⟩ : ∃ t, sumN (fun i => if p ^ (i + 1) ≤ n + n then 1 else 0) (n + n) = t :=
+    ⟨_, rfl⟩
+  have hvp_le : vp p (choose (n + n) n) ≤ t := by
+    have heq := vp_choose_eq hp (n := n)
+    have hmono : sumN (fun i => (n + n) / p ^ (i + 1)) (n + n)
+        ≤ sumN (fun i => 2 * (n / p ^ (i + 1)) + (if p ^ (i + 1) ≤ n + n then 1 else 0))
+          (n + n) := by
+      apply sumN_mono
+      intro i
+      show (n + n) / p ^ (i + 1) ≤ 2 * (n / p ^ (i + 1)) + (if p ^ (i + 1) ≤ n + n then 1 else 0)
+      by_cases hi : p ^ (i + 1) ≤ n + n
+      · rw [if_pos hi]
+        exact div_two_mul_le (_root_.Nat.pos_pow (by omega) _)
+      · rw [if_neg hi, div_eq_zero_of_lt (show n + n < p ^ (i + 1) by omega)]
+        omega
+    have hsplit : sumN (fun i => 2 * (n / p ^ (i + 1)) + (if p ^ (i + 1) ≤ n + n then 1 else 0))
+          (n + n)
+        = sumN (fun i => 2 * (n / p ^ (i + 1))) (n + n)
+          + sumN (fun i => if p ^ (i + 1) ≤ n + n then 1 else 0) (n + n) :=
+      sumN_add (fun i => 2 * (n / p ^ (i + 1)))
+        (fun i => if p ^ (i + 1) ≤ n + n then 1 else 0) (n + n)
+    have hmul : sumN (fun i => 2 * (n / p ^ (i + 1))) (n + n)
+        = 2 * sumN (fun i => n / p ^ (i + 1)) (n + n) :=
+      sumN_mul 2 (fun i => n / p ^ (i + 1)) (n + n)
+    rw [hsplit, hmul, ht] at hmono
+    omega
+  have hpt : p ^ t ≤ n + n := by
+    by_cases h0 : t = 0
+    · rw [h0, _root_.Nat.pow_zero_eq]
+      omega
+    · apply by_contra
+      intro hcon
+      have hmono : sumN (fun i => if p ^ (i + 1) ≤ n + n then 1 else 0) (n + n)
+          ≤ sumN (fun i => if i < t - 1 then 1 else 0) (n + n) := by
+        apply sumN_mono
+        intro i
+        show (if p ^ (i + 1) ≤ n + n then 1 else 0) ≤ (if i < t - 1 then 1 else 0)
+        by_cases hi : i < t - 1
+        · rw [if_pos hi]
+          exact ite_one_zero_le_one _
+        · have hpow : p ^ t ≤ p ^ (i + 1) := pow_le_pow_right' (by omega) (by omega)
+          rw [if_neg (show ¬p ^ (i + 1) ≤ n + n by omega)]
+          omega
+      rw [ht, sumN_indicator_lt, min_eq] at hmono
+      by_cases hm : n + n ≤ t - 1
+      · rw [if_pos hm] at hmono
+        omega
+      · rw [if_neg hm] at hmono
+        omega
+  exact _root_.Nat.le_trans (pow_le_pow_right' (by omega) hvp_le) hpt
+
+theorem sumN_split_first (f : Nat → Nat) {M : Nat} (hM : 1 ≤ M) :
+    sumN f M = f 0 + sumN (fun i => f (i + 1)) (M - 1) := by
+  have h := sumN_shift f (M - 1)
+  rw [show M - 1 + 1 = M by omega] at h
+  exact h
+
+/-- Splitting off the first term of the valuation sums:
+`Σ_{i<M} ⌊m/pⁱ⁺¹⌋ = ⌊m/p⌋ + Σ_{i<M-1} ⌊m/pⁱ⁺²⌋`. -/
+theorem sumN_div_split_first (m p : Nat) {M : Nat} (hM : 1 ≤ M) :
+    sumN (fun i => m / p ^ (i + 1)) M = m / p + sumN (fun i => m / p ^ (i + 1 + 1)) (M - 1) := by
+  have h : sumN (fun i => m / p ^ (i + 1)) M
+      = m / p ^ (0 + 1) + sumN (fun i => m / p ^ (i + 1 + 1)) (M - 1) :=
+    sumN_split_first (fun i => m / p ^ (i + 1)) hM
+  rw [h, pow_zero_add_one]
+
+theorem mul_self_le_pow {p : Nat} (hp : 0 < p) (i : Nat) : p * p ≤ p ^ (i + 1 + 1) := by
+  have h := pow_le_pow_right' hp (show 2 ≤ i + 1 + 1 by omega)
+  rw [pow_two'] at h
+  exact h
+
+/-- `p² > 2n` ⇒ `vp p C(2n,n) ≤ 1`. -/
+theorem vp_choose_le_one {p n : Nat} (hp : Prime p) (hn : 1 ≤ n)
+    (h : n + n < p * p) : vp p (choose (n + n) n) ≤ 1 := by
+  have heq := vp_choose_eq hp (n := n)
+  have hsplit2 := sumN_div_split_first (n + n) p (M := n + n) (by omega)
+  have hsplit1 := sumN_div_split_first n p (M := n + n) (by omega)
+  have htail : sumN (fun i => (n + n) / p ^ (i + 1 + 1)) (n + n - 1)
+      ≤ 2 * sumN (fun i => n / p ^ (i + 1 + 1)) (n + n - 1) := by
+    have hmono : sumN (fun i => (n + n) / p ^ (i + 1 + 1)) (n + n - 1)
+        ≤ sumN (fun i => 2 * (n / p ^ (i + 1 + 1))) (n + n - 1) := by
+      apply sumN_mono
+      intro i
+      show (n + n) / p ^ (i + 1 + 1) ≤ 2 * (n / p ^ (i + 1 + 1))
+      have hpow := mul_self_le_pow hp.pos i
+      rw [div_eq_zero_of_lt (show n + n < p ^ (i + 1 + 1) by omega)]
+      omega
+    have hmul : sumN (fun i => 2 * (n / p ^ (i + 1 + 1))) (n + n - 1)
+        = 2 * sumN (fun i => n / p ^ (i + 1 + 1)) (n + n - 1) :=
+      sumN_mul 2 (fun i => n / p ^ (i + 1 + 1)) (n + n - 1)
+    rw [hmul] at hmono
+    exact hmono
+  have hfirst := div_two_mul_le (n := n) (q := p) hp.pos
+  rw [hsplit2, hsplit1] at heq
+  omega
+
+/-- `2n/3 < p ≤ n` (with `n ≥ 5`) ⇒ `vp p C(2n,n) = 0`. -/
+theorem vp_choose_eq_zero {p n : Nat} (hp : Prime p) (hn : 5 ≤ n)
+    (hpn : p ≤ n) (h : n + n < 3 * p) : vp p (choose (n + n) n) = 0 := by
+  have heq := vp_choose_eq hp (n := n)
+  have hpp : n + n < p * p := by
+    have hp4 : 4 ≤ p := by omega
+    have h1 : 4 * p ≤ p * p := _root_.Nat.mul_le_mul_right p hp4
+    omega
+  have hsplit2 := sumN_div_split_first (n + n) p (M := n + n) (by omega)
+  have hsplit1 := sumN_div_split_first n p (M := n + n) (by omega)
+  have htail : sumN (fun i => (n + n) / p ^ (i + 1 + 1)) (n + n - 1)
+      = 2 * sumN (fun i => n / p ^ (i + 1 + 1)) (n + n - 1) := by
+    have he : sumN (fun i => (n + n) / p ^ (i + 1 + 1)) (n + n - 1)
+        = sumN (fun i => 2 * (n / p ^ (i + 1 + 1))) (n + n - 1) := by
+      apply sumN_congr
+      intro i _
+      show (n + n) / p ^ (i + 1 + 1) = 2 * (n / p ^ (i + 1 + 1))
+      have hpow := mul_self_le_pow hp.pos i
+      rw [div_eq_zero_of_lt (show n + n < p ^ (i + 1 + 1) by omega),
+        div_eq_zero_of_lt (show n < p ^ (i + 1 + 1) by omega)]
+    have hmul : sumN (fun i => 2 * (n / p ^ (i + 1 + 1))) (n + n - 1)
+        = 2 * sumN (fun i => n / p ^ (i + 1 + 1)) (n + n - 1) :=
+      sumN_mul 2 (fun i => n / p ^ (i + 1 + 1)) (n + n - 1)
+    rw [he, hmul]
+  have hdiv1 : n / p = 1 :=
+    div_eq_of_bounds hp.pos (by rw [_root_.Nat.mul_one]; exact hpn)
+      (by rw [_root_.Nat.mul_one]; omega)
+  have hdiv2 : (n + n) / p = 2 :=
+    div_eq_of_bounds hp.pos (by rw [_root_.Nat.mul_comm]; omega) (by rw [_root_.Nat.mul_comm]; omega)
+  rw [hsplit2, hsplit1, htail, hdiv1, hdiv2] at heq
+  omega
+
+end NumberTheory
+
+end Leemath

@@ -1,0 +1,646 @@
+/-! # Leemath.Bertrand
+
+**Bertrand's postulate** (Erdős's proof): for `n ≥ 1` there is a prime `n < p ≤ 2n`.
+No axioms beyond `propext`, `Classical.choice` and `Quot.sound`. Depends on `BertrandPrep`
+(`primorial n < 4ⁿ`, valuation bounds) and `NumberTheory2` (prime factorization).
+
+Outline (for `n ≥ 200`; below 200 the prime chain `2, 3, 5, 7, 13, 23, 43, 83, 163, 167, 199, 211`
+does it, each prime checked by `primeB` and `decide`): suppose `(n, 2n]` has no prime. Group the
+prime factorization of `C(2n,n)` by primes, `C(2n,n) = ∏_{p ≤ 2n} p^{count}`, and bound each
+factor: for `p ≤ √(2n)`, `p^count ≤ 2n`, and there are at most `√(2n)/2 + 1` such primes (of two
+neighbours one is an even number `≥ 4`); for `√(2n) < p ≤ 2n/3`, `count ≤ 1`, so their product is
+at most `primorial (2n/3) < 4^{2n/3}`; for `2n/3 < p ≤ n`, `count = 0`; and `n < p ≤ 2n` does not
+occur by assumption. Hence `4ⁿ ≤ (2n+1)·C(2n,n) < (2n+1)(2n)^{√(2n)/2+1}·4^{2n/3}`, but the
+analytic bound `(2n+1)(2n)^{√(2n)/2+1} < 4^{n-2n/3}` (`n ≥ 200`) gives a contradiction.
+
+Differences from lean-minilib:
+- Lee has no `Nat.sqrt`: `isqrt` (the integer square root, by search) replaces it in
+  `analytic_bound` and `choose_le_of_no_prime`, with `isqrt_mul_self_le` and
+  `lt_succ_isqrt_mul_self` in place of `Nat.sqrt_le` and `Nat.lt_succ_sqrt`.
+- `List.count p L` is `ListPerm.count p L`, and `L.filter (fun q => decide (q ≠ p))` is
+  `filterNe p L` (defined here).
+- `factor_le` is not `private`.
+-/
+import Leemath.BertrandPrep
+import Leemath.NumberTheory2
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat Leemath.Binomial Leemath.ListPerm Leemath.NumberTheory.BertrandPrep
+
+/-! ## Integer square root -/
+
+/-- The largest `j ≤ k` with `j * j ≤ m` (`0` if there is none). -/
+def sqrtAux (m : Nat) : Nat → Nat
+  | 0 => 0
+  | k + 1 => if (k + 1) * (k + 1) ≤ m then k + 1 else sqrtAux m k
+
+theorem sqrtAux_zero (m : Nat) : sqrtAux m 0 = 0 unfolding sqrtAux := rfl
+
+theorem sqrtAux_succ (m k : Nat) :
+    sqrtAux m (k + 1) = if (k + 1) * (k + 1) ≤ m then k + 1 else sqrtAux m k
+    unfolding sqrtAux := rfl
+
+theorem sqrtAux_spec (m : Nat) : ∀ k,
+    sqrtAux m k * sqrtAux m k ≤ m ∧ ∀ j, sqrtAux m k < j → j ≤ k → m < j * j
+  | 0 => by
+    rw [sqrtAux_zero]
+    exact ⟨by omega, fun j h1 h2 => by omega⟩
+  | k + 1 => by
+    rw [sqrtAux_succ]
+    by_cases h : (k + 1) * (k + 1) ≤ m
+    · rw [if_pos h]
+      exact ⟨h, fun j h1 h2 => by omega⟩
+    · rw [if_neg h]
+      obtain ⟨ih1, ih2⟩ := sqrtAux_spec m k
+      refine ⟨ih1, fun j h1 h2 => ?_⟩
+      by_cases hj : j = k + 1
+      · rw [hj]
+        omega
+      · exact ih2 j h1 (by omega)
+
+/-- The integer square root `⌊√m⌋` (replaces Lean's `Nat.sqrt`). -/
+def isqrt (m : Nat) : Nat := sqrtAux m m
+
+theorem isqrt_eq (m : Nat) : isqrt m = sqrtAux m m unfolding isqrt := rfl
+
+theorem isqrt_mul_self_le (m : Nat) : isqrt m * isqrt m ≤ m := by
+  rw [isqrt_eq]
+  exact (sqrtAux_spec m m).left
+
+theorem lt_succ_isqrt_mul_self (m : Nat) : m < (isqrt m + 1) * (isqrt m + 1) := by
+  rw [isqrt_eq]
+  by_cases h : sqrtAux m m + 1 ≤ m
+  · exact (sqrtAux_spec m m).right (sqrtAux m m + 1) (by omega) h
+  · have := le_mul_of_one_le (a := sqrtAux m m + 1) (b := sqrtAux m m + 1) (by omega)
+    omega
+
+/-! ## Grouping a factorization by primes -/
+
+/-- `L` without the occurrences of `p`. -/
+def filterNe (p : Nat) : List Nat → List Nat
+  | [] => []
+  | a :: L => if a = p then filterNe p L else a :: filterNe p L
+
+theorem filterNe_nil (p : Nat) : filterNe p [] = [] unfolding filterNe := rfl
+
+theorem filterNe_cons (p a : Nat) (L : List Nat) :
+    filterNe p (a :: L) = if a = p then filterNe p L else a :: filterNe p L
+    unfolding filterNe := rfl
+
+theorem mem_filterNe {p x : Nat} : ∀ {L : List Nat}, x ∈ filterNe p L → x ∈ L ∧ x ≠ p
+  | [], h => by
+    rw [filterNe_nil] at h
+    exact absurd h (List.not_mem_nil x)
+  | a :: L, h => by
+    rw [filterNe_cons] at h
+    by_cases hap : a = p
+    · rw [if_pos hap] at h
+      have ih := mem_filterNe h
+      exact ⟨List.mem_cons_of_mem a ih.left, ih.right⟩
+    · rw [if_neg hap] at h
+      cases List.mem_cons.mp h with
+      | inl e =>
+        rw [e]
+        exact ⟨List.mem_cons_self a L, hap⟩
+      | inr hm =>
+        have ih := mem_filterNe hm
+        exact ⟨List.mem_cons_of_mem a ih.left, ih.right⟩
+
+theorem count_eq_zero_of_not_mem {p : Nat} {L : List Nat} (h : ¬ p ∈ L) : count p L = 0 := by
+  apply by_contra
+  intro hc
+  exact h (mem_of_count_pos (by omega))
+
+/-- Pulling out every `p`: `prodL L = p^{count} · prodL (L \ {p})`. (lean-minilib: `List.count` and
+`List.filter`; here `ListPerm.count` and `filterNe`.) -/
+theorem prodL_eq_pow_count_mul_filter (p : Nat) : ∀ L : List Nat,
+    prodL L = p ^ (count p L) * prodL (filterNe p L)
+  | [] => by
+    rw [prodL_nil, count_nil, filterNe_nil, prodL_nil, _root_.Nat.pow_zero_eq]
+  | a :: L => by
+    rw [prodL_cons, filterNe_cons]
+    by_cases hap : a = p
+    · rw [if_pos hap, hap, count_cons_self, prodL_eq_pow_count_mul_filter p L,
+        _root_.Nat.pow_succ_eq]
+      ring
+    · rw [if_neg hap, count_cons_ne hap, prodL_cons, prodL_eq_pow_count_mul_filter p L]
+      ring
+
+/-- Removing `q` keeps the count of `p ≠ q`. (lean-minilib: `List.count`, `List.filter`.) -/
+theorem count_filter_of_ne {p q : Nat} (h : p ≠ q) : ∀ L : List Nat,
+    count p (filterNe q L) = count p L
+  | [] => by rw [filterNe_nil]
+  | a :: L => by
+    rw [filterNe_cons]
+    by_cases haq : a = q
+    · rw [if_pos haq, count_filter_of_ne h L, count_cons_ne (show a ≠ p by omega)]
+    · rw [if_neg haq, count_cons, count_cons, count_filter_of_ne h L]
+
+/-- **Grouping**: a list with all members `< N` has product `∏_{p<N} p^{count p L}`.
+(lean-minilib: `L.count p`; here `ListPerm.count p L`.) -/
+theorem prodL_count_genProd : ∀ (N : Nat) (L : List Nat),
+    (∀ x, x ∈ L → x < N) → prodL L = genProd (fun p => p ^ (count p L)) N
+  | 0, [], _ => by rw [prodL_nil, genProd_zero]
+  | 0, a :: L, h => absurd (h a (List.mem_cons_self a L)) (by omega)
+  | N + 1, L, hL => by
+    rw [genProd_succ]
+    show prodL L = N ^ (count N L) * genProd (fun p => p ^ (count p L)) N
+    rw [prodL_eq_pow_count_mul_filter N L]
+    have ih := prodL_count_genProd N (filterNe N L) (fun x hx => by
+      have hx' := mem_filterNe hx
+      have := hL x hx'.left
+      have := hx'.right
+      omega)
+    have hc : genProd (fun p => p ^ (count p (filterNe N L))) N
+        = genProd (fun p => p ^ (count p L)) N :=
+      genProd_congr (fun p hp => by
+        show p ^ (count p (filterNe N L)) = p ^ (count p L)
+        rw [count_filter_of_ne (show p ≠ N by omega) L])
+    rw [ih, hc]
+
+/-- A member of a list divides its product. -/
+theorem prodL_dvd_of_mem {p : Nat} : ∀ {L : List Nat}, p ∈ L → p ∣ prodL L
+  | [], h => absurd h (List.not_mem_nil p)
+  | a :: L, h => by
+    rw [prodL_cons]
+    cases List.mem_cons.mp h with
+    | inl hap =>
+      rw [hap]
+      exact dvd_mul_right a (prodL L)
+    | inr hmem => exact dvd_mul_of_dvd_right (prodL_dvd_of_mem hmem) a
+
+/-! ## Counting the small primes -/
+
+theorem genProd_one' (f : Nat → Nat) : genProd f 1 = f 0 * 1 unfolding genProd := rfl
+theorem genProd_two' (f : Nat → Nat) : genProd f 2 = f 1 * (f 0 * 1) unfolding genProd := rfl
+theorem genProd_three' (f : Nat → Nat) : genProd f 3 = f 2 * (f 1 * (f 0 * 1))
+    unfolding genProd := rfl
+theorem genProd_four' (f : Nat → Nat) : genProd f 4 = f 3 * (f 2 * (f 1 * (f 0 * 1)))
+    unfolding genProd := rfl
+
+theorem primeB_zero : primeB 0 = false := by decide
+theorem primeB_one : primeB 1 = false := by decide
+theorem primeB_two : primeB 2 = true := by decide
+theorem primeB_three : primeB 3 = true := by decide
+
+theorem ite_primeB_false {k c : Nat} (h : primeB k = false) :
+    (if primeB k = true then c else 1) = 1 := by
+  rw [if_neg (by rw [h]; exact Bool.false_ne_true)]
+
+theorem ite_primeB_true {k c : Nat} (h : primeB k = true) :
+    (if primeB k = true then c else 1) = c := by
+  rw [if_pos h]
+
+theorem ite_primeB_le {c : Nat} (hc : 1 ≤ c) (k : Nat) : (if primeB k = true then c else 1) ≤ c := by
+  by_cases hb : primeB k = true
+  · rw [if_pos hb]
+    omega
+  · rw [if_neg hb]
+    exact hc
+
+/-- **`∏_{k≤s} [k prime ? c : 1] ≤ c^{s/2+1}`** (`c ≥ 1`): of two neighbours one is even, and an
+even number `≥ 4` is not prime. -/
+theorem genProd_primeB_le_pow {c : Nat} (hc : 1 ≤ c) : ∀ s,
+    genProd (fun k => if primeB k = true then c else 1) (s + 1) ≤ c ^ (s / 2 + 1) := by
+  apply Nat.strong_induction
+  intro s ih
+  have hcc : c ≤ c * c := le_mul_of_one_le hc
+  cases Nat.lt_or_ge s 4 with
+  | inl hlt =>
+    by_cases h : s = 0
+    · rw [h, show 0 + 1 = 1 by omega, genProd_one', show 0 / 2 + 1 = 1 by omega, pow_one']
+      show (if primeB 0 = true then c else 1) * 1 ≤ c
+      rw [ite_primeB_false primeB_zero]
+      omega
+    by_cases h : s = 1
+    · rw [h, show 1 + 1 = 2 by omega, genProd_two', show 1 / 2 + 1 = 1 by omega, pow_one']
+      show (if primeB 1 = true then c else 1) * ((if primeB 0 = true then c else 1) * 1) ≤ c
+      rw [ite_primeB_false primeB_zero, ite_primeB_false primeB_one]
+      omega
+    by_cases h : s = 2
+    · rw [h, show 2 + 1 = 3 by omega, genProd_three', show 2 / 2 + 1 = 2 by omega, pow_two']
+      show (if primeB 2 = true then c else 1) * ((if primeB 1 = true then c else 1)
+        * ((if primeB 0 = true then c else 1) * 1)) ≤ c * c
+      rw [ite_primeB_false primeB_zero, ite_primeB_false primeB_one, ite_primeB_true primeB_two]
+      omega
+    have h : s = 3 := by omega
+    rw [h, show 3 + 1 = 4 by omega, genProd_four', show 3 / 2 + 1 = 2 by omega, pow_two']
+    show (if primeB 3 = true then c else 1) * ((if primeB 2 = true then c else 1)
+      * ((if primeB 1 = true then c else 1) * ((if primeB 0 = true then c else 1) * 1))) ≤ c * c
+    rw [ite_primeB_false primeB_zero, ite_primeB_false primeB_one, ite_primeB_true primeB_two,
+      ite_primeB_true primeB_three]
+    have e : c * (c * (1 * (1 * 1))) = c * c := by ring
+    rw [e]
+    omega
+  | inr hge =>
+    obtain ⟨s', hs'⟩ : ∃ s', s = s' + 2 := ⟨s - 2, by omega⟩
+    rw [hs']
+    have hih := ih s' (by omega)
+    have hpair : (if primeB (s' + 2) = true then c else 1)
+        * (if primeB (s' + 1) = true then c else 1) ≤ c := by
+      by_cases hpar : s' % 2 = 1
+      · have hnot : primeB (s' + 1) = false :=
+          primeB_even_ge_four (by omega) (dvd_of_mod_eq_zero (by omega))
+        rw [ite_primeB_false hnot, _root_.Nat.mul_one]
+        exact ite_primeB_le hc _
+      · have hnot : primeB (s' + 2) = false :=
+          primeB_even_ge_four (by omega) (dvd_of_mod_eq_zero (by omega))
+        rw [ite_primeB_false hnot, _root_.Nat.one_mul]
+        exact ite_primeB_le hc _
+    rw [show s' + 2 + 1 = s' + 1 + 1 + 1 by omega, genProd_succ, genProd_succ]
+    show (if primeB (s' + 1 + 1) = true then c else 1)
+        * ((if primeB (s' + 1) = true then c else 1)
+          * genProd (fun k => if primeB k = true then c else 1) (s' + 1))
+        ≤ c ^ ((s' + 2) / 2 + 1)
+    rw [show s' + 1 + 1 = s' + 2 by omega, show (s' + 2) / 2 + 1 = (s' / 2 + 1) + 1 by omega,
+      _root_.Nat.pow_succ_eq, ← _root_.Nat.mul_assoc, _root_.Nat.mul_comm (c ^ (s' / 2 + 1)) c]
+    exact mul_le_mul' hpair hih
+
+/-! ## The analytic bound (`n ≥ 200`) -/
+
+/-- `s ≥ 20` ⇒ `s + 1 ≤ 2^{s/4}` (induction in steps of four). -/
+theorem succ_le_two_pow_div_four : ∀ s, 20 ≤ s → s + 1 ≤ 2 ^ (s / 4) := by
+  apply Nat.strong_induction
+  intro s ih hs
+  cases Nat.lt_or_ge s 24 with
+  | inl hlt =>
+    by_cases h : s = 20
+    · rw [h]
+      decide
+    by_cases h : s = 21
+    · rw [h]
+      decide
+    by_cases h : s = 22
+    · rw [h]
+      decide
+    have h : s = 23 := by omega
+    rw [h]
+    decide
+  | inr hge =>
+    have hih := ih (s - 4) (by omega) (by omega)
+    obtain ⟨j, hj⟩ : ∃ j, s / 4 = j + 1 := ⟨s / 4 - 1, by omega⟩
+    rw [show (s - 4) / 4 = j by omega] at hih
+    rw [hj, _root_.Nat.pow_succ_eq]
+    have hge4 : 2 ^ 2 ≤ 2 ^ j := pow_le_pow_right' (by omega) (by omega)
+    rw [pow_two'] at hge4
+    omega
+
+/-- **The analytic bound**: `n ≥ 200` ⇒ `(2n+1)(2n)^{√(2n)/2+1} < 4^{n-2n/3}`.
+(lean-minilib: `Nat.sqrt`; here `isqrt`.) -/
+theorem analytic_bound {n : Nat} (hn : 200 ≤ n) :
+    (n + n + 1) * (n + n) ^ (isqrt (n + n) / 2 + 1) < 4 ^ (n - (2 * n) / 3) := by
+  obtain ⟨s, hs⟩ : ∃ s, isqrt (n + n) = s := ⟨_, rfl⟩
+  rw [hs]
+  have hs_sq : s * s ≤ n + n := by
+    rw [← hs]
+    exact isqrt_mul_self_le (n + n)
+  have hlt_sq : n + n < (s + 1) * (s + 1) := by
+    rw [← hs]
+    exact lt_succ_isqrt_mul_self (n + n)
+  have hs20 : 20 ≤ s := by
+    apply by_contra
+    intro hcon
+    have hle : (s + 1) * (s + 1) ≤ 20 * 20 := mul_le_mul' (by omega) (by omega)
+    omega
+  have hbase : s + 1 ≤ 2 ^ (s / 4) := succ_le_two_pow_div_four s hs20
+  have hstep1 : (n + n + 1) * (n + n) ^ (s / 2 + 1) ≤ (s + 1) ^ (s + 4) := by
+    have h1 : n + n + 1 ≤ (s + 1) ^ 2 := by
+      rw [pow_two']
+      omega
+    have h2 : (n + n) ^ (s / 2 + 1) ≤ (s + 1) ^ (2 * (s / 2 + 1)) := by
+      have hle : (n + n) ^ (s / 2 + 1) ≤ ((s + 1) * (s + 1)) ^ (s / 2 + 1) :=
+        Nat.pow_le_pow_left (by omega) _
+      rw [← pow_two', ← Nat.pow_mul] at hle
+      exact hle
+    have h3 : (s + 1) ^ (2 + 2 * (s / 2 + 1)) ≤ (s + 1) ^ (s + 4) :=
+      pow_le_pow_right' (by omega) (by omega)
+    rw [Nat.pow_add] at h3
+    exact _root_.Nat.le_trans (mul_le_mul' h1 h2) h3
+  have hstep2 : (s + 1) ^ (s + 4) ≤ 2 ^ ((s / 4) * (s + 4)) := by
+    have hle := Nat.pow_le_pow_left hbase (s + 4)
+    rw [← Nat.pow_mul] at hle
+    exact hle
+  have hexp : (s / 4) * (s + 4) < 2 * (n - (2 * n) / 3) := by
+    have he3 : n ≤ 3 * (n - (2 * n) / 3) := by omega
+    have h2s : 2 * s < n - (2 * n) / 3 := by
+      apply by_contra
+      intro hcon
+      have h13 : s * 13 ≤ s * s := _root_.Nat.mul_le_mul_left s (by omega)
+      omega
+    have hA : 4 * ((s / 4) * (s + 4)) ≤ s * s + 4 * s := by
+      have e1 : 4 * ((s / 4) * (s + 4)) = (4 * (s / 4)) * (s + 4) := by ring
+      have e2 : s * (s + 4) = s * s + 4 * s := by ring
+      have h4 : (4 * (s / 4)) * (s + 4) ≤ s * (s + 4) :=
+        _root_.Nat.mul_le_mul_right (s + 4) (by omega)
+      omega
+    omega
+  have hstep3 : 2 ^ ((s / 4) * (s + 4)) < 4 ^ (n - (2 * n) / 3) := by
+    have he : (4 : Nat) ^ (n - (2 * n) / 3) = 2 ^ (2 * (n - (2 * n) / 3)) := by
+      rw [Nat.pow_mul, show (2 : Nat) ^ 2 = 4 by decide]
+    rw [he]
+    exact Nat.pow_lt_pow_right (by omega) _ hexp
+  exact _root_.Nat.lt_of_le_of_lt (_root_.Nat.le_trans hstep1 hstep2) hstep3
+
+/-! ## Assembly: an upper bound for the central coefficient without primes -/
+
+/-- The shifted product of the primes in `(s, m]` is at most `primorial m` (`s ≤ m`). -/
+theorem shifted_interval_le_primorial {s m N : Nat} (hsm : s ≤ m) :
+    genProd (fun k => if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m
+      then s + 1 + k else 1) N ≤ primorial m := by
+  have hf1 : ∀ k, 1 ≤ (if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m then s + 1 + k else 1) := by
+    intro k
+    by_cases hc : primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m
+    · rw [if_pos hc]
+      omega
+    · rw [if_neg hc]
+      omega
+  have hle_range : genProd (fun k => if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m
+        then s + 1 + k else 1) N
+      ≤ genProd (fun k => if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m
+        then s + 1 + k else 1) (m - s) := by
+    cases Nat.lt_or_ge N (m - s) with
+    | inl hlt => exact genProd_le_of_le hf1 (by omega)
+    | inr hge =>
+      have hsplit : genProd (fun k => if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m
+            then s + 1 + k else 1) ((m - s) + (N - (m - s)))
+          = genProd (fun k => if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m
+            then s + 1 + k else 1) (m - s)
+            * genProd (fun k => if primeB (s + 1 + (m - s + k)) = true
+              ∧ s + 1 + (m - s + k) ≤ m then s + 1 + (m - s + k) else 1) (N - (m - s)) :=
+        genProd_split _ (m - s) (N - (m - s))
+      have htail : genProd (fun k => if primeB (s + 1 + (m - s + k)) = true
+            ∧ s + 1 + (m - s + k) ≤ m then s + 1 + (m - s + k) else 1) (N - (m - s)) = 1 :=
+        genProd_eq_one (fun k _ => by
+          show (if primeB (s + 1 + (m - s + k)) = true ∧ s + 1 + (m - s + k) ≤ m
+            then s + 1 + (m - s + k) else 1) = 1
+          have hnot : ¬ (primeB (s + 1 + (m - s + k)) = true ∧ s + 1 + (m - s + k) ≤ m) := by
+            intro hc
+            have := hc.right
+            omega
+          rw [if_neg hnot])
+      rw [show N = (m - s) + (N - (m - s)) by omega, hsplit, htail, _root_.Nat.mul_one]
+      omega
+  have hcongr : genProd primeFactor (m + 1)
+      = genProd (fun q => if primeB q = true ∧ q ≤ m then q else 1) (m + 1) := by
+    apply genProd_congr
+    intro q hq
+    show primeFactor q = (if primeB q = true ∧ q ≤ m then q else 1)
+    rw [primeFactor_eq]
+    by_cases hb : primeB q = true
+    · have hc : primeB q = true ∧ q ≤ m := ⟨hb, by omega⟩
+      rw [if_pos hb, if_pos hc]
+    · have hc : ¬(primeB q = true ∧ q ≤ m) := fun hc => hb hc.left
+      rw [if_neg hb, if_neg hc]
+  have hsplit2 : genProd (fun q => if primeB q = true ∧ q ≤ m then q else 1) ((s + 1) + (m - s))
+      = genProd (fun q => if primeB q = true ∧ q ≤ m then q else 1) (s + 1)
+        * genProd (fun k => if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m
+            then s + 1 + k else 1) (m - s) :=
+    genProd_split _ (s + 1) (m - s)
+  have hprim : primorial m
+      = genProd (fun q => if primeB q = true ∧ q ≤ m then q else 1) (s + 1)
+        * genProd (fun k => if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ m
+            then s + 1 + k else 1) (m - s) := by
+    rw [primorial_eq, hcongr, show m + 1 = (s + 1) + (m - s) by omega, hsplit2]
+  have hpos : 1 ≤ genProd (fun q => if primeB q = true ∧ q ≤ m then q else 1) (s + 1) :=
+    genProd_pos (fun q => by
+      show 0 < (if primeB q = true ∧ q ≤ m then q else 1)
+      by_cases hc : primeB q = true ∧ q ≤ m
+      · rw [if_pos hc]
+        exact (prime_of_primeB hc.left).pos
+      · rw [if_neg hc]
+        omega) (s + 1)
+  rw [hprim]
+  have h2 := mul_le_mul' hpos (_root_.Nat.le_refl (genProd (fun k => if primeB (s + 1 + k) = true
+    ∧ s + 1 + k ≤ m then s + 1 + k else 1) (m - s)))
+  rw [_root_.Nat.one_mul] at h2
+  exact _root_.Nat.le_trans hle_range h2
+
+/-- The factor bound: in the prime factorization of `C(2n,n)`, a small prime (`≤ √(2n)`)
+contributes at most `2n`, a middle one (`≤ 2n/3`) at most its first power, and a large one
+nothing. (lean-minilib: `private`, with `L.count p`; here `ListPerm.count p L`.) -/
+theorem factor_le {n s : Nat} {L : List Nat} (hn : 200 ≤ n)
+    (hlt_sq : n + n < (s + 1) * (s + 1))
+    (hno : ∀ p, Prime p → n < p → p ≤ 2 * n → False)
+    (hLprime : ∀ p, p ∈ L → Prime p)
+    (hLprod : prodL L = choose (n + n) n)
+    (hmem_le : ∀ p, p ∈ L → p ≤ n + n) :
+    ∀ p, p ^ (count p L)
+      ≤ (if primeB p = true then
+          (if p ≤ s then n + n else if p ≤ (2 * n) / 3 then p else 1)
+        else 1) := by
+  intro p
+  by_cases hb : primeB p = true
+  · have hp : Prime p := prime_of_primeB hb
+    have hcount_vp : count p L ≤ vp p (choose (n + n) n) := by
+      apply le_vp_of_pow_dvd hp.two_le (choose_pos (by omega))
+      rw [← hLprod, prodL_eq_pow_count_mul_filter p L]
+      exact dvd_mul_right _ _
+    rw [if_pos hb]
+    by_cases hps : p ≤ s
+    · rw [if_pos hps]
+      exact _root_.Nat.le_trans (pow_le_pow_right' hp.pos hcount_vp)
+        (vp_choose_pow_le hp (by omega))
+    · rw [if_neg hps]
+      by_cases hpm : p ≤ (2 * n) / 3
+      · rw [if_pos hpm]
+        have hpp : n + n < p * p := by
+          have h1 : (s + 1) * (s + 1) ≤ p * p := mul_le_mul' (by omega) (by omega)
+          omega
+        have hcount1 : count p L ≤ 1 :=
+          _root_.Nat.le_trans hcount_vp (vp_choose_le_one hp (by omega) hpp)
+        have h := pow_le_pow_right' hp.pos hcount1
+        rw [pow_one'] at h
+        exact h
+      · rw [if_neg hpm]
+        have hcount0 : count p L = 0 := by
+          by_cases hpn : p ≤ n
+          · have hv0 : vp p (choose (n + n) n) = 0 :=
+              vp_choose_eq_zero hp (by omega) hpn (by omega)
+            omega
+          · apply count_eq_zero_of_not_mem
+            intro hpL
+            have := hmem_le p hpL
+            exact hno p hp (by omega) (by omega)
+        rw [hcount0, _root_.Nat.pow_zero_eq]
+        omega
+  · rw [if_neg hb]
+    have hcount0 : count p L = 0 := by
+      apply count_eq_zero_of_not_mem
+      intro hpL
+      exact hb (primeB_of_prime (hLprime p hpL))
+    rw [hcount0, _root_.Nat.pow_zero_eq]
+    omega
+
+/-- **The upper bound**: for `n ≥ 200` with no prime in `(n, 2n]`,
+`C(2n,n) ≤ (2n)^{√(2n)/2+1} · primorial (2n/3)`. (lean-minilib: `Nat.sqrt`; here `isqrt`.) -/
+theorem choose_le_of_no_prime {n : Nat} (hn : 200 ≤ n)
+    (hno : ∀ p, Prime p → n < p → p ≤ 2 * n → False) :
+    choose (n + n) n
+      ≤ (n + n) ^ (isqrt (n + n) / 2 + 1) * primorial ((2 * n) / 3) := by
+  obtain ⟨s, hs⟩ : ∃ s, isqrt (n + n) = s := ⟨_, rfl⟩
+  rw [hs]
+  have hs_sq : s * s ≤ n + n := by
+    rw [← hs]
+    exact isqrt_mul_self_le (n + n)
+  have hlt_sq : n + n < (s + 1) * (s + 1) := by
+    rw [← hs]
+    exact lt_succ_isqrt_mul_self (n + n)
+  have hs20 : 20 ≤ s := by
+    apply by_contra
+    intro hcon
+    have hle : (s + 1) * (s + 1) ≤ 20 * 20 := mul_le_mul' (by omega) (by omega)
+    omega
+  have hs_m : s ≤ (2 * n) / 3 := by
+    apply by_contra
+    intro hcon
+    have h20 : s * 20 ≤ s * s := _root_.Nat.mul_le_mul_left s hs20
+    omega
+  obtain ⟨L, hLprime, hLprod⟩ :=
+    exists_prime_factorization (choose (n + n) n) (choose_pos (by omega))
+  have hmem_le : ∀ p, p ∈ L → p ≤ n + n := by
+    intro p hpL
+    have hp : Prime p := hLprime p hpL
+    have hdvd1 : p ∣ choose (n + n) n := by
+      rw [← hLprod]
+      exact prodL_dvd_of_mem hpL
+    have e := choose_mul_fact (n + n) n (by omega)
+    rw [show n + n - n = n by omega] at e
+    have hdvd2 : p ∣ fact (n + n) := by
+      rw [← e]
+      exact dvd_trans hdvd1 (dvd_intro (fact n * fact n) (by ring))
+    exact prime_le_of_dvd_fact hp hdvd2
+  have hfactor := factor_le hn hlt_sq hno hLprime hLprod hmem_le
+  have hC : choose (n + n) n
+      ≤ genProd (fun p => if primeB p = true then
+          (if p ≤ s then n + n else if p ≤ (2 * n) / 3 then p else 1)
+        else 1) (n + n + 1) := by
+    rw [← hLprod, prodL_count_genProd (n + n + 1) L
+      (fun x hx => by
+        have := hmem_le x hx
+        omega)]
+    exact genProd_le hfactor (n + n + 1)
+  have hsplit : genProd (fun p => if primeB p = true then
+        (if p ≤ s then n + n else if p ≤ (2 * n) / 3 then p else 1)
+      else 1) ((s + 1) + (n + n - s))
+      = genProd (fun p => if primeB p = true then
+          (if p ≤ s then n + n else if p ≤ (2 * n) / 3 then p else 1)
+        else 1) (s + 1)
+        * genProd (fun k => if primeB (s + 1 + k) = true then
+            (if s + 1 + k ≤ s then n + n
+             else if s + 1 + k ≤ (2 * n) / 3 then s + 1 + k else 1)
+          else 1) (n + n - s) :=
+    genProd_split _ (s + 1) (n + n - s)
+  rw [show n + n + 1 = (s + 1) + (n + n - s) by omega, hsplit] at hC
+  have hsmall : genProd (fun p => if primeB p = true then
+        (if p ≤ s then n + n else if p ≤ (2 * n) / 3 then p else 1)
+      else 1) (s + 1) ≤ (n + n) ^ (s / 2 + 1) := by
+    refine _root_.Nat.le_trans (genProd_le (fun k => ?_) (s + 1))
+      (genProd_primeB_le_pow (by omega) s)
+    show (if primeB k = true then
+        (if k ≤ s then n + n else if k ≤ (2 * n) / 3 then k else 1) else 1)
+      ≤ (if primeB k = true then n + n else 1)
+    by_cases hb : primeB k = true
+    · rw [if_pos hb, if_pos hb]
+      by_cases hk1 : k ≤ s
+      · rw [if_pos hk1]
+        omega
+      · rw [if_neg hk1]
+        by_cases hk2 : k ≤ (2 * n) / 3
+        · rw [if_pos hk2]
+          omega
+        · rw [if_neg hk2]
+          omega
+    · rw [if_neg hb, if_neg hb]
+      omega
+  have hshift : genProd (fun k => if primeB (s + 1 + k) = true then
+        (if s + 1 + k ≤ s then n + n
+         else if s + 1 + k ≤ (2 * n) / 3 then s + 1 + k else 1)
+      else 1) (n + n - s) ≤ primorial ((2 * n) / 3) := by
+    refine _root_.Nat.le_trans (genProd_le (fun k => ?_) (n + n - s))
+      (shifted_interval_le_primorial hs_m)
+    show (if primeB (s + 1 + k) = true then
+        (if s + 1 + k ≤ s then n + n
+         else if s + 1 + k ≤ (2 * n) / 3 then s + 1 + k else 1) else 1)
+      ≤ (if primeB (s + 1 + k) = true ∧ s + 1 + k ≤ (2 * n) / 3 then s + 1 + k else 1)
+    have hns : ¬ s + 1 + k ≤ s := by omega
+    by_cases hb : primeB (s + 1 + k) = true
+    · rw [if_pos hb, if_neg hns]
+      by_cases hk : s + 1 + k ≤ (2 * n) / 3
+      · have hc : primeB (s + 1 + k) = true ∧ s + 1 + k ≤ (2 * n) / 3 := ⟨hb, hk⟩
+        rw [if_pos hk, if_pos hc]
+        omega
+      · have hc : ¬(primeB (s + 1 + k) = true ∧ s + 1 + k ≤ (2 * n) / 3) := fun hc => hk hc.right
+        rw [if_neg hk, if_neg hc]
+        omega
+    · have hc : ¬(primeB (s + 1 + k) = true ∧ s + 1 + k ≤ (2 * n) / 3) := fun hc => hb hc.left
+      rw [if_neg hb, if_neg hc]
+      omega
+  exact _root_.Nat.le_trans hC (mul_le_mul' hsmall hshift)
+
+/-! ## Bertrand's postulate -/
+
+/-- A prime witness from `primeB`. -/
+theorem bertrand_witness {n p : Nat} (hp : primeB p = true) (h1 : n < p) (h2 : p ≤ 2 * n) :
+    ∃ q, Prime q ∧ n < q ∧ q ≤ 2 * n :=
+  ⟨p, prime_of_primeB hp, h1, h2⟩
+
+/-- **Bertrand's postulate**: for `n ≥ 1` there is a prime `n < p ≤ 2n` (Erdős's proof). -/
+theorem bertrand {n : Nat} (hn : 1 ≤ n) :
+    ∃ p, Prime p ∧ n < p ∧ p ≤ 2 * n := by
+  cases Nat.lt_or_ge n 200 with
+  | inl hlt =>
+    by_cases h1 : n < 2
+    · exact bertrand_witness (p := 2) (by decide) (by omega) (by omega)
+    by_cases h2 : n < 3
+    · exact bertrand_witness (p := 3) (by decide) (by omega) (by omega)
+    by_cases h3 : n < 5
+    · exact bertrand_witness (p := 5) (by decide) (by omega) (by omega)
+    by_cases h4 : n < 7
+    · exact bertrand_witness (p := 7) (by decide) (by omega) (by omega)
+    by_cases h5 : n < 13
+    · exact bertrand_witness (p := 13) (by decide) (by omega) (by omega)
+    by_cases h6 : n < 23
+    · exact bertrand_witness (p := 23) (by decide) (by omega) (by omega)
+    by_cases h7 : n < 43
+    · exact bertrand_witness (p := 43) (by decide) (by omega) (by omega)
+    by_cases h8 : n < 83
+    · exact bertrand_witness (p := 83) (by decide) (by omega) (by omega)
+    by_cases h9 : n < 163
+    · exact bertrand_witness (p := 163) (by decide) (by omega) (by omega)
+    by_cases h10 : n < 167
+    · exact bertrand_witness (p := 167) (by decide) (by omega) (by omega)
+    by_cases h11 : n < 199
+    · exact bertrand_witness (p := 199) (by decide) (by omega) (by omega)
+    · exact bertrand_witness (p := 211) (by decide) (by omega) (by omega)
+  | inr hge =>
+    cases em (∃ p, Prime p ∧ n < p ∧ p ≤ 2 * n) with
+    | inl h => exact h
+    | inr hno =>
+      exfalso
+      have hno' : ∀ p, Prime p → n < p → p ≤ 2 * n → False :=
+        fun p hp h1 h2 => hno ⟨p, hp, h1, h2⟩
+      have hC := choose_le_of_no_prime hge hno'
+      have hlower := four_pow_le_central n
+      have hprim := primorial_lt_four_pow ((2 * n) / 3) (by omega)
+      have hanalytic := analytic_bound hge
+      have hQ : 0 < 4 ^ ((2 * n) / 3) := _root_.Nat.pos_pow (by omega) _
+      have hA : 0 < (n + n) ^ (isqrt (n + n) / 2 + 1) := _root_.Nat.pos_pow (by omega) _
+      have s1 : (n + n + 1) * choose (n + n) n
+          ≤ ((n + n + 1) * (n + n) ^ (isqrt (n + n) / 2 + 1)) * primorial ((2 * n) / 3) := by
+        rw [_root_.Nat.mul_assoc]
+        exact _root_.Nat.mul_le_mul_left (n + n + 1) hC
+      have s2 : ((n + n + 1) * (n + n) ^ (isqrt (n + n) / 2 + 1)) * primorial ((2 * n) / 3)
+          ≤ ((n + n + 1) * (n + n) ^ (isqrt (n + n) / 2 + 1)) * 4 ^ ((2 * n) / 3) :=
+        _root_.Nat.mul_le_mul_left _ (by omega)
+      have s3 : ((n + n + 1) * (n + n) ^ (isqrt (n + n) / 2 + 1)) * 4 ^ ((2 * n) / 3)
+          < 4 ^ (n - (2 * n) / 3) * 4 ^ ((2 * n) / 3) := mul_lt_mul_right' hanalytic hQ
+      have s4 : 4 ^ (n - (2 * n) / 3) * 4 ^ ((2 * n) / 3) = 4 ^ n := by
+        rw [← Nat.pow_add, show n - (2 * n) / 3 + (2 * n) / 3 = n by omega]
+      omega
+
+end NumberTheory
+
+end Leemath

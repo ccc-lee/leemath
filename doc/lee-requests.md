@@ -402,3 +402,44 @@ following `rw [h1, h2]` reports that it cannot find `x` even though `h1 : x = 1`
 (`sign_elim` in `QuadReciprocityPrep.lee`), or nested `cases … with | inl | inr`.
 
 **Status.** requested 2026-12-26 (found porting QuadReciprocityPrep; fails on 1.4.17).
+
+## 26. `rcases` with four or more alternatives
+
+**Request.** `rcases h with h | h | h | h` on `A ∨ B ∨ C ∨ D` should give four goals, with
+`h : A`, `h : B`, `h : C` and `h : D`, as in Lean. With lee 1.4.17 the third goal gets
+`h : C ∨ D` (with a stale `h : B` beside it), and the fourth pattern is ignored. Bracketing the
+pattern as `h | (h | (h | h))` does not help.
+
+**Reproducer.** `doc/repro/r26_rcases_four_alts.lee` (fails: "`rw`: `s = 2 ∨ s = 3` is not
+an equation").
+
+**Workaround.** A chain of `by_cases h : s = 0`, `by_cases h : s = 1`, …, with `omega` for the last
+case (`Bertrand.genProd_primeB_le_pow`, `Bertrand.succ_le_two_pow_div_four`).
+
+**Status.** requested 2026-12-26 (found porting Bertrand; fails on 1.4.17).
+
+## 27. `omega` on nested disjunctions
+
+**Request.** `omega` proves `s = 0 ∨ s = 1 ∨ s = 2 ∨ s = 3` from `s < 4`, but not the same goal
+bracketed as `(s = 0 ∨ s = 1) ∨ (s = 2 ∨ s = 3)`. It should flatten nested `∨` goals.
+
+**Reproducer.** `doc/repro/r27_omega_nested_or.lee` (fails: "`omega` could not prove either
+side of the `∨` from the negation of the other").
+
+**Workaround.** Keep goals right-nested, or split by `by_cases`.
+
+**Status.** requested 2026-12-26 (found porting Bertrand; fails on 1.4.17).
+
+## 28. More library gaps (Bertrand)
+
+**Request.**
+- Lee has no `Nat.sqrt`; `Bertrand.isqrt` (search from above, with `isqrt_mul_self_le` and
+  `lt_succ_isqrt_mul_self`) replaces it. A `Std.Nat` square root would help later ports.
+- Several core `Nat` lemmas used by lean-minilib are missing (`Nat.mul_le_mul`,
+  `Nat.pow_le_pow_right`, `Nat.div_eq_of_lt_le`, `Nat.lt_two_pow_self`, `Nat.min_eq_right`); they
+  are proved in `BertrandPrep.BertrandPrep` (`mul_le_mul'`, `pow_le_pow_right'`,
+  `div_eq_of_bounds`, `lt_two_pow`, `min_eq`).
+
+**Workaround.** Local proofs, as listed.
+
+**Status.** requested 2026-12-26 (found porting Bertrand; fails on 1.4.17).

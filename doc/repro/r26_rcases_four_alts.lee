@@ -1,0 +1,10 @@
+-- rcases with four alternatives on `A ∨ B ∨ C ∨ D` leaves the third hypothesis as `C ∨ D`
+-- (expected: four goals with `h : s = 0`, `s = 1`, `s = 2`, `s = 3`, as in Lean).
+import Std.Arith
+
+theorem four_cases (s : Nat) (hs : s = 0 ∨ s = 1 ∨ s = 2 ∨ s = 3) : s < 4 := by
+  rcases hs with h | h | h | h
+  · rw [h]; decide
+  · rw [h]; decide
+  · rw [h]; decide
+  · rw [h]; decide

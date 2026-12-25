@@ -1,0 +1,46 @@
+import Leemath.Bertrand
+
+open Leemath Leemath.NumberTheory Leemath.Binomial
+
+-- the primality test and the primorial
+example {p : Nat} : primeB p = true ↔ Prime p := primeB_iff
+
+example : ∀ n, 1 ≤ n → primorial n < 4 ^ n := primorial_lt_four_pow
+
+-- p-adic valuations and Legendre's formula
+example {p a b : Nat} (hp : Prime p) (ha : 0 < a) (hb : 0 < b) :
+    vp p (a * b) = vp p a + vp p b := vp_mul hp ha hb
+
+example {p m M : Nat} (hp : Prime p) (hmM : m ≤ M) :
+    vp p (fact m) = sumN (fun i => m / p ^ (i + 1)) M := vp_fact_sum hp hmM
+
+-- valuations of the central binomial coefficient
+example {p n : Nat} (hp : Prime p) (hn : 1 ≤ n) : p ^ vp p (choose (n + n) n) ≤ n + n :=
+  vp_choose_pow_le hp hn
+
+example {p n : Nat} (hp : Prime p) (hn : 1 ≤ n) (h : n + n < p * p) :
+    vp p (choose (n + n) n) ≤ 1 := vp_choose_le_one hp hn h
+
+example {p n : Nat} (hp : Prime p) (hn : 5 ≤ n) (hpn : p ≤ n) (h : n + n < 3 * p) :
+    vp p (choose (n + n) n) = 0 := vp_choose_eq_zero hp hn hpn h
+
+-- the analytic bound and Bertrand's postulate
+example {n : Nat} (hn : 200 ≤ n) :
+    (n + n + 1) * (n + n) ^ (isqrt (n + n) / 2 + 1) < 4 ^ (n - (2 * n) / 3) := analytic_bound hn
+
+example {n : Nat} (hn : 1 ≤ n) : ∃ p, Prime p ∧ n < p ∧ p ≤ 2 * n := bertrand hn
+
+example : ∃ p, Prime p ∧ 1000 < p ∧ p ≤ 2000 := bertrand (n := 1000) (by omega)
+
+example : primorial 10 = 210 := by decide
+
+#eval primeB 211
+-- expect: true
+#eval primeB 221
+-- expect: false
+#eval primorial 20
+-- expect: 9699690
+#eval isqrt 400
+-- expect: 20
+#eval isqrt 399
+-- expect: 19
