@@ -1,0 +1,482 @@
+/-! # Leemath.PowerSeries
+
+The **ring of formal power series** `PS R := Nat → R` (coefficient sequences) over a commutative
+ring `R`. No axioms beyond `funext`; depends only on `Binomial`.
+
+- Multiplication is **convolution** `(fg)ₖ = Σ_{i+j=k} fᵢ gⱼ`, written as a square double sum
+  with an indicator (`conv`), so commutativity and associativity are just "swap the order of
+  summation" plus "merge indicators" (`sumRange_comm`, `sumRange_collapse`).
+- **`PS R` is a commutative ring** (`PS.commRing`): equality is coefficientwise (`funext`), no
+  normalisation needed. Unlike `Polynomial` (coefficient lists), this lets general `n×n`
+  matrices take `PS R` as coefficient ring for determinants.
+- Monomials `mono d a`, constants `C a`, the variable `T`; **multiplying by a monomial shifts**
+  (`mono_mul_apply`, `C_mul_apply`, `T_mul_apply`); `C` is a ring map (`C_add`, `C_neg`,
+  `C_mul`, `C_one`).
+- **Degree bound** `DegLe f d` (coefficients from `d+1` on vanish), closed under `+`, `−`, `*`
+  with `deg(fg) ≤ deg f + deg g` (`DegLe.mul`).
+
+In Lee the indicator `if a = b then x else 0` is the named def `iteq a b x` (with `iteq_pos`,
+`iteq_neg`), so that rewriting does not depend on beta-reducing `if`s; `PS` is an `abbrev`.
+-/
+import Leemath.Binomial
+
+namespace Leemath
+
+namespace Binomial
+
+open Leemath.Ring Leemath.CommRing
+
+variable {R : Type} [CommRing R]
+
+/-! ## More on finite sums -/
+
+/-- The indicator value `if a = b then x else 0`. -/
+def iteq (a b : Nat) (x : R) : R := if a = b then x else 0
+
+theorem iteq_pos {a b : Nat} (x : R) (h : a = b) : iteq a b x = x unfolding iteq := if_pos h
+
+theorem iteq_neg {a b : Nat} (x : R) (h : ¬a = b) : iteq a b x = 0 unfolding iteq := if_neg h
+
+theorem iteq_zero (a b : Nat) : iteq a b (0 : R) = 0 := by
+  by_cases h : a = b
+  · exact iteq_pos _ h
+  · exact iteq_neg _ h
+
+theorem iteq_mul (a b : Nat) (x y : R) : iteq a b x * y = iteq a b (x * y) := by
+  by_cases h : a = b
+  · rw [iteq_pos _ h, iteq_pos _ h]
+  · rw [iteq_neg _ h, iteq_neg _ h, zero_mul]
+
+theorem mul_iteq (a b : Nat) (x y : R) : x * iteq a b y = iteq a b (x * y) := by
+  by_cases h : a = b
+  · rw [iteq_pos _ h, iteq_pos _ h]
+  · rw [iteq_neg _ h, iteq_neg _ h, mul_zero]
+
+theorem sumRange_zero' (n : Nat) : sumRange (fun _ => (0 : R)) n = 0 := by
+  induction n with
+  | zero => rw [sumRange_zero]
+  | succ n ih => rw [sumRange_succ, ih, add_zero]
+
+theorem sumRange_eq_zero {f : Nat → R} {n : Nat} (h : ∀ k, k < n → f k = 0) :
+    sumRange f n = 0 :=
+  (sumRange_congr (g := fun _ => (0 : R)) h).trans (sumRange_zero' n)
+
+theorem sumRange_mul (c : R) (f : Nat → R) (n : Nat) :
+    sumRange f n * c = sumRange (fun k => f k * c) n := by
+  rw [mul_comm, mul_sumRange]
+  apply sumRange_congr
+  intro k _
+  exact mul_comm _ _
+
+/-- Swapping the order of summation. -/
+theorem sumRange_comm (F : Nat → Nat → R) (m n : Nat) :
+    sumRange (fun i => sumRange (fun j => F i j) n) m
+      = sumRange (fun j => sumRange (fun i => F i j) m) n := by
+  induction m with
+  | zero =>
+    rw [sumRange_zero]
+    apply Eq.symm
+    apply sumRange_eq_zero
+    intro j _
+    exact sumRange_zero _
+  | succ m ih =>
+    rw [sumRange_succ, ih, ← sumRange_add]
+    apply sumRange_congr
+    intro j _
+    exact (sumRange_succ (fun i => F i j) m).symm
+
+/-- The indicator sum: `Σ_{j<n} [j = a] g j = [a < n] g a`. -/
+theorem sumRange_ite_eq (g : Nat → R) (a n : Nat) :
+    sumRange (fun j => iteq j a (g j)) n = if a < n then g a else 0 := by
+  induction n with
+  | zero =>
+    rw [sumRange_zero, if_neg (Nat.not_lt_zero a)]
+  | succ n ih =>
+    rw [sumRange_succ, ih]
+    by_cases h1 : a < n
+    · rw [if_pos h1, iteq_neg _ (by omega), if_pos (by omega), add_zero]
+    · by_cases h2 : n = a
+      · rw [if_neg h1, iteq_pos _ h2, if_pos (by omega), zero_add, h2]
+      · rw [if_neg h1, iteq_neg _ h2, if_neg (by omega), add_zero]
+
+/-- If all terms from `n` on vanish, extending the range changes nothing. -/
+theorem sumRange_extend (G : Nat → R) (n : Nat) (h : ∀ i, n ≤ i → G i = 0) (d : Nat) :
+    sumRange G (n + d) = sumRange G n := by
+  induction d with
+  | zero => rfl
+  | succ d ih =>
+    have e : n + (d + 1) = (n + d) + 1 := by omega
+    rw [e, sumRange_succ, ih, h _ (by omega), add_zero]
+
+end Binomial
+
+/-! ## Formal power series -/
+
+/-- **Formal power series** (coefficient sequences): `f = Σ fₖ tᵏ`. -/
+abbrev PS (R : Type) := Nat → R
+
+namespace PS
+
+open Leemath.Ring Leemath.CommRing Leemath.Binomial
+
+variable {R : Type} [CommRing R]
+
+theorem ext {f g : PS R} (h : ∀ k, f k = g k) : f = g := funext h
+
+/-- Convolution `(fg)ₖ = Σ_{i, j ≤ k, i + j = k} fᵢ gⱼ`, as a square double sum. -/
+def conv (f g : PS R) (k : Nat) : R :=
+  sumRange (fun i => sumRange (fun j => iteq (i + j) k (f i * g j)) (k + 1)) (k + 1)
+
+theorem conv_def (f g : PS R) (k : Nat) :
+    conv f g k = sumRange (fun i => sumRange (fun j => iteq (i + j) k (f i * g j)) (k + 1)) (k + 1)
+    unfolding conv := rfl
+
+def pzero : PS R := fun _ => 0
+def pone : PS R := fun k => iteq k 0 1
+def padd (f g : PS R) : PS R := fun k => f k + g k
+def pneg (f : PS R) : PS R := fun k => -f k
+def pmul (f g : PS R) : PS R := conv f g
+
+theorem pzero_apply (k : Nat) : (pzero : PS R) k = 0 unfolding pzero := rfl
+theorem pone_apply (k : Nat) : (pone : PS R) k = iteq k 0 1 unfolding pone := rfl
+theorem padd_apply (f g : PS R) (k : Nat) : padd f g k = f k + g k unfolding padd := rfl
+theorem pneg_apply (f : PS R) (k : Nat) : pneg f k = -f k unfolding pneg := rfl
+theorem pmul_apply (f g : PS R) (k : Nat) : pmul f g k = conv f g k unfolding pmul := rfl
+
+/-- The sum may run up to any `K ≥ k`. -/
+theorem conv_eq (f g : PS R) {k K : Nat} (hK : k ≤ K) :
+    conv f g k
+      = sumRange (fun i => sumRange (fun j => iteq (i + j) k (f i * g j)) (K + 1)) (K + 1) := by
+  have hex : ∃ d, K + 1 = (k + 1) + d := ⟨K - k, by omega⟩
+  obtain ⟨d, hd⟩ := hex
+  rw [hd, conv_def]
+  have hin : ∀ i, i < (k + 1) + d →
+      sumRange (fun j => iteq (i + j) k (f i * g j)) ((k + 1) + d)
+        = sumRange (fun j => iteq (i + j) k (f i * g j)) (k + 1) := by
+    intro i _
+    apply sumRange_extend
+    intro j hj
+    exact iteq_neg _ (by omega)
+  rw [sumRange_congr hin]
+  apply Eq.symm
+  apply sumRange_extend
+  intro i hi
+  apply sumRange_eq_zero
+  intro j _
+  exact iteq_neg _ (by omega)
+
+/-- Two indicators merge: `Σₘ [m + l = k][i + j = m] X = [i + j + l = k] X`. -/
+theorem sumRange_collapse (X : R) (i j l k N : Nat) (hN : k < N) :
+    sumRange (fun m => iteq (m + l) k (iteq (i + j) m X)) N = iteq (i + j + l) k X := by
+  have e : ∀ m, m < N →
+      iteq (m + l) k (iteq (i + j) m X) = iteq m (i + j) (iteq (i + j + l) k X) := by
+    intro m _
+    by_cases h1 : m = i + j
+    · rw [iteq_pos (iteq (i + j + l) k X) h1, iteq_pos X h1.symm, h1]
+    · rw [iteq_neg (iteq (i + j + l) k X) h1, iteq_neg X (fun e => h1 e.symm), iteq_zero]
+  rw [sumRange_congr e]
+  have e2 := sumRange_ite_eq (fun _ => iteq (i + j + l) k X) (i + j) N
+  refine e2.trans ?_
+  by_cases h : i + j < N
+  · rw [if_pos h]
+  · rw [if_neg h, iteq_neg _ (by omega)]
+
+/-- `((fg)h)ₖ = Σ_{i+j+l=k} fᵢ gⱼ hₗ`. -/
+theorem conv_conv_left (f g h : PS R) (k : Nat) :
+    conv (pmul f g) h k = sumRange (fun l => sumRange (fun i => sumRange (fun j =>
+      iteq (i + j + l) k (f i * g j * h l)) (k + 1)) (k + 1)) (k + 1) := by
+  rw [conv_def, sumRange_comm (fun m l => iteq (m + l) k (pmul f g m * h l))]
+  apply sumRange_congr
+  intro l _
+  have e1 : ∀ m, m < k + 1 → iteq (m + l) k (pmul f g m * h l)
+      = sumRange (fun i => sumRange (fun j =>
+          iteq (m + l) k (iteq (i + j) m (f i * g j * h l))) (k + 1)) (k + 1) := by
+    intro m hm
+    by_cases hc : m + l = k
+    · rw [iteq_pos _ hc, pmul_apply, conv_eq f g (show m ≤ k by omega), sumRange_mul]
+      apply sumRange_congr
+      intro i _
+      rw [sumRange_mul]
+      apply sumRange_congr
+      intro j _
+      rw [iteq_pos _ hc, iteq_mul]
+    · rw [iteq_neg _ hc]
+      apply Eq.symm
+      apply sumRange_eq_zero
+      intro i _
+      apply sumRange_eq_zero
+      intro j _
+      exact iteq_neg _ hc
+  rw [sumRange_congr e1, sumRange_comm]
+  apply sumRange_congr
+  intro i _
+  rw [sumRange_comm]
+  apply sumRange_congr
+  intro j _
+  exact sumRange_collapse _ i j l k (k + 1) (by omega)
+
+/-- `(f(gh))ₖ = Σ_{i+j+l=k} fᵢ gⱼ hₗ`. -/
+theorem conv_conv_right (f g h : PS R) (k : Nat) :
+    conv f (pmul g h) k = sumRange (fun i => sumRange (fun j => sumRange (fun l =>
+      iteq (i + j + l) k (f i * g j * h l)) (k + 1)) (k + 1)) (k + 1) := by
+  rw [conv_def]
+  apply sumRange_congr
+  intro i _
+  have e1 : ∀ m, m < k + 1 → iteq (i + m) k (f i * pmul g h m)
+      = sumRange (fun j => sumRange (fun l =>
+          iteq (m + i) k (iteq (j + l) m (f i * g j * h l))) (k + 1)) (k + 1) := by
+    intro m hm
+    by_cases hc : i + m = k
+    · rw [iteq_pos _ hc, pmul_apply, conv_eq g h (show m ≤ k by omega), mul_sumRange]
+      apply sumRange_congr
+      intro j _
+      rw [mul_sumRange]
+      apply sumRange_congr
+      intro l _
+      rw [iteq_pos _ (show m + i = k by omega), mul_iteq, Ring.mul_assoc]
+    · rw [iteq_neg _ hc]
+      apply Eq.symm
+      apply sumRange_eq_zero
+      intro j _
+      apply sumRange_eq_zero
+      intro l _
+      exact iteq_neg _ (show ¬m + i = k by omega)
+  rw [sumRange_congr e1, sumRange_comm]
+  apply sumRange_congr
+  intro j _
+  rw [sumRange_comm]
+  apply sumRange_congr
+  intro l _
+  rw [sumRange_collapse _ j l i k (k + 1) (by omega)]
+  have e : j + l + i = i + j + l := by omega
+  rw [e]
+
+theorem mul_assoc' (f g h : PS R) : pmul (pmul f g) h = pmul f (pmul g h) := by
+  apply ext
+  intro k
+  rw [pmul_apply, pmul_apply, conv_conv_left, conv_conv_right, sumRange_comm]
+  apply sumRange_congr
+  intro i _
+  rw [sumRange_comm]
+
+theorem mul_comm' (f g : PS R) : pmul f g = pmul g f := by
+  apply ext
+  intro k
+  rw [pmul_apply, pmul_apply, conv_def, conv_def, sumRange_comm]
+  apply sumRange_congr
+  intro i _
+  apply sumRange_congr
+  intro j _
+  have e : j + i = i + j := by omega
+  rw [e, CommRing.mul_comm]
+
+theorem one_mul' (f : PS R) : pmul pone f = f := by
+  apply ext
+  intro k
+  rw [pmul_apply, conv_def]
+  have e : ∀ i, i < k + 1 →
+      sumRange (fun j => iteq (i + j) k (pone i * f j)) (k + 1) = iteq i 0 (f k) := by
+    intro i _
+    by_cases hi : i = 0
+    · rw [iteq_pos _ hi]
+      have e2 : ∀ j, j < k + 1 → iteq (i + j) k (pone i * f j) = iteq j k (f j) := by
+        intro j _
+        rw [pone_apply, iteq_pos _ hi, one_mul, hi, Nat.zero_add]
+      rw [sumRange_congr e2, sumRange_ite_eq, if_pos (by omega)]
+    · rw [iteq_neg _ hi]
+      apply sumRange_eq_zero
+      intro j _
+      rw [pone_apply, iteq_neg _ hi, zero_mul, iteq_zero]
+  rw [sumRange_congr e, sumRange_ite_eq (fun _ => f k), if_pos (by omega)]
+
+theorem left_distrib' (f g h : PS R) : pmul f (padd g h) = padd (pmul f g) (pmul f h) := by
+  apply ext
+  intro k
+  rw [padd_apply, pmul_apply, pmul_apply, pmul_apply, conv_def, conv_def, conv_def,
+    ← sumRange_add]
+  apply sumRange_congr
+  intro i _
+  rw [← sumRange_add]
+  apply sumRange_congr
+  intro j _
+  rw [padd_apply, left_distrib]
+  by_cases hc : i + j = k
+  · rw [iteq_pos _ hc, iteq_pos _ hc, iteq_pos _ hc]
+  · rw [iteq_neg _ hc, iteq_neg _ hc, iteq_neg _ hc, add_zero]
+
+theorem padd_assoc (f g h : PS R) : padd (padd f g) h = padd f (padd g h) :=
+  ext fun k => by rw [padd_apply, padd_apply, padd_apply, padd_apply, Ring.add_assoc]
+
+theorem padd_comm (f g : PS R) : padd f g = padd g f :=
+  ext fun k => by rw [padd_apply, padd_apply, Ring.add_comm]
+
+theorem padd_zero (f : PS R) : padd f pzero = f :=
+  ext fun k => by rw [padd_apply, pzero_apply, add_zero]
+
+theorem padd_left_neg (f : PS R) : padd (pneg f) f = pzero :=
+  ext fun k => by rw [padd_apply, pneg_apply, pzero_apply, Ring.add_left_neg]
+
+theorem pmul_one (f : PS R) : pmul f pone = f := by
+  rw [mul_comm', one_mul']
+
+theorem right_distrib' (f g h : PS R) : pmul (padd f g) h = padd (pmul f h) (pmul g h) := by
+  rw [mul_comm', left_distrib', mul_comm' h, mul_comm' h]
+
+theorem pzero_ne_pone : (pzero : PS R) ≠ pone := by
+  intro h
+  have h0 := congrFun h 0
+  rw [pzero_apply, pone_apply, iteq_pos _ rfl] at h0
+  exact Ring.zero_ne_one h0
+
+/-- **The ring of formal power series** over any commutative ring `R`. -/
+instance commRing : CommRing (PS R) where
+  zero := pzero
+  one := pone
+  add := padd
+  mul := pmul
+  neg := pneg
+  add_assoc := fun f g h => padd_assoc f g h
+  add_comm := fun f g => padd_comm f g
+  add_zero := fun f => padd_zero f
+  add_left_neg := fun f => padd_left_neg f
+  mul_assoc := fun f g h => mul_assoc' f g h
+  one_mul := fun f => one_mul' f
+  mul_one := fun f => pmul_one f
+  left_distrib := fun f g h => left_distrib' f g h
+  right_distrib := fun f g h => right_distrib' f g h
+  zero_ne_one := fun h => pzero_ne_pone h
+  mul_comm := fun f g => mul_comm' f g
+
+theorem zero_apply (k : Nat) : (0 : PS R) k = 0 := pzero_apply k
+theorem one_apply (k : Nat) : (1 : PS R) k = iteq k 0 1 := pone_apply k
+theorem add_apply (f g : PS R) (k : Nat) : (f + g) k = f k + g k := padd_apply f g k
+theorem neg_apply (f : PS R) (k : Nat) : (-f) k = -f k := pneg_apply f k
+theorem mul_apply (f g : PS R) (k : Nat) : (f * g) k = conv f g k := pmul_apply f g k
+
+/-! ## Monomials, constants, `T`, and degree -/
+
+/-- The monomial `a·tᵈ`. -/
+def mono (d : Nat) (a : R) : PS R := fun k => iteq k d a
+
+theorem mono_apply (d : Nat) (a : R) (k : Nat) : mono d a k = iteq k d a unfolding mono := rfl
+
+/-- The constant `a`. -/
+def C (a : R) : PS R := mono 0 a
+
+/-- The variable `t`. -/
+def T : PS R := mono 1 1
+
+theorem C_eq (a : R) : C a = mono 0 a unfolding C := rfl
+theorem T_eq : (T : PS R) = mono 1 1 unfolding T := rfl
+
+/-- **Multiplying by a monomial shifts**: `(a tᵈ · f)ₖ = a·f_{k−d}` for `k ≥ d`, else `0`. -/
+theorem mono_mul_apply (d : Nat) (a : R) (f : PS R) (k : Nat) :
+    (mono d a * f) k = if d ≤ k then a * f (k - d) else 0 := by
+  rw [mul_apply, conv_def]
+  have e : ∀ i, i < k + 1 → sumRange (fun j => iteq (i + j) k (mono d a i * f j)) (k + 1)
+      = iteq i d (if d ≤ k then a * f (k - d) else 0) := by
+    intro i _
+    by_cases hi : i = d
+    · rw [iteq_pos _ hi]
+      by_cases hik : d ≤ k
+      · rw [if_pos hik]
+        have e2 : ∀ j, j < k + 1 → iteq (i + j) k (mono d a i * f j) = iteq j (k - d) (a * f j) := by
+          intro j _
+          rw [mono_apply, iteq_pos _ hi]
+          by_cases hj : j = k - d
+          · rw [iteq_pos _ (by omega), iteq_pos _ hj]
+          · rw [iteq_neg _ (by omega), iteq_neg _ hj]
+        rw [sumRange_congr e2, sumRange_ite_eq (fun j => a * f j), if_pos (by omega)]
+      · rw [if_neg hik]
+        apply sumRange_eq_zero
+        intro j _
+        exact iteq_neg _ (by omega)
+    · rw [iteq_neg _ hi]
+      apply sumRange_eq_zero
+      intro j _
+      rw [mono_apply, iteq_neg _ hi, zero_mul, iteq_zero]
+  rw [sumRange_congr e, sumRange_ite_eq (fun _ => if d ≤ k then a * f (k - d) else 0)]
+  by_cases h : d ≤ k
+  · rw [if_pos (by omega)]
+  · have h2 : ¬d < k + 1 := by omega
+    rw [if_neg h2, if_neg h]
+
+theorem C_mul_apply (a : R) (f : PS R) (k : Nat) : (C a * f) k = a * f k := by
+  rw [C_eq, mono_mul_apply, if_pos (Nat.zero_le k), Nat.sub_zero]
+
+theorem T_mul_apply (f : PS R) (k : Nat) :
+    ((T : PS R) * f) k = if k = 0 then 0 else f (k - 1) := by
+  rw [T_eq, mono_mul_apply]
+  by_cases h : k = 0
+  · rw [if_neg (by omega), if_pos h]
+  · rw [if_pos (by omega), if_neg h, one_mul]
+
+theorem C_apply (a : R) (k : Nat) : C a k = iteq k 0 a := by
+  rw [C_eq, mono_apply]
+
+theorem C_add (a b : R) : C (a + b) = C a + C b := ext fun k => by
+  rw [add_apply, C_apply, C_apply, C_apply]
+  by_cases h : k = 0
+  · rw [iteq_pos _ h, iteq_pos _ h, iteq_pos _ h]
+  · rw [iteq_neg _ h, iteq_neg _ h, iteq_neg _ h, add_zero]
+
+theorem C_neg (a : R) : C (-a) = -C a := ext fun k => by
+  rw [neg_apply, C_apply, C_apply]
+  by_cases h : k = 0
+  · rw [iteq_pos _ h, iteq_pos _ h]
+  · rw [iteq_neg _ h, iteq_neg _ h, neg_zero]
+
+theorem C_mul (a b : R) : C (a * b) = C a * C b := ext fun k => by
+  rw [C_mul_apply, C_apply, C_apply, mul_iteq]
+
+theorem C_one : C (1 : R) = 1 := ext fun k => by
+  rw [C_apply, one_apply]
+
+theorem C_zero : C (0 : R) = 0 := ext fun k => by
+  rw [C_apply, zero_apply, iteq_zero]
+
+/-- Degree `≤ d`: all coefficients above `d` vanish. -/
+def DegLe (f : PS R) (d : Nat) : Prop := ∀ k, d < k → f k = 0
+
+theorem degLe_iff (f : PS R) (d : Nat) : DegLe f d ↔ ∀ k, d < k → f k = 0 unfolding DegLe :=
+  Iff.rfl
+
+theorem DegLe.mono {f : PS R} {d e : Nat} (h : DegLe f d) (hde : d ≤ e) : DegLe f e :=
+  (degLe_iff f e).mpr fun k hk => (degLe_iff f d).mp h k (by omega)
+
+theorem DegLe.add {f g : PS R} {d : Nat} (hf : DegLe f d) (hg : DegLe g d) : DegLe (f + g) d :=
+  (degLe_iff _ d).mpr fun k hk => by
+    rw [add_apply, (degLe_iff f d).mp hf k hk, (degLe_iff g d).mp hg k hk, add_zero]
+
+theorem DegLe.neg {f : PS R} {d : Nat} (hf : DegLe f d) : DegLe (-f) d :=
+  (degLe_iff _ d).mpr fun k hk => by
+    rw [neg_apply, (degLe_iff f d).mp hf k hk, neg_zero]
+
+theorem DegLe.zero (d : Nat) : DegLe (0 : PS R) d :=
+  (degLe_iff _ d).mpr fun k _ => zero_apply k
+
+theorem DegLe.C (a : R) : DegLe (C a) 0 :=
+  (degLe_iff _ 0).mpr fun k hk => by rw [C_apply, iteq_neg _ (by omega)]
+
+theorem DegLe.T : DegLe (T : PS R) 1 :=
+  (degLe_iff _ 1).mpr fun k hk => by rw [T_eq, mono_apply, iteq_neg _ (by omega)]
+
+/-- **Degrees add**: `deg(fg) ≤ deg f + deg g`. -/
+theorem DegLe.mul {f g : PS R} {a b : Nat} (hf : DegLe f a) (hg : DegLe g b) :
+    DegLe (f * g) (a + b) :=
+  (degLe_iff _ (a + b)).mpr fun k hk => by
+    rw [mul_apply, conv_def]
+    apply sumRange_eq_zero
+    intro i _
+    apply sumRange_eq_zero
+    intro j _
+    by_cases h : i + j = k
+    · rw [iteq_pos _ h]
+      by_cases hi : a < i
+      · rw [(degLe_iff f a).mp hf i hi, zero_mul]
+      · rw [(degLe_iff g b).mp hg j (by omega), mul_zero]
+    · exact iteq_neg _ h
+
+end PS
+
+end Leemath

@@ -49,6 +49,7 @@ import Leemath.Sylow
 import Leemath.Perfect
 import Leemath.MobiusInversion
 import Leemath.HarmonicPythag
+import Leemath.PowerSeries
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

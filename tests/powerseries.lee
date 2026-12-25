@@ -1,0 +1,16 @@
+-- Formal power series: commutative ring, shifts by monomials, degree bounds.
+import Leemath.PowerSeries
+import Leemath.NumberTheory
+open Leemath Leemath.PS
+
+variable {R : Type} [Leemath.CommRing R]
+
+example (f g h : PS R) : f * g * h = f * (g * h) := Leemath.Ring.mul_assoc f g h
+example (f : PS R) (k : Nat) : ((T : PS R) * f) k = if k = 0 then 0 else f (k - 1) := T_mul_apply f k
+example (a b : R) : C (a * b) = C a * C b := C_mul a b
+example {f g : PS R} {a b : Nat} (hf : DegLe f a) (hg : DegLe g b) : DegLe (f * g) (a + b) :=
+  DegLe.mul hf hg
+
+-- (1 + t)² = 1 + 2t + t² over Int: coefficient of t
+#eval pmul (padd (C (1 : Int)) T) (padd (C 1) T) 1
+-- expect: 2
