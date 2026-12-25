@@ -29,6 +29,7 @@ import Leemath.RingHom
 import Leemath.QuotGroup
 import Leemath.FiniteGroup
 import Leemath.GroupOrder
+import Leemath.GroupAction
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

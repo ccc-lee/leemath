@@ -73,7 +73,7 @@ appear after `induction`/pattern matching (`Nat.zero + 1`). Wanted: fold literal
 
 **Workaround.** `decide`, or `rw [Nat.zero_add, Nat.one_mul, Nat.mul_one] at *` first.
 
-**Status.** requested 2026-12-25.
+**Status.** fixed in lee 1.4.16 (reproducer passes).
 
 ## 5. Instance fields: `by decide` breaks the kernel check; a theorem needs eta-expansion
 

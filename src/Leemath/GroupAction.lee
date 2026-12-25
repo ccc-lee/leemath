@@ -1,0 +1,440 @@
+/-! # Leemath.GroupAction
+
+**Group actions, the orbit–stabilizer theorem, Burnside's lemma** (counting uses classical
+decidability). Depends on `FiniteGroup` (and `GroupOrder`'s list helpers).
+
+Finite groups and finite sets are enumerated by duplicate-free lists containing every element
+(as in `FiniteGroup`); the size of a subset is the number of entries satisfying it
+(`FiniteGroup.card`).
+
+- `IsAction act`: `act 1 x = x`, `act (ab) x = act a (act b x)`.
+- **Orbits** `orbit act x`, **stabilizers** `stabilizer act x` (subgroups,
+  `stabilizer_isSubgroup`), **fixed sets** `fixed act g`.
+- **Orbit–stabilizer** (`orbit_stabilizer`): `|orbit x| · |stab x| = |G|`, by double counting
+  the pairs `(g, y)` with `act g x = y`.
+- **Burnside's lemma** (`burnside`): `|G| · #orbits = Σ_g |Fix(g)|`, with the number of orbits
+  given as the length of a list of representatives `reps` (`IsReps`; they exist, `exists_reps`).
+-/
+import Leemath.FiniteGroup
+import Leemath.GroupOrder
+
+namespace Leemath
+
+namespace GroupAction
+
+open Leemath.Group Leemath.Monoid Leemath.GroupHom Leemath.FiniteGroup Classical
+
+variable {G X : Type} [Group G]
+
+/-! ## Actions, orbits, stabilizers, fixed points -/
+
+/-- A group action: the identity acts trivially, products act by composition. -/
+abbrev IsAction (act : G → X → X) : Prop :=
+  (∀ x, act Monoid.one x = x) ∧ ∀ a b x, act (a * b) x = act a (act b x)
+
+/-- The orbit of `x`: `{act g x | g ∈ G}`. -/
+abbrev orbit (act : G → X → X) (x : X) : Set X := fun y => ∃ g, act g x = y
+
+/-- The stabilizer of `x`: `{g | act g x = x}`. -/
+abbrev stabilizer (act : G → X → X) (x : X) : Set G := fun g => act g x = x
+
+/-- The fixed set of `g`: `{x | act g x = x}`. -/
+abbrev fixed (act : G → X → X) (g : G) : Set X := fun x => act g x = x
+
+theorem act_inv_apply {act : G → X → X} (h : IsAction act) (g : G) (x : X) :
+    act (inv g) (act g x) = x := by
+  rw [← h.right, mul_left_inv, h.left]
+
+theorem act_apply_inv {act : G → X → X} (h : IsAction act) (g : G) (x : X) :
+    act g (act (inv g) x) = x := by
+  rw [← h.right, mul_right_inv, h.left]
+
+theorem mem_orbit_self {act : G → X → X} (h : IsAction act) (x : X) : x ∈ orbit act x :=
+  ⟨Monoid.one, h.left x⟩
+
+/-- **Orbits are equal or disjoint**: `y ∈ orbit x` ⇒ the orbits agree. -/
+theorem orbit_eq_of_mem {act : G → X → X} (h : IsAction act) {x y : X}
+    (hy : y ∈ orbit act x) : orbit act y = orbit act x := by
+  obtain ⟨g, hg⟩ := (hy : ∃ g, act g x = y)
+  apply funext
+  intro z
+  apply propext
+  constructor
+  · intro hz
+    obtain ⟨a, ha⟩ := (hz : ∃ a, act a y = z)
+    exact ⟨a * g, by rw [h.right, hg]; exact ha⟩
+  · intro hz
+    obtain ⟨a, ha⟩ := (hz : ∃ a, act a x = z)
+    exact ⟨a * inv g, by rw [h.right, ← hg, act_inv_apply h]; exact ha⟩
+
+/-- **Stabilizers are subgroups.** -/
+theorem stabilizer_isSubgroup {act : G → X → X} (h : IsAction act) (x : X) :
+    IsSubgroup (stabilizer act x) := by
+  refine ⟨h.left x, ?_, ?_⟩
+  · intro a b ha hb
+    have ha' : act a x = x := ha
+    have hb' : act b x = x := hb
+    show act (a * b) x = x
+    rw [h.right, hb', ha']
+  · intro a ha
+    have ha' : act a x = x := ha
+    show act (inv a) x = x
+    rw [← ha', act_inv_apply h, ha']
+
+/-- The identity fixes every point. -/
+theorem mem_fixed_one {act : G → X → X} (h : IsAction act) (x : X) :
+    x ∈ fixed act Monoid.one := h.left x
+
+/-! ## Counting: `card` and `sumOver` -/
+
+section Sums
+
+variable {α β : Type}
+
+/-- `l` enumerates the whole type: no duplicates, every element. -/
+abbrev IsEnumOf (l : List α) : Prop := ListPerm.Nodup l ∧ ∀ x, x ∈ l
+
+/-- The sum of `f` along `l`. -/
+def sumOver : List α → (α → Nat) → Nat
+  | [], _ => 0
+  | a :: l, f => f a + sumOver l f
+
+theorem sumOver_nil (f : α → Nat) : sumOver [] f = 0 unfolding sumOver := rfl
+
+theorem sumOver_cons (a : α) (l : List α) (f : α → Nat) :
+    sumOver (a :: l) f = f a + sumOver l f unfolding sumOver := rfl
+
+/-- The indicator `x ↦ if P x then c else 0`. -/
+noncomputable def indic (P : Set α) (c : Nat) (x : α) : Nat := if P x then c else 0
+
+theorem indic_pos {P : Set α} {c : Nat} {x : α} (h : P x) : indic P c x = c
+    unfolding indic := if_pos h
+
+theorem indic_neg {P : Set α} {c : Nat} {x : α} (h : ¬P x) : indic P c x = 0
+    unfolding indic := if_neg h
+
+theorem sumOver_congr {f g : α → Nat} (h : ∀ x, f x = g x) : (l : List α) →
+    sumOver l f = sumOver l g
+  | [] => by rw [sumOver_nil, sumOver_nil]
+  | a :: l => by rw [sumOver_cons, sumOver_cons, h a, sumOver_congr h l]
+
+theorem sumOver_add (f g : α → Nat) : (l : List α) →
+    sumOver l (fun x => f x + g x) = sumOver l f + sumOver l g
+  | [] => by rw [sumOver_nil, sumOver_nil, sumOver_nil]
+  | a :: l => by
+    rw [sumOver_cons, sumOver_cons, sumOver_cons, sumOver_add f g l]
+    omega
+
+theorem sumOver_eq_zero {f : α → Nat} : (l : List α) → (∀ x, x ∈ l → f x = 0) → sumOver l f = 0
+  | [], _ => sumOver_nil f
+  | a :: l, h => by
+    rw [sumOver_cons, h a (List.mem_cons_self a l),
+      sumOver_eq_zero l (fun x hx => h x (List.mem_cons_of_mem a hx))]
+
+/-- **Swapping a double sum.** -/
+theorem sumOver_swap (m : List β) (f : α → β → Nat) : (l : List α) →
+    sumOver l (fun a => sumOver m (f a)) = sumOver m (fun b => sumOver l (fun a => f a b))
+  | [] => by
+    rw [sumOver_nil]
+    apply Eq.symm
+    apply sumOver_eq_zero
+    intro b _
+    exact sumOver_nil _
+  | a :: l => by
+    rw [sumOver_cons, sumOver_swap m f l]
+    have e := sumOver_add (f a) (fun b => sumOver l (fun a => f a b)) m
+    rw [← e]
+    apply sumOver_congr
+    intro b
+    rw [sumOver_cons]
+
+theorem sumOver_const (c : Nat) : (l : List α) → sumOver l (fun _ => c) = l.length * c
+  | [] => by rw [sumOver_nil, ListPerm.length_nil', _root_.Nat.zero_mul]
+  | a :: l => by
+    rw [sumOver_cons, sumOver_const c l, ListPerm.length_cons']
+    ring
+
+/-- A count is a sum of indicators. -/
+theorem card_eq_sumOver (P : Set α) : (l : List α) → card l P = sumOver l (indic P 1)
+  | [] => by rw [card_nil, sumOver_nil]
+  | a :: l => by
+    rw [sumOver_cons, ← card_eq_sumOver P l]
+    by_cases hP : P a
+    · rw [card_cons_pos l hP, indic_pos hP]
+    · rw [card_cons_neg l hP, indic_neg hP, _root_.Nat.zero_add]
+
+/-- The sum of the constant `c` on `P` (and `0` elsewhere) is `|P| · c`. -/
+theorem sumOver_indic (P : Set α) (c : Nat) : (l : List α) → sumOver l (indic P c) = card l P * c
+  | [] => by rw [sumOver_nil, card_nil, _root_.Nat.zero_mul]
+  | a :: l => by
+    rw [sumOver_cons, sumOver_indic P c l]
+    by_cases hP : P a
+    · rw [card_cons_pos l hP, indic_pos hP]
+      ring
+    · rw [card_cons_neg l hP, indic_neg hP, _root_.Nat.zero_add]
+
+theorem indic_swap (Q : α → β → Prop) (a : α) (b : β) :
+    indic (Q a) 1 b = indic (fun a => Q a b) 1 a unfolding indic := rfl
+
+/-- **Double counting**: the pairs `(a, b)` with `Q a b`, counted both ways. -/
+theorem double_count (l : List α) (m : List β) (Q : α → β → Prop) :
+    sumOver l (fun a => card m (Q a)) = sumOver m (fun b => card l (fun a => Q a b)) := by
+  have e1 : sumOver l (fun a => card m (Q a)) = sumOver l (fun a => sumOver m (indic (Q a) 1)) :=
+    sumOver_congr (fun a => card_eq_sumOver (Q a) m) l
+  have e2 : sumOver m (fun b => card l (fun a => Q a b))
+      = sumOver m (fun b => sumOver l (fun a => indic (Q a) 1 b)) := by
+    apply sumOver_congr
+    intro b
+    rw [card_eq_sumOver]
+    apply sumOver_congr
+    intro a
+    exact (indic_swap Q a b).symm
+  rw [e1, e2, sumOver_swap]
+
+/-- An indicator with exactly one hit in a duplicate-free list sums to its constant. -/
+theorem sumOver_unique_indic {P : Set α} {c : Nat} : {l : List α} → ListPerm.Nodup l →
+    (∃ r, r ∈ l ∧ P r ∧ ∀ r', r' ∈ l → P r' → r' = r) → sumOver l (indic P c) = c
+  | [], _, h => by
+    obtain ⟨r, hr, _⟩ := h
+    exact absurd hr (List.not_mem_nil r)
+  | a :: l, hl, h => by
+    obtain ⟨r, hr, hPr, huniq⟩ := h
+    obtain ⟨hal, hl'⟩ := ListPerm.nodup_cons.mp hl
+    rw [sumOver_cons]
+    by_cases hPa : P a
+    · have hra : r = a := (huniq a (List.mem_cons_self a l) hPa).symm
+      rw [indic_pos hPa]
+      have hzero : sumOver l (indic P c) = 0 := by
+        apply sumOver_eq_zero
+        intro x hx
+        apply indic_neg
+        intro hPx
+        have hxa : x = a := (huniq x (List.mem_cons_of_mem a hx) hPx).trans hra
+        apply hal
+        rw [← hxa]
+        exact hx
+      rw [hzero]
+    · rw [indic_neg hPa, _root_.Nat.zero_add]
+      apply sumOver_unique_indic hl'
+      refine ⟨r, ?_, hPr, fun r' hr' hPr' => huniq r' (List.mem_cons_of_mem a hr') hPr'⟩
+      cases List.mem_cons.mp hr with
+      | inl e =>
+        rw [e] at hPr
+        exact absurd hPr hPa
+      | inr e => exact e
+
+/-- A singleton has count `1` in an enumeration. -/
+theorem card_singleton {l : List α} (hl : IsEnumOf l) (a : α) : card l (fun x => a = x) = 1 := by
+  have e : card l (fun x => a = x) = card l (fun x => x = a) := by
+    apply card_congr
+    intro x _
+    exact ⟨fun h => h.symm, fun h => h.symm⟩
+  rw [e, card_eq_count]
+  have c1 := ListPerm.count_le_one_of_nodup a hl.left
+  have c2 := ListPerm.count_pos_of_mem (hl.right a)
+  omega
+
+end Sums
+
+/-! ## Orbit–stabilizer -/
+
+variable {act : G → X → X} {elemsG : List G} {elemsX : List X}
+
+/-- The fibre `{g | act g x = y}` (`y` in the orbit) is a coset of the stabilizer, so it is as
+large as the stabilizer. -/
+theorem fiber_eq_stabilizer (h : IsAction act) (heG : IsEnum elemsG)
+    {x y : X} (hy : y ∈ orbit act x) :
+    card elemsG (fun g => act g x = y) = card elemsG (stabilizer act x) := by
+  obtain ⟨g0, hg0⟩ := (hy : ∃ g, act g x = y)
+  have e : card elemsG (fun g => act g x = y) = card elemsG (coset g0 (stabilizer act x)) := by
+    apply card_congr
+    intro g _
+    constructor
+    · intro hg
+      show act (inv g0 * g) x = x
+      rw [h.right, hg, ← hg0, act_inv_apply h]
+    · intro hg
+      have hg' : act (inv g0 * g) x = x := hg
+      have e : g = g0 * (inv g0 * g) := by
+        rw [← Monoid.mul_assoc, mul_right_inv, Monoid.one_mul]
+      rw [e, h.right, hg', hg0]
+  rw [e, card_coset heG]
+
+/-- **Orbit–stabilizer theorem**: `|orbit x| · |stab x| = |G|`. -/
+theorem orbit_stabilizer (h : IsAction act) (heG : IsEnum elemsG) (heX : IsEnumOf elemsX)
+    (x : X) : card elemsX (orbit act x) * card elemsG (stabilizer act x) = elemsG.length := by
+  have e1 := (sumOver_indic (orbit act x) (card elemsG (stabilizer act x)) elemsX).symm
+  have e2 : sumOver elemsX (indic (orbit act x) (card elemsG (stabilizer act x)))
+      = sumOver elemsX (fun y => card elemsG (fun g => act g x = y)) := by
+    apply sumOver_congr
+    intro y
+    by_cases hy : y ∈ orbit act x
+    · rw [indic_pos hy, fiber_eq_stabilizer h heG hy]
+    · rw [indic_neg hy]
+      apply Eq.symm
+      apply card_eq_zero
+      intro g hg
+      exact hy ⟨g, hg⟩
+  have e3 := (double_count elemsG elemsX (fun g y => act g x = y)).symm
+  have e4 : sumOver elemsG (fun g => card elemsX (fun y => act g x = y)) = sumOver elemsG (fun _ => 1) :=
+    sumOver_congr (fun g => card_singleton heX (act g x)) elemsG
+  rw [e1, e2]
+  refine e3.trans (e4.trans ?_)
+  rw [sumOver_const, _root_.Nat.mul_one]
+
+/-- Points of one orbit have equally large stabilizers. -/
+theorem stabilizer_card_eq_of_mem_orbit (h : IsAction act) (heG : IsEnum elemsG)
+    (heX : IsEnumOf elemsX) {x y : X} (hy : y ∈ orbit act x) :
+    card elemsG (stabilizer act y) = card elemsG (stabilizer act x) := by
+  have hpos : 0 < card elemsX (orbit act x) := card_pos_of_mem (mem_orbit_self h x) (heX.right x)
+  have e1 := orbit_stabilizer h heG heX x
+  have e2 := orbit_stabilizer h heG heX y
+  rw [orbit_eq_of_mem h hy] at e2
+  apply _root_.Nat.eq_of_mul_eq_mul hpos
+  rw [_root_.Nat.mul_comm, e2, _root_.Nat.mul_comm, e1]
+
+/-! ## Burnside's lemma -/
+
+/-- A list of representatives: duplicate-free, each point in the orbit of exactly one entry.
+Its length is the number of orbits. -/
+abbrev IsReps (act : G → X → X) (reps : List X) : Prop :=
+  ListPerm.Nodup reps ∧ ∀ x, ∃ r, r ∈ reps ∧ x ∈ orbit act r ∧
+    ∀ r', r' ∈ reps → x ∈ orbit act r' → r' = r
+
+theorem orbit_mem_symm {act : G → X → X} (h : IsAction act) {x y : X} (hy : y ∈ orbit act x) :
+    x ∈ orbit act y := by
+  rw [orbit_eq_of_mem h hy]
+  exact mem_orbit_self h x
+
+theorem orbit_mem_trans {act : G → X → X} (h : IsAction act) {x y z : X}
+    (h1 : y ∈ orbit act x) (h2 : z ∈ orbit act y) : z ∈ orbit act x := by
+  rw [← orbit_eq_of_mem h h1]
+  exact h2
+
+/-- The invariant of `exists_reps`. -/
+abbrev RepsFor (act : G → X → X) (l reps : List X) : Prop :=
+  ListPerm.Nodup reps ∧ (∀ r r', r ∈ reps → r' ∈ reps → r ∈ orbit act r' → r = r') ∧
+    ∀ x, x ∈ l → ∃ r, r ∈ reps ∧ x ∈ orbit act r ∧ ∀ r', r' ∈ reps → x ∈ orbit act r' → r' = r
+
+theorem exists_repsFor {act : G → X → X} (h : IsAction act) : (l : List X) →
+    ∃ reps, RepsFor act l reps
+  | [] => ⟨[], ListPerm.nodup_nil, fun r _ hr _ => absurd hr (List.not_mem_nil r),
+      fun x hx => absurd hx (List.not_mem_nil x)⟩
+  | a :: l => by
+    obtain ⟨reps, hnd, hpair, hcov⟩ := exists_repsFor h l
+    by_cases hex : ∃ r, r ∈ reps ∧ a ∈ orbit act r
+    · obtain ⟨r, hr, ha⟩ := hex
+      refine ⟨reps, hnd, hpair, ?_⟩
+      intro x hx
+      cases List.mem_cons.mp hx with
+      | inl hxa =>
+        rw [hxa]
+        refine ⟨r, hr, ha, ?_⟩
+        intro r' hr' hr'a
+        exact hpair r' r hr' hr (orbit_mem_trans h ha (orbit_mem_symm h hr'a))
+      | inr hx => exact hcov x hx
+    · refine ⟨a :: reps, ?_, ?_, ?_⟩
+      · apply ListPerm.nodup_cons.mpr
+        refine ⟨?_, hnd⟩
+        intro ha
+        exact hex ⟨a, ha, mem_orbit_self h a⟩
+      · intro r r' hr hr' hrr'
+        cases List.mem_cons.mp hr with
+        | inl hra =>
+          cases List.mem_cons.mp hr' with
+          | inl hr'a => exact hra.trans hr'a.symm
+          | inr hr'm =>
+            rw [hra] at hrr'
+            exact absurd ⟨r', hr'm, hrr'⟩ hex
+        | inr hrm =>
+          cases List.mem_cons.mp hr' with
+          | inl hr'a =>
+            rw [hr'a] at hrr'
+            exact absurd ⟨r, hrm, orbit_mem_symm h hrr'⟩ hex
+          | inr hr'm => exact hpair r r' hrm hr'm hrr'
+      · intro x hx
+        cases List.mem_cons.mp hx with
+        | inl hxa =>
+          refine ⟨a, List.mem_cons_self a reps, ?_, ?_⟩
+          · rw [hxa]
+            exact mem_orbit_self h a
+          · intro r' hr' hr'x
+            cases List.mem_cons.mp hr' with
+            | inl hr'a => exact hr'a
+            | inr hr'm =>
+              rw [hxa] at hr'x
+              exact absurd ⟨r', hr'm, hr'x⟩ hex
+        | inr hxl =>
+          obtain ⟨r, hr, hxr, huniq⟩ := hcov x hxl
+          refine ⟨r, List.mem_cons_of_mem a hr, hxr, ?_⟩
+          intro r' hr' hr'x
+          cases List.mem_cons.mp hr' with
+          | inl hr'a =>
+            rw [hr'a] at hr'x
+            exact absurd ⟨r, hr, orbit_mem_trans h hxr (orbit_mem_symm h hr'x)⟩ hex
+          | inr hr'm => exact huniq r' hr'm hr'x
+
+/-- **Representatives exist** (induction on the enumeration: a point outside the orbits so far
+becomes a new representative). -/
+theorem exists_reps (h : IsAction act) (heX : IsEnumOf elemsX) : ∃ reps, IsReps act reps := by
+  obtain ⟨reps, hnd, _, hcov⟩ := exists_repsFor h elemsX
+  exact ⟨reps, hnd, fun x => hcov x (heX.right x)⟩
+
+/-- `x ↦ if P x then f x else 0`. -/
+noncomputable def indicF {α : Type} (P : Set α) (f : α → Nat) (x : α) : Nat := if P x then f x else 0
+
+theorem indicF_pos {α : Type} {P : Set α} {f : α → Nat} {x : α} (h : P x) : indicF P f x = f x
+    unfolding indicF := if_pos h
+
+theorem indicF_neg {α : Type} {P : Set α} {f : α → Nat} {x : α} (h : ¬P x) : indicF P f x = 0
+    unfolding indicF := if_neg h
+
+theorem indicF_swap (f : X → Nat) (r x : X) :
+    indicF (orbit act r) f x = indic (fun r => x ∈ orbit act r) (f x) r
+    unfolding indicF indic := rfl
+
+/-- **Burnside's lemma**: `|G| · #orbits = Σ_g |Fix(g)|` (multiplied out; the number of orbits
+is the length of a list of representatives). -/
+theorem burnside (h : IsAction act) (heG : IsEnum elemsG) (heX : IsEnumOf elemsX)
+    {reps : List X} (hreps : IsReps act reps) :
+    elemsG.length * reps.length = sumOver elemsG (fun g => card elemsX (fixed act g)) := by
+  have step1 : sumOver elemsG (fun g => card elemsX (fixed act g))
+      = sumOver elemsX (fun x => card elemsG (stabilizer act x)) :=
+    double_count elemsG elemsX (fun g x => act g x = x)
+  have step2 : sumOver elemsX (fun x => card elemsG (stabilizer act x))
+      = sumOver reps (fun r => sumOver elemsX
+          (indicF (orbit act r) (fun x => card elemsG (stabilizer act x)))) := by
+    rw [sumOver_swap]
+    apply sumOver_congr
+    intro x
+    obtain ⟨r, hr, hxr, huniq⟩ := hreps.right x
+    have e : sumOver reps (fun r => indicF (orbit act r) (fun x => card elemsG (stabilizer act x)) x)
+        = sumOver reps (indic (fun r => x ∈ orbit act r) (card elemsG (stabilizer act x))) := by
+      apply sumOver_congr
+      intro r
+      rw [indicF_swap]
+    rw [e, sumOver_unique_indic hreps.left ⟨r, hr, hxr, huniq⟩]
+  have step3 : ∀ r, sumOver elemsX (indicF (orbit act r) (fun x => card elemsG (stabilizer act x)))
+      = elemsG.length := by
+    intro r
+    have e : sumOver elemsX (indicF (orbit act r) (fun x => card elemsG (stabilizer act x)))
+        = sumOver elemsX (indic (orbit act r) (card elemsG (stabilizer act r))) := by
+      apply sumOver_congr
+      intro x
+      by_cases hx : x ∈ orbit act r
+      · rw [indicF_pos hx, indic_pos hx]
+        exact stabilizer_card_eq_of_mem_orbit h heG heX hx
+      · rw [indicF_neg hx, indic_neg hx]
+    rw [e, sumOver_indic, orbit_stabilizer h heG heX r]
+  rw [step1, step2, sumOver_congr step3 reps, sumOver_const, _root_.Nat.mul_comm]
+
+/-- **Burnside's lemma (existence form)**: some `k` (the number of orbits) has
+`|G| · k = Σ_g |Fix(g)|`. -/
+theorem burnside_exists (h : IsAction act) (heG : IsEnum elemsG) (heX : IsEnumOf elemsX) :
+    ∃ k, elemsG.length * k = sumOver elemsG (fun g => card elemsX (fixed act g)) := by
+  obtain ⟨reps, hreps⟩ := exists_reps h heX
+  exact ⟨reps.length, burnside h heG heX hreps⟩
+
+end GroupAction
+
+end Leemath
