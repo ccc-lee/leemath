@@ -1,0 +1,62 @@
+/-! # Leemath.NatBasic
+
+`Nat` facts that lean-minilib takes from Lean core and that Lee's `Std.Arith`/`Std.Gcd` do not
+name. Most are one `omega` or `ring`; they keep ported proofs close to the originals.
+-/
+import Std.Arith
+import Std.Ring
+import Std.Gcd
+
+namespace Nat
+
+theorem sub_zero (n : Nat) : n - 0 = n := by omega
+theorem mul_left_comm (a b c : Nat) : a * (b * c) = b * (a * c) := by ring
+theorem mul_right_comm (a b c : Nat) : a * b * c = a * c * b := by ring
+theorem pow_zero (a : Nat) : a ^ 0 = 1 := Nat.pow_zero_eq a
+theorem pow_succ (a k : Nat) : a ^ (k + 1) = a ^ k * a := Nat.pow_succ_eq a k
+theorem le_total (a b : Nat) : a ≤ b ∨ b ≤ a := by omega
+theorem lt_or_ge (a b : Nat) : a < b ∨ a ≥ b := by omega
+theorem succ_le_of_lt {a b : Nat} (h : a < b) : a + 1 ≤ b := h
+theorem le_of_lt_succ {a b : Nat} (h : a < b + 1) : a ≤ b := by omega
+theorem lt_succ_of_le {a b : Nat} (h : a ≤ b) : a < b + 1 := by omega
+theorem pos_of_ne_zero {n : Nat} (h : n ≠ 0) : 0 < n := by omega
+theorem eq_zero_or_pos (n : Nat) : n = 0 ∨ 0 < n := by omega
+theorem lt_of_lt_of_le {a b c : Nat} (h1 : a < b) (h2 : b ≤ c) : a < c := by omega
+theorem lt_of_le_of_lt {a b c : Nat} (h1 : a ≤ b) (h2 : b < c) : a < c := by omega
+theorem le_of_lt {a b : Nat} (h : a < b) : a ≤ b := by omega
+theorem not_lt_zero (n : Nat) : ¬n < 0 := by omega
+theorem one_pow (n : Nat) : 1 ^ n = 1 := by
+  induction n with
+  | zero => exact Nat.pow_zero 1
+  | succ n ih => rw [Nat.pow_succ, ih]
+theorem pow_add (a m n : Nat) : a ^ (m + n) = a ^ m * a ^ n := by
+  induction n with
+  | zero => rw [Nat.add_zero, Nat.pow_zero, Nat.mul_one]
+  | succ n ih => rw [← Nat.add_assoc, Nat.pow_succ, Nat.pow_succ, ih, Nat.mul_assoc]
+theorem pow_mul (a m n : Nat) : a ^ (m * n) = (a ^ m) ^ n := by
+  induction n with
+  | zero => rw [Nat.mul_zero, Nat.pow_zero, Nat.pow_zero]
+  | succ n ih => rw [Nat.mul_succ, Nat.pow_add, ih, Nat.pow_succ]
+theorem mul_pow (a b n : Nat) : (a * b) ^ n = a ^ n * b ^ n := by
+  induction n with
+  | zero => rw [Nat.pow_zero, Nat.pow_zero, Nat.pow_zero]
+  | succ n ih =>
+    rw [Nat.pow_succ, Nat.pow_succ, Nat.pow_succ, ih]
+    ring
+theorem pow_pos {a : Nat} (h : 0 < a) (n : Nat) : 0 < a ^ n := Nat.pos_pow h n
+theorem pow_le_pow_left {a b : Nat} (h : a ≤ b) (n : Nat) : a ^ n ≤ b ^ n := by
+  induction n with
+  | zero => rw [Nat.pow_zero, Nat.pow_zero]; omega
+  | succ n ih =>
+    rw [Nat.pow_succ, Nat.pow_succ]
+    exact Nat.le_trans (Nat.mul_le_mul_right a ih) (Nat.mul_le_mul_left (b ^ n) h)
+theorem mod_self (n : Nat) : n % n = 0 := by
+  cases n with
+  | zero => rw [Nat.mod_eq_sub]
+  | succ k =>
+    have h := Nat.mul_mod_self 1 (k + 1) (by omega)
+    rw [Nat.mul_one] at h
+    exact h
+theorem mod_two_eq (n : Nat) : n % 2 = 0 ∨ n % 2 = 1 := by omega
+
+end Nat

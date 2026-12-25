@@ -1,0 +1,325 @@
+/-! # Leemath.Binomial
+
+Binomial coefficients and the **binomial theorem** over any commutative ring.
+
+- `choose n k` by Pascal's rule (`0` for `k > n`); `choose_symm`.
+- `nsmul m x = x + ⋯ + x`; `sumRange f n = f 0 + ⋯ + f (n − 1)`.
+- `geom_sum`: `(1 − r)·Σ_{k<n} rᵏ = 1 − rⁿ`.
+- `binomial`: `(a + b)ⁿ = Σ_{k=0}^{n} C(n, k)·aᵏ·bⁿ⁻ᵏ`; `sum_choose`: `Σ C(n, k) = 2ⁿ`.
+- Absorption `(k + 1)·C(n + 1, k + 1) = (n + 1)·C(n, k)` and the first two factorial moments
+  (`sum_nsmul_term`, `sum_nsmul2_term`).
+-/
+import Leemath.Algebra
+
+namespace Leemath
+
+namespace Binomial
+
+open Leemath.Ring Leemath.CommRing
+
+/-! ## Binomial coefficients -/
+
+/-- Pascal's triangle. -/
+def choose : Nat → Nat → Nat
+  | _, 0 => 1
+  | 0, _ + 1 => 0
+  | n + 1, k + 1 => choose n k + choose n (k + 1)
+
+theorem choose_zero_right (n : Nat) : choose n 0 = 1 := by
+  cases n with
+  | zero => rw [choose]
+  | succ n => rw [choose]
+
+theorem choose_zero_succ (k : Nat) : choose 0 (k + 1) = 0 := by rw [choose]
+
+theorem choose_succ_succ (n k : Nat) :
+    choose (n + 1) (k + 1) = choose n k + choose n (k + 1) := by rw [choose]
+
+/-- `C(n, k) = 0` for `k > n`. -/
+theorem choose_eq_zero_of_lt : (n k : Nat) → n < k → choose n k = 0
+  | 0, 0, h => absurd h (by omega)
+  | 0, _ + 1, _ => choose_zero_succ _
+  | _ + 1, 0, h => absurd h (by omega)
+  | n + 1, k + 1, h => by
+    rw [choose_succ_succ, choose_eq_zero_of_lt n k (by omega),
+      choose_eq_zero_of_lt n (k + 1) (by omega)]
+
+theorem choose_self (n : Nat) : choose n n = 1 := by
+  induction n with
+  | zero => exact choose_zero_right 0
+  | succ n ih => rw [choose_succ_succ, ih, choose_eq_zero_of_lt n (n + 1) (by omega)]
+
+/-- **Symmetry** `C(n, k) = C(n, n − k)` for `k ≤ n`. -/
+theorem choose_symm : (n k : Nat) → k ≤ n → choose n k = choose n (n - k)
+  | n, 0, _ => by rw [Nat.sub_zero, choose_zero_right, choose_self]
+  | 0, _ + 1, h => absurd h (by omega)
+  | n + 1, j + 1, h => by
+    have e : n + 1 - (j + 1) = n - j := by omega
+    rw [choose_succ_succ, e]
+    by_cases hlt : j < n
+    · have e2 : n - j = (n - (j + 1)) + 1 := by omega
+      rw [e2, choose_succ_succ, choose_symm n j (by omega), choose_symm n (j + 1) (by omega)]
+      have e3 : n - j = n - (j + 1) + 1 := by omega
+      rw [e3, Nat.add_comm]
+    · have hj : j = n := by omega
+      rw [hj, Nat.sub_self, choose_self, choose_zero_right,
+        choose_eq_zero_of_lt n (n + 1) (by omega)]
+
+variable {R : Type} [CommRing R]
+
+/-! ## `nsmul` -/
+
+/-- `nsmul m x = x + ⋯ + x` (`m` times). -/
+def nsmul : Nat → R → R
+  | 0, _ => 0
+  | m + 1, x => nsmul m x + x
+
+theorem nsmul_zero (x : R) : nsmul 0 x = 0 unfolding nsmul := rfl
+
+theorem nsmul_succ (m : Nat) (x : R) : nsmul (m + 1) x = nsmul m x + x unfolding nsmul := rfl
+
+theorem nsmul_one (x : R) : nsmul 1 x = x := by
+  rw [nsmul_succ, nsmul_zero, zero_add]
+
+theorem nsmul_add (m n : Nat) (x : R) : nsmul (m + n) x = nsmul m x + nsmul n x := by
+  induction n with
+  | zero => rw [Nat.add_zero, nsmul_zero, add_zero]
+  | succ n ih => rw [← Nat.add_assoc, nsmul_succ, nsmul_succ, ih, Ring.add_assoc]
+
+theorem mul_nsmul (c : R) (m : Nat) (x : R) : c * nsmul m x = nsmul m (c * x) := by
+  induction m with
+  | zero => rw [nsmul_zero, nsmul_zero, mul_zero]
+  | succ m ih => rw [nsmul_succ, nsmul_succ, left_distrib, ih]
+
+/-! ## Finite sums -/
+
+/-- `sumRange f n = f 0 + f 1 + ⋯ + f (n − 1)`. -/
+def sumRange (f : Nat → R) : Nat → R
+  | 0 => 0
+  | n + 1 => sumRange f n + f n
+
+theorem sumRange_zero (f : Nat → R) : sumRange f 0 = 0 unfolding sumRange := rfl
+
+theorem sumRange_succ (f : Nat → R) (n : Nat) : sumRange f (n + 1) = sumRange f n + f n
+    unfolding sumRange := rfl
+
+/-- Splitting off the first term. -/
+theorem sumRange_shift (f : Nat → R) (n : Nat) :
+    sumRange f (n + 1) = f 0 + sumRange (fun k => f (k + 1)) n := by
+  induction n with
+  | zero => rw [sumRange_succ, sumRange_zero, sumRange_zero, zero_add, add_zero]
+  | succ n ih => rw [sumRange_succ, ih, sumRange_succ, Ring.add_assoc]
+
+theorem sumRange_add (f g : Nat → R) (n : Nat) :
+    sumRange (fun k => f k + g k) n = sumRange f n + sumRange g n := by
+  induction n with
+  | zero => rw [sumRange_zero, sumRange_zero, sumRange_zero, add_zero]
+  | succ n ih =>
+    rw [sumRange_succ, sumRange_succ, sumRange_succ, ih]
+    ring
+
+theorem mul_sumRange (c : R) (f : Nat → R) (n : Nat) :
+    c * sumRange f n = sumRange (fun k => c * f k) n := by
+  induction n with
+  | zero => rw [sumRange_zero, sumRange_zero, mul_zero]
+  | succ n ih => rw [sumRange_succ, sumRange_succ, left_distrib, ih]
+
+theorem sumRange_congr {f g : Nat → R} {n : Nat} (h : ∀ k, k < n → f k = g k) :
+    sumRange f n = sumRange g n := by
+  induction n with
+  | zero => rw [sumRange_zero, sumRange_zero]
+  | succ n ih =>
+    rw [sumRange_succ, sumRange_succ, ih (fun k hk => h k (by omega)), h n (by omega)]
+
+theorem one_eq_one : (One.one : R) = 1 := rfl
+
+/-- **Geometric sum** (no division): `(1 − r)·Σ_{k<n} rᵏ = 1 − rⁿ`. -/
+theorem geom_sum (r : R) (n : Nat) :
+    (1 - r) * sumRange (fun k => npow r k) n = 1 - npow r n := by
+  induction n with
+  | zero => rw [sumRange_zero, mul_zero, npow_zero, one_eq_one, sub_self]
+  | succ n ih =>
+    rw [sumRange_succ, left_distrib, ih, npow_succ]
+    rw [← intCast_one]
+    ring
+
+/-! ## The binomial theorem -/
+
+theorem mul_npow (x : R) (n : Nat) : x * npow x n = npow x (n + 1) := by
+  rw [npow_succ, CommRing.mul_comm]
+
+theorem npow_zero' (x : R) : npow x 0 = 1 := npow_zero x
+
+/-- The `k`-th term `C(n, k)·aᵏ·bⁿ⁻ᵏ`. -/
+def term (a b : R) (n k : Nat) : R := nsmul (choose n k) (npow a k * npow b (n - k))
+
+theorem term_eq (a b : R) (n k : Nat) :
+    term a b n k = nsmul (choose n k) (npow a k * npow b (n - k)) unfolding term := rfl
+
+/-- `a·T(n,k)`, `b·T(n,k+1)` both of the form `C·aᵏ⁺¹bⁿ⁻ᵏ`. -/
+def termX (a b : R) (n k : Nat) : R := nsmul (choose n k) (npow a (k + 1) * npow b (n - k))
+def termY (a b : R) (n k : Nat) : R := nsmul (choose n (k + 1)) (npow a (k + 1) * npow b (n - k))
+
+theorem termX_eq (a b : R) (n k : Nat) :
+    termX a b n k = nsmul (choose n k) (npow a (k + 1) * npow b (n - k)) unfolding termX := rfl
+theorem termY_eq (a b : R) (n k : Nat) :
+    termY a b n k = nsmul (choose n (k + 1)) (npow a (k + 1) * npow b (n - k))
+    unfolding termY := rfl
+
+/-- **The binomial theorem**: `(a + b)ⁿ = Σ_{k=0}^{n} C(n, k)·aᵏ·bⁿ⁻ᵏ`. -/
+theorem binomial (a b : R) (n : Nat) : npow (a + b) n = sumRange (term a b n) (n + 1) := by
+  induction n with
+  | zero =>
+    rw [sumRange_succ, sumRange_zero, zero_add, term_eq, choose_zero_right, nsmul_one, npow_zero,
+      npow_zero, Nat.sub_self, npow_zero, one_eq_one, Ring.mul_one]
+  | succ n ih =>
+    have hL : npow (a + b) (n + 1) = a * npow (a + b) n + b * npow (a + b) n := by
+      rw [npow_succ, CommRing.mul_comm, right_distrib]
+    have hX : ∀ k, a * term a b n k = termX a b n k := fun k => by
+      rw [termX_eq, term_eq, mul_nsmul, ← Ring.mul_assoc, mul_npow]
+    have hY : ∀ k, k < n + 1 → b * term a b n (k + 1) = termY a b n k :=
+      fun k hk => by
+        rw [termY_eq, term_eq]
+        by_cases hlt : k < n
+        · rw [mul_nsmul]
+          have e : n - k = n - (k + 1) + 1 := by omega
+          rw [e, ← mul_npow b (n - (k + 1)), ← Ring.mul_assoc, CommRing.mul_comm b (npow a (k + 1)),
+            Ring.mul_assoc]
+        · have hk' : k = n := by omega
+          rw [hk', choose_eq_zero_of_lt n (n + 1) (by omega), nsmul_zero, nsmul_zero, mul_zero]
+    have hb0 : b * term a b n 0 = npow b (n + 1) := by
+      rw [term_eq, choose_zero_right, nsmul_one, Nat.sub_zero, npow_zero, one_eq_one, one_mul,
+        mul_npow]
+    have ht0 : term a b (n + 1) 0 = npow b (n + 1) := by
+      rw [term_eq, choose_zero_right, nsmul_one, Nat.sub_zero, npow_zero, one_eq_one, one_mul]
+    have htk : ∀ k, term a b (n + 1) (k + 1) = termX a b n k + termY a b n k := fun k => by
+      rw [termX_eq, termY_eq, term_eq, choose_succ_succ, nsmul_add]
+      have e : n + 1 - (k + 1) = n - k := by omega
+      rw [e]
+    have hYn : sumRange (termY a b n) (n + 1) = sumRange (termY a b n) n := by
+      rw [sumRange_succ, termY_eq, choose_eq_zero_of_lt n (n + 1) (by omega), nsmul_zero, add_zero]
+    have hA : a * sumRange (term a b n) (n + 1) = sumRange (termX a b n) (n + 1) := by
+      rw [mul_sumRange]
+      exact sumRange_congr (fun k _ => hX k)
+    have hB : b * sumRange (term a b n) (n + 1) = npow b (n + 1) + sumRange (termY a b n) n := by
+      have hc : sumRange (fun k => b * term a b n (k + 1)) n = sumRange (termY a b n) n :=
+        sumRange_congr (fun k hk => hY k (by omega))
+      rw [sumRange_shift, left_distrib, mul_sumRange, hb0, hc]
+    have hR : sumRange (term a b (n + 1)) (n + 1 + 1)
+        = npow b (n + 1) + (sumRange (termX a b n) (n + 1) + sumRange (termY a b n) (n + 1)) := by
+      have hc : sumRange (fun k => term a b (n + 1) (k + 1)) (n + 1)
+          = sumRange (fun k => termX a b n k + termY a b n k) (n + 1) :=
+        sumRange_congr (fun k _ => htk k)
+      rw [sumRange_shift, ht0, hc, sumRange_add]
+    rw [hL, ih, hA, hB, hR, hYn]
+    ring
+
+theorem one_npow (n : Nat) : npow (1 : R) n = 1 := by
+  induction n with
+  | zero => exact npow_zero _
+  | succ n ih => rw [npow_succ, ih, Ring.mul_one]
+
+/-- **Sum of binomial coefficients**: `Σ_{k=0}^{n} C(n, k) = 2ⁿ` (`2 = 1 + 1`). -/
+theorem sum_choose (n : Nat) :
+    sumRange (fun k => nsmul (choose n k) (1 : R)) (n + 1) = npow (1 + 1 : R) n := by
+  rw [binomial]
+  apply sumRange_congr
+  intro k _
+  rw [term_eq, one_npow, one_npow, Ring.mul_one]
+
+/-! ## Absorption and means -/
+
+/-- **Absorption**: `(k + 1)·C(n + 1, k + 1) = (n + 1)·C(n, k)`. -/
+theorem succ_mul_choose : (n k : Nat) → (k + 1) * choose (n + 1) (k + 1) = (n + 1) * choose n k
+  | 0, 0 => by rw [choose_succ_succ, choose_zero_right, choose_zero_succ]
+  | 0, k + 1 => by
+    rw [choose_eq_zero_of_lt 1 (k + 2) (by omega), choose_eq_zero_of_lt 0 (k + 1) (by omega),
+      Nat.mul_zero, Nat.mul_zero]
+  | n + 1, 0 => by
+    rw [choose_succ_succ, choose_zero_right]
+    have h := succ_mul_choose n 0
+    rw [choose_zero_right] at h
+    show (0 + 1) * (1 + choose (n + 1) (0 + 1)) = (n + 1 + 1) * 1
+    rw [Nat.zero_add, Nat.one_mul, Nat.mul_one] at *
+    omega
+  | n + 1, k + 1 => by
+    have h1 := succ_mul_choose n k
+    have h2 := succ_mul_choose n (k + 1)
+    have hP := choose_succ_succ n k
+    show (k + 1 + 1) * choose (n + 1 + 1) (k + 1 + 1) = (n + 1 + 1) * choose (n + 1) (k + 1)
+    rw [choose_succ_succ (n + 1) (k + 1)]
+    have e1 : (k + 1 + 1) * (choose (n + 1) (k + 1) + choose (n + 1) (k + 1 + 1))
+        = (k + 1) * choose (n + 1) (k + 1) + choose (n + 1) (k + 1)
+          + (k + 1 + 1) * choose (n + 1) (k + 1 + 1) := by ring
+    have e3 : (n + 1 + 1) * choose (n + 1) (k + 1)
+        = (n + 1) * choose n k + (n + 1) * choose n (k + 1) + choose (n + 1) (k + 1) := by
+      rw [hP]
+      ring
+    rw [e1, e3, h1, h2]
+    omega
+
+theorem nsmul_eq_mul (m : Nat) (x : R) : nsmul m x = nsmul m 1 * x := by
+  induction m with
+  | zero => rw [nsmul_zero, nsmul_zero, zero_mul]
+  | succ m ih => rw [nsmul_succ, nsmul_succ, ih, right_distrib, one_mul]
+
+theorem nsmul_mul (a b : Nat) (x : R) : nsmul (a * b) x = nsmul a (nsmul b x) := by
+  induction a with
+  | zero => rw [Nat.zero_mul, nsmul_zero, nsmul_zero]
+  | succ a ih => rw [Nat.succ_mul, nsmul_add, ih, nsmul_succ]
+
+/-- **The mean identity**: `Σ k·C(n+1, k)·aᵏ·bⁿ⁺¹⁻ᵏ = (n+1)·a·(a + b)ⁿ`. -/
+theorem sum_nsmul_term (a b : R) (n : Nat) :
+    sumRange (fun k => nsmul k (term a b (n + 1) k)) (n + 2)
+      = nsmul (n + 1) (a * npow (a + b) n) := by
+  rw [sumRange_shift, nsmul_zero, zero_add, binomial, nsmul_eq_mul, mul_sumRange,
+    mul_sumRange]
+  apply sumRange_congr
+  intro j _
+  show nsmul (j + 1) (term a b (n + 1) (j + 1)) = nsmul (n + 1) 1 * (a * term a b n j)
+  rw [term_eq, term_eq, ← nsmul_mul, succ_mul_choose, nsmul_mul, nsmul_eq_mul (n + 1)]
+  have e : n + 1 - (j + 1) = n - j := by omega
+  rw [e, ← mul_npow, Ring.mul_assoc, ← mul_nsmul, ← mul_nsmul]
+
+theorem succ_succ_mul_choose (n k : Nat) :
+    (k + 2) * (k + 1) * choose (n + 2) (k + 2) = (n + 2) * (n + 1) * choose n k := by
+  have h1 := succ_mul_choose (n + 1) (k + 1)
+  have h2 := succ_mul_choose n k
+  have e : (k + 2) * (k + 1) * choose (n + 2) (k + 2)
+      = (k + 1) * ((k + 1 + 1) * choose (n + 1 + 1) (k + 1 + 1)) := by ring
+  rw [e, h1]
+  have e2 : (k + 1) * ((n + 1 + 1) * choose (n + 1) (k + 1))
+      = (n + 2) * ((k + 1) * choose (n + 1) (k + 1)) := by ring
+  rw [e2, h2]
+  ring
+
+/-- **Second factorial moment**: `Σ k(k − 1)·C(n+2, k)·aᵏ·bⁿ⁺²⁻ᵏ = (n+2)(n+1)·a²·(a + b)ⁿ`. -/
+theorem sum_nsmul2_term (a b : R) (n : Nat) :
+    sumRange (fun k => nsmul (k * (k - 1)) (term a b (n + 2) k)) (n + 3)
+      = nsmul ((n + 2) * (n + 1)) (a * a * npow (a + b) n) := by
+  rw [sumRange_shift, sumRange_shift]
+  show nsmul (0 * (0 - 1)) (term a b (n + 2) 0)
+      + (nsmul ((0 + 1) * (0 + 1 - 1)) (term a b (n + 2) (0 + 1))
+        + sumRange (fun k => nsmul ((k + 1 + 1) * (k + 1 + 1 - 1)) (term a b (n + 2) (k + 1 + 1)))
+          (n + 1)) = _
+  have z1 : 0 * (0 - 1) = 0 := by decide
+  have z2 : (0 + 1) * (0 + 1 - 1) = 0 := by decide
+  rw [z1, z2, nsmul_zero, nsmul_zero, zero_add, zero_add, binomial, nsmul_eq_mul, mul_sumRange,
+    mul_sumRange]
+  apply sumRange_congr
+  intro j _
+  show nsmul ((j + 1 + 1) * (j + 1 + 1 - 1)) (term a b (n + 2) (j + 1 + 1))
+    = nsmul ((n + 2) * (n + 1)) 1 * (a * a * term a b n j)
+  have e1 : (j + 1 + 1) * (j + 1 + 1 - 1) = (j + 2) * (j + 1) := by
+    have : j + 1 + 1 - 1 = j + 1 := by omega
+    rw [this]
+  rw [e1, term_eq, term_eq, ← nsmul_mul]
+  have e2 : j + 1 + 1 = j + 2 := rfl
+  rw [e2, succ_succ_mul_choose, nsmul_mul, nsmul_eq_mul ((n + 2) * (n + 1))]
+  have e3 : n + 2 - (j + 2) = n - j := by omega
+  rw [e3, ← mul_npow, ← mul_npow, Ring.mul_assoc, Ring.mul_assoc, ← mul_nsmul, ← mul_nsmul,
+    Ring.mul_assoc]
+
+end Binomial
+
+end Leemath

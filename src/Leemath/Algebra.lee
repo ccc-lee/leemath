@@ -8,6 +8,7 @@ Every `Leemath.CommRing` is also a `CommRing` of `Std.CommRing` (`CommRing.toStd
 -/
 import Leemath.Logic
 import Std.CommRing
+import Leemath.NatBasic
 
 namespace Leemath
 
