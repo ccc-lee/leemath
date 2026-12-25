@@ -1,0 +1,519 @@
+/-! # Leemath.QuotRing
+
+**Quotient rings, the first isomorphism theorem for rings, the Chinese remainder theorem
+(ring form).** Depends on `RingHom`, `NumberTheory` (Bézout for the integer CRT) and
+`QuotGroup`'s pattern.
+
+- The coset relation of an ideal `I`: `a ~ b ⇔ a − b ∈ I`; **the quotient ring** `QR I hI`
+  (`A/I`), built on Lee's `Quot`, with `+`, `*`, `−` well defined by the ideal properties.
+- Leemath's `Ring` demands `0 ≠ 1`, so the `CommRing` instance of `QR I hI` needs a proper ideal
+  (`IsProper I`, i.e. `1 ∉ I`); the operations and the projection equations (`proj_add`,
+  `proj_mul`, `proj_one`) do not.
+- The projection `proj : A → A/I` is a surjective ring homomorphism with `ker proj = I`.
+- **First isomorphism theorem** (`first_iso`): `induced hf [a] = f a` is a well-defined
+  **injective** ring homomorphism `A/ker f → B` whose image is `range f`.
+- **Chinese remainder theorem (rings)** (`crt_ring`): for comaximal `I`, `J`
+  (`∃ e ∈ I, f ∈ J, e + f = 1`) the diagonal map `A/(I ∩ J) → A/I × A/J` is a bijective ring
+  homomorphism. Integer case `crt_int`: `gcd(m, n) = 1` ⇒ `ℤ/((m) ∩ (n)) ≅ ℤ/(m) × ℤ/(n)`.
+-/
+import Leemath.RingHom
+import Leemath.NumberTheory2
+import Std.Classical
+
+namespace Leemath
+
+namespace RingHom
+
+open Leemath.Ring Leemath.CommRing Leemath.Set
+
+variable {A B : Type} [CommRing A] [Ring B]
+
+/-- Ideals are closed under subtraction. -/
+theorem ideal_sub {I : Set A} (hI : IsIdeal I) {a b : A} (ha : a ∈ I) (hb : b ∈ I) :
+    a - b ∈ I := by
+  have h := hI.right.left a (-b) ha (ideal_neg hI hb)
+  rw [sub_eq_add_neg]
+  exact h
+
+/-- A proper ideal (`1 ∉ I`), as a class so the quotient's `CommRing` instance is found. -/
+class IsProper {A : Type} [CommRing A] (I : Set A) : Prop where
+  one_not_mem : ¬(1 : A) ∈ I
+
+/-! ## The coset relation and the quotient ring -/
+
+/-- The coset relation `a ~ b ⇔ a − b ∈ I`. -/
+abbrev cosetRel (I : Set A) (a b : A) : Prop := a - b ∈ I
+
+variable {I J : Set A}
+
+theorem coset_symm (hI : IsIdeal I) {a b : A} (h : cosetRel I a b) : cosetRel I b a := by
+  have h' := ideal_neg hI h
+  have e : -(a - b) = b - a := by ring
+  rw [e] at h'
+  exact h'
+
+theorem coset_trans (hI : IsIdeal I) {a b c : A} (h1 : cosetRel I a b) (h2 : cosetRel I b c) :
+    cosetRel I a c := by
+  have h' := hI.right.left _ _ h1 h2
+  rw [sub_add_sub_cancel] at h'
+  exact h'
+
+/-- `+` is well defined. -/
+theorem add_wd (hI : IsIdeal I) {a a' b b' : A}
+    (ha : a - a' ∈ I) (hb : b - b' ∈ I) : (a + b) - (a' + b') ∈ I := by
+  have h := hI.right.left _ _ ha hb
+  have heq : (a - a') + (b - b') = (a + b) - (a' + b') := by ring
+  rw [heq] at h
+  exact h
+
+/-- `*` is well defined: `ab − a'b' = a(b − b') + (a − a')b'`, both absorbed by the ideal. -/
+theorem mul_wd (hI : IsIdeal I) {a a' b b' : A}
+    (ha : a - a' ∈ I) (hb : b - b' ∈ I) : a * b - a' * b' ∈ I := by
+  have h := hI.right.left _ _ (hI.right.right a _ hb) (hI.right.right b' _ ha)
+  have heq : a * (b - b') + b' * (a - a') = a * b - a' * b' := by ring
+  rw [heq] at h
+  exact h
+
+/-- `−` is well defined. -/
+theorem neg_wd (hI : IsIdeal I) {a a' : A} (ha : a - a' ∈ I) : -a - -a' ∈ I := by
+  have h' := ideal_neg hI ha
+  have e : -(a - a') = -a - -a' := by ring
+  rw [e] at h'
+  exact h'
+
+/-- **The quotient ring** `A/I` (cosets, a `Quot`); its ring structure is `qrCommRing`. -/
+def QR (I : Set A) (_hI : IsIdeal I) : Type := Quot (cosetRel I)
+
+/-- The projection `π : A → A/I`, `π a = [a]`. -/
+def proj (hI : IsIdeal I) (a : A) : QR I hI unfolding QR := Quot.mk (cosetRel I) a
+
+theorem QR.ind (hI : IsIdeal I) {β : QR I hI → Prop} (h : ∀ a, β (proj hI a)) (x : QR I hI) :
+    β x unfolding QR proj :=
+  Quot.ind h x
+
+theorem proj_sound (hI : IsIdeal I) {a b : A} (h : cosetRel I a b) : proj hI a = proj hI b
+    unfolding QR proj :=
+  Quot.sound h
+
+/-- Lift a function constant on cosets. -/
+def QR.lift (hI : IsIdeal I) {β : Sort u} (f : A → β) (h : ∀ a b, cosetRel I a b → f a = f b) :
+    QR I hI → β unfolding QR :=
+  Quot.lift f h
+
+theorem QR.lift_proj (hI : IsIdeal I) {β : Sort u} (f : A → β)
+    (h : ∀ a b, cosetRel I a b → f a = f b) (a : A) : QR.lift hI f h (proj hI a) = f a
+    unfolding QR.lift proj QR :=
+  rfl
+
+theorem coset_refl (hI : IsIdeal I) (a : A) : cosetRel I a a := by
+  show a - a ∈ I
+  rw [sub_self]
+  exact hI.left
+
+/-- A binary operation respecting the coset relation. -/
+abbrev Respects (I : Set A) (f : A → A → A) : Prop :=
+  ∀ a a' b b', cosetRel I a a' → cosetRel I b b' → cosetRel I (f a b) (f a' b')
+
+/-- `y ↦ [f a y]`. -/
+def liftRight (hI : IsIdeal I) (f : A → A → A) (h : Respects I f) (a : A) : QR I hI → QR I hI :=
+  QR.lift hI (fun b => proj hI (f a b)) (fun b b' hb => proj_sound hI (h a a b b' (coset_refl hI a) hb))
+
+theorem liftRight_proj (hI : IsIdeal I) (f : A → A → A) (h : Respects I f) (a b : A) :
+    liftRight hI f h a (proj hI b) = proj hI (f a b) unfolding liftRight :=
+  QR.lift_proj hI _ _ b
+
+theorem liftRight_wd (hI : IsIdeal I) (f : A → A → A) (h : Respects I f) {a a' : A}
+    (ha : cosetRel I a a') (y : QR I hI) : liftRight hI f h a y = liftRight hI f h a' y := by
+  apply QR.ind hI (β := fun y => liftRight hI f h a y = liftRight hI f h a' y)
+  intro b
+  rw [liftRight_proj, liftRight_proj]
+  exact proj_sound hI (h a a' b b ha (coset_refl hI b))
+
+/-- Two-argument lifting. -/
+def QR.lift₂ (hI : IsIdeal I) (f : A → A → A) (h : Respects I f) (x y : QR I hI) : QR I hI :=
+  QR.lift hI (fun a => liftRight hI f h a y) (fun _ _ ha => liftRight_wd hI f h ha y) x
+
+theorem QR.lift₂_proj (hI : IsIdeal I) (f : A → A → A) (h : Respects I f) (a b : A) :
+    QR.lift₂ hI f h (proj hI a) (proj hI b) = proj hI (f a b) unfolding QR.lift₂ :=
+  (QR.lift_proj hI _ _ a).trans (liftRight_proj hI f h a b)
+
+instance qrAdd (hI : IsIdeal I) : Add (QR I hI) :=
+  ⟨QR.lift₂ hI (fun a b => a + b) (fun _ _ _ _ ha hb => add_wd hI ha hb)⟩
+
+instance qrMul (hI : IsIdeal I) : Mul (QR I hI) :=
+  ⟨QR.lift₂ hI (fun a b => a * b) (fun _ _ _ _ ha hb => mul_wd hI ha hb)⟩
+
+instance qrZero (hI : IsIdeal I) : Zero (QR I hI) := ⟨proj hI 0⟩
+
+instance qrOne (hI : IsIdeal I) : One (QR I hI) := ⟨proj hI 1⟩
+
+instance qrNeg (hI : IsIdeal I) : Neg (QR I hI) :=
+  ⟨QR.lift hI (fun a => proj hI (-a)) (fun _ _ ha => proj_sound hI (neg_wd hI ha))⟩
+
+theorem proj_add (hI : IsIdeal I) (a b : A) : proj hI (a + b) = proj hI a + proj hI b :=
+  (QR.lift₂_proj hI (fun a b => a + b) (fun _ _ _ _ ha hb => add_wd hI ha hb) a b).symm
+
+theorem proj_mul (hI : IsIdeal I) (a b : A) : proj hI (a * b) = proj hI a * proj hI b :=
+  (QR.lift₂_proj hI (fun a b => a * b) (fun _ _ _ _ ha hb => mul_wd hI ha hb) a b).symm
+
+theorem proj_one (hI : IsIdeal I) : proj hI 1 = 1 := rfl
+
+theorem proj_zero (hI : IsIdeal I) : proj hI 0 = 0 := rfl
+
+theorem proj_neg (hI : IsIdeal I) (a : A) : proj hI (-a) = -proj hI a :=
+  (QR.lift_proj hI (fun a => proj hI (-a)) (fun _ _ ha => proj_sound hI (neg_wd hI ha)) a).symm
+
+/-- Equal projections ⇔ `a − b ∈ I`. -/
+theorem proj_eq_iff (hI : IsIdeal I) (a b : A) : proj hI a = proj hI b ↔ a - b ∈ I := by
+  constructor
+  · intro h
+    have hc := congrArg (QR.lift hI (fun x => cosetRel I a x) (fun x y hxy =>
+      propext ⟨fun hx => coset_trans hI hx hxy, fun hy => coset_trans hI hy (coset_symm hI hxy)⟩)) h
+    rw [QR.lift_proj, QR.lift_proj] at hc
+    have r : cosetRel I a a := by
+      show a - a ∈ I
+      rw [sub_self]
+      exact hI.left
+    rw [hc] at r
+    exact r
+  · intro h
+    exact proj_sound hI h
+
+/-! ### The ring laws -/
+
+theorem qr_add_assoc (hI : IsIdeal I) (x y z : QR I hI) : x + y + z = x + (y + z) := by
+  apply QR.ind hI (β := fun x => x + y + z = x + (y + z))
+  intro a
+  apply QR.ind hI (β := fun y => proj hI a + y + z = proj hI a + (y + z))
+  intro b
+  apply QR.ind hI (β := fun z => proj hI a + proj hI b + z = proj hI a + (proj hI b + z))
+  intro c
+  rw [← proj_add, ← proj_add, ← proj_add, ← proj_add, Ring.add_assoc]
+
+theorem qr_add_comm (hI : IsIdeal I) (x y : QR I hI) : x + y = y + x := by
+  apply QR.ind hI (β := fun x => x + y = y + x)
+  intro a
+  apply QR.ind hI (β := fun y => proj hI a + y = y + proj hI a)
+  intro b
+  rw [← proj_add, ← proj_add, Ring.add_comm]
+
+theorem qr_add_zero (hI : IsIdeal I) (x : QR I hI) : x + 0 = x := by
+  apply QR.ind hI (β := fun x => x + 0 = x)
+  intro a
+  rw [← proj_zero, ← proj_add, Ring.add_zero]
+
+theorem qr_add_left_neg (hI : IsIdeal I) (x : QR I hI) : -x + x = 0 := by
+  apply QR.ind hI (β := fun x => -x + x = 0)
+  intro a
+  rw [← proj_neg, ← proj_add, Ring.add_left_neg]
+
+theorem qr_mul_assoc (hI : IsIdeal I) (x y z : QR I hI) : x * y * z = x * (y * z) := by
+  apply QR.ind hI (β := fun x => x * y * z = x * (y * z))
+  intro a
+  apply QR.ind hI (β := fun y => proj hI a * y * z = proj hI a * (y * z))
+  intro b
+  apply QR.ind hI (β := fun z => proj hI a * proj hI b * z = proj hI a * (proj hI b * z))
+  intro c
+  rw [← proj_mul, ← proj_mul, ← proj_mul, ← proj_mul, Ring.mul_assoc]
+
+theorem qr_one_mul (hI : IsIdeal I) (x : QR I hI) : 1 * x = x := by
+  apply QR.ind hI (β := fun x => 1 * x = x)
+  intro a
+  rw [← proj_one, ← proj_mul, Ring.one_mul]
+
+theorem qr_mul_one (hI : IsIdeal I) (x : QR I hI) : x * 1 = x := by
+  apply QR.ind hI (β := fun x => x * 1 = x)
+  intro a
+  rw [← proj_one, ← proj_mul, Ring.mul_one]
+
+theorem qr_left_distrib (hI : IsIdeal I) (x y z : QR I hI) : x * (y + z) = x * y + x * z := by
+  apply QR.ind hI (β := fun x => x * (y + z) = x * y + x * z)
+  intro a
+  apply QR.ind hI (β := fun y => proj hI a * (y + z) = proj hI a * y + proj hI a * z)
+  intro b
+  apply QR.ind hI (β := fun z => proj hI a * (proj hI b + z) = proj hI a * proj hI b + proj hI a * z)
+  intro c
+  rw [← proj_add, ← proj_mul, ← proj_mul, ← proj_mul, ← proj_add, Ring.left_distrib]
+
+theorem qr_right_distrib (hI : IsIdeal I) (x y z : QR I hI) : (x + y) * z = x * z + y * z := by
+  apply QR.ind hI (β := fun x => (x + y) * z = x * z + y * z)
+  intro a
+  apply QR.ind hI (β := fun y => (proj hI a + y) * z = proj hI a * z + y * z)
+  intro b
+  apply QR.ind hI (β := fun z => (proj hI a + proj hI b) * z = proj hI a * z + proj hI b * z)
+  intro c
+  rw [← proj_add, ← proj_mul, ← proj_mul, ← proj_mul, ← proj_add, Ring.right_distrib]
+
+theorem qr_mul_comm (hI : IsIdeal I) (x y : QR I hI) : x * y = y * x := by
+  apply QR.ind hI (β := fun x => x * y = y * x)
+  intro a
+  apply QR.ind hI (β := fun y => proj hI a * y = y * proj hI a)
+  intro b
+  rw [← proj_mul, ← proj_mul, CommRing.mul_comm]
+
+theorem qr_zero_ne_one (hI : IsIdeal I) [hp : IsProper I] : (0 : QR I hI) ≠ 1 := by
+  intro h
+  have h' : (0 : A) - 1 ∈ I := (proj_eq_iff hI 0 1).mp h
+  have h'' := ideal_neg hI h'
+  have e : -((0 : A) - 1) = 1 := by
+    rw [sub_eq_add_neg, Ring.zero_add, neg_neg]
+  rw [e] at h''
+  exact IsProper.one_not_mem (I := I) h''
+
+/-- **The commutative ring `A/I`** (needs a proper ideal, else `0 = 1`, against Leemath's
+`Ring.zero_ne_one`). -/
+instance qrCommRing (hI : IsIdeal I) [IsProper I] : CommRing (QR I hI) where
+  zero := (0 : QR I hI)
+  one := (1 : QR I hI)
+  add := fun x y => x + y
+  mul := fun x y => x * y
+  neg := fun x => -x
+  add_assoc := fun x y z => qr_add_assoc hI x y z
+  add_comm := fun x y => qr_add_comm hI x y
+  add_zero := fun x => qr_add_zero hI x
+  add_left_neg := fun x => qr_add_left_neg hI x
+  mul_assoc := fun x y z => qr_mul_assoc hI x y z
+  one_mul := fun x => qr_one_mul hI x
+  mul_one := fun x => qr_mul_one hI x
+  left_distrib := fun x y z => qr_left_distrib hI x y z
+  right_distrib := fun x y z => qr_right_distrib hI x y z
+  zero_ne_one := fun h => qr_zero_ne_one hI h
+  mul_comm := fun x y => qr_mul_comm hI x y
+
+/-! ## The projection `A → A/I` -/
+
+/-- **The projection is a ring homomorphism.** -/
+theorem proj_isRingHom (hI : IsIdeal I) [IsProper I] : IsRingHom (proj hI) :=
+  ⟨proj_add hI, proj_mul hI, proj_one hI⟩
+
+/-- **The projection is surjective.** -/
+theorem proj_surjective (hI : IsIdeal I) : Leemath.Function.Surjective (proj hI) := by
+  intro x
+  apply QR.ind hI (β := fun x => ∃ a, proj hI a = x)
+  intro a
+  exact ⟨a, rfl⟩
+
+/-- **`ker π = I`**: `π a = 0 ⇔ a ∈ I`. -/
+theorem ker_proj (hI : IsIdeal I) (a : A) : proj hI a = 0 ↔ a ∈ I := by
+  rw [← proj_zero, proj_eq_iff, sub_zero]
+
+/-! ## The first isomorphism theorem -/
+
+/-- The kernel of a ring homomorphism is proper: `f 1 = 1 ≠ 0`. -/
+theorem ker_one_not_mem {f : A → B} (hf : IsRingHom f) : ¬(1 : A) ∈ ker f := by
+  intro h
+  have h' : f 1 = 0 := h
+  rw [hf.right.right] at h'
+  exact Ring.zero_ne_one h'.symm
+
+theorem induced_wd {f : A → B} (hf : IsRingHom f) (a b : A) (h : cosetRel (ker f) a b) :
+    f a = f b := by
+  have h' : f (a - b) = 0 := h
+  rw [hom_sub hf] at h'
+  exact sub_eq_zero h'
+
+/-- The induced map `A/ker f → B`, `[a] ↦ f a`. -/
+def induced {f : A → B} (hf : IsRingHom f) : QR (ker f) (ker_isIdeal hf) → B :=
+  QR.lift (ker_isIdeal hf) f (induced_wd hf)
+
+theorem induced_proj {f : A → B} (hf : IsRingHom f) (a : A) :
+    induced hf (proj (ker_isIdeal hf) a) = f a unfolding induced :=
+  QR.lift_proj (ker_isIdeal hf) _ _ a
+
+/-- **First isomorphism theorem**: the induced map `A/ker f → B` is an injective ring
+homomorphism whose image is `range f`. -/
+theorem first_iso {f : A → B} (hf : IsRingHom f) [IsProper (ker f)] :
+    IsRingHom (induced hf) ∧ Leemath.Function.Injective (induced hf) ∧
+    ∀ b, (∃ x, induced hf x = b) ↔ ∃ a, f a = b := by
+  have hK := ker_isIdeal hf
+  refine ⟨⟨?_, ?_, ?_⟩, ?_, ?_⟩
+  · intro x y
+    apply QR.ind hK (β := fun x => induced hf (x + y) = induced hf x + induced hf y)
+    intro a
+    apply QR.ind hK (β := fun y => induced hf (proj hK a + y) = induced hf (proj hK a) + induced hf y)
+    intro b
+    rw [← proj_add, induced_proj, induced_proj, induced_proj, hf.left]
+  · intro x y
+    apply QR.ind hK (β := fun x => induced hf (x * y) = induced hf x * induced hf y)
+    intro a
+    apply QR.ind hK (β := fun y => induced hf (proj hK a * y) = induced hf (proj hK a) * induced hf y)
+    intro b
+    rw [← proj_mul, induced_proj, induced_proj, induced_proj, hf.right.left]
+  · show induced hf (proj hK 1) = 1
+    rw [induced_proj, hf.right.right]
+  · intro x y
+    apply QR.ind hK (β := fun x => induced hf x = induced hf y → x = y)
+    intro a
+    apply QR.ind hK (β := fun y => induced hf (proj hK a) = induced hf y → proj hK a = y)
+    intro b h
+    rw [induced_proj, induced_proj] at h
+    apply proj_sound hK
+    show f (a - b) = 0
+    rw [hom_sub hf, h, sub_self]
+  · intro b
+    constructor
+    · intro hx
+      obtain ⟨x, hx⟩ := hx
+      obtain ⟨a, ha⟩ := proj_surjective hK x
+      rw [← ha, induced_proj] at hx
+      exact ⟨a, hx⟩
+    · intro hb
+      obtain ⟨a, ha⟩ := hb
+      exact ⟨proj hK a, by rw [induced_proj, ha]⟩
+
+/-! ## The Chinese remainder theorem (rings) -/
+
+instance prodAdd {C D : Type} [Add C] [Add D] : Add (C × D) := ⟨fun x y => (x.1 + y.1, x.2 + y.2)⟩
+
+instance prodMul {C D : Type} [Mul C] [Mul D] : Mul (C × D) := ⟨fun x y => (x.1 * y.1, x.2 * y.2)⟩
+
+instance prodZero {C D : Type} [Zero C] [Zero D] : Zero (C × D) := ⟨(0, 0)⟩
+
+instance prodOne {C D : Type} [One C] [One D] : One (C × D) := ⟨(1, 1)⟩
+
+instance prodNeg {C D : Type} [Neg C] [Neg D] : Neg (C × D) := ⟨fun x => (-x.1, -x.2)⟩
+
+theorem prod_mk_add {C D : Type} [Add C] [Add D] (a b : C) (c d : D) :
+    ((a, c) : C × D) + (b, d) = (a + b, c + d) := rfl
+
+theorem prod_mk_mul {C D : Type} [Mul C] [Mul D] (a b : C) (c d : D) :
+    ((a, c) : C × D) * (b, d) = (a * b, c * d) := rfl
+
+theorem prod_mk_neg {C D : Type} [Neg C] [Neg D] (a : C) (c : D) :
+    -((a, c) : C × D) = (-a, -c) := rfl
+
+theorem prod_zero_eq {C D : Type} [Zero C] [Zero D] : (0 : C × D) = (0, 0) := rfl
+
+theorem prod_one_eq {C D : Type} [One C] [One D] : (1 : C × D) = (1, 1) := rfl
+
+theorem prod_mk_eq {C D : Type} {a b : C} {c d : D} (h1 : a = b) (h2 : c = d) :
+    ((a, c) : C × D) = (b, d) := by rw [h1, h2]
+
+/-- The product of commutative rings (componentwise). -/
+instance prodCommRing {C D : Type} [CommRing C] [CommRing D] : CommRing (C × D) where
+  zero := (0 : C × D)
+  one := (1 : C × D)
+  add := fun x y => x + y
+  mul := fun x y => x * y
+  neg := fun x => -x
+  add_assoc := fun x y z => match x, y, z with
+    | (a, b), (c, d), (e, f) => prod_mk_eq (Ring.add_assoc a c e) (Ring.add_assoc b d f)
+  add_comm := fun x y => match x, y with
+    | (a, b), (c, d) => prod_mk_eq (Ring.add_comm a c) (Ring.add_comm b d)
+  add_zero := fun x => match x with
+    | (a, b) => prod_mk_eq (Ring.add_zero a) (Ring.add_zero b)
+  add_left_neg := fun x => match x with
+    | (a, b) => prod_mk_eq (Ring.add_left_neg a) (Ring.add_left_neg b)
+  mul_assoc := fun x y z => match x, y, z with
+    | (a, b), (c, d), (e, f) => prod_mk_eq (Ring.mul_assoc a c e) (Ring.mul_assoc b d f)
+  one_mul := fun x => match x with
+    | (a, b) => prod_mk_eq (Ring.one_mul a) (Ring.one_mul b)
+  mul_one := fun x => match x with
+    | (a, b) => prod_mk_eq (Ring.mul_one a) (Ring.mul_one b)
+  left_distrib := fun x y z => match x, y, z with
+    | (a, b), (c, d), (e, f) => prod_mk_eq (Ring.left_distrib a c e) (Ring.left_distrib b d f)
+  right_distrib := fun x y z => match x, y, z with
+    | (a, b), (c, d), (e, f) => prod_mk_eq (Ring.right_distrib a c e) (Ring.right_distrib b d f)
+  zero_ne_one := fun h => Ring.zero_ne_one (congrArg Prod.fst h)
+  mul_comm := fun x y => match x, y with
+    | (a, b), (c, d) => prod_mk_eq (CommRing.mul_comm a c) (CommRing.mul_comm b d)
+
+/-- `I` and `J` are **comaximal**: `e + f = 1` for some `e ∈ I`, `f ∈ J`. -/
+abbrev Comaximal (I J : Set A) : Prop := ∃ e f, e ∈ I ∧ f ∈ J ∧ e + f = 1
+
+/-- The diagonal map `A/(I ∩ J) → A/I × A/J`, `[a] ↦ ([a], [a])`. -/
+def crtMap (hI : IsIdeal I) (hJ : IsIdeal J) : QR (I ∩ J) (isIdeal_inter hI hJ) → QR I hI × QR J hJ :=
+  QR.lift (isIdeal_inter hI hJ) (fun a => (proj hI a, proj hJ a)) (fun _ _ h =>
+    prod_mk_eq (proj_sound hI (mem_inter.mp h).left) (proj_sound hJ (mem_inter.mp h).right))
+
+theorem crtMap_proj (hI : IsIdeal I) (hJ : IsIdeal J) (a : A) :
+    crtMap hI hJ (proj (isIdeal_inter hI hJ) a) = (proj hI a, proj hJ a) unfolding crtMap :=
+  QR.lift_proj (isIdeal_inter hI hJ) _ _ a
+
+/-- **Chinese remainder theorem (rings)**: for comaximal `I`, `J` the diagonal map
+`A/(I ∩ J) → A/I × A/J` is a bijective ring homomorphism. For surjectivity: with `e ∈ I`,
+`f ∈ J`, `e + f = 1`, the element `x = af + be` has `x ≡ a (mod I)` and `x ≡ b (mod J)`. -/
+theorem crt_ring (hI : IsIdeal I) (hJ : IsIdeal J) (hco : Comaximal I J) :
+    (∀ x y, crtMap hI hJ (x + y) = crtMap hI hJ x + crtMap hI hJ y) ∧
+      (∀ x y, crtMap hI hJ (x * y) = crtMap hI hJ x * crtMap hI hJ y) ∧
+      crtMap hI hJ 1 = 1 ∧ Leemath.Function.Injective (crtMap hI hJ) ∧
+      Leemath.Function.Surjective (crtMap hI hJ) := by
+  obtain ⟨e, f, he, hf, hef⟩ := hco
+  have hK := isIdeal_inter hI hJ
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro x y
+    apply QR.ind hK (β := fun x => crtMap hI hJ (x + y) = crtMap hI hJ x + crtMap hI hJ y)
+    intro a
+    apply QR.ind hK (β := fun y => crtMap hI hJ (proj hK a + y)
+      = crtMap hI hJ (proj hK a) + crtMap hI hJ y)
+    intro b
+    rw [← proj_add, crtMap_proj, crtMap_proj, crtMap_proj, prod_mk_add, ← proj_add, ← proj_add]
+  · intro x y
+    apply QR.ind hK (β := fun x => crtMap hI hJ (x * y) = crtMap hI hJ x * crtMap hI hJ y)
+    intro a
+    apply QR.ind hK (β := fun y => crtMap hI hJ (proj hK a * y)
+      = crtMap hI hJ (proj hK a) * crtMap hI hJ y)
+    intro b
+    rw [← proj_mul, crtMap_proj, crtMap_proj, crtMap_proj, prod_mk_mul, ← proj_mul, ← proj_mul]
+  · show crtMap hI hJ (proj hK 1) = 1
+    rw [crtMap_proj]
+  · intro x y
+    apply QR.ind hK (β := fun x => crtMap hI hJ x = crtMap hI hJ y → x = y)
+    intro a
+    apply QR.ind hK (β := fun y => crtMap hI hJ (proj hK a) = crtMap hI hJ y → proj hK a = y)
+    intro b h
+    rw [crtMap_proj, crtMap_proj] at h
+    have h1 : proj hI a = proj hI b := congrArg Prod.fst h
+    have h2 : proj hJ a = proj hJ b := congrArg Prod.snd h
+    apply proj_sound hK
+    exact mem_inter.mpr ⟨(proj_eq_iff hI a b).mp h1, (proj_eq_iff hJ a b).mp h2⟩
+  · intro p
+    cases p with
+    | mk x y =>
+      apply QR.ind hI (β := fun x => ∃ z, crtMap hI hJ z = (x, y))
+      intro a
+      apply QR.ind hJ (β := fun y => ∃ z, crtMap hI hJ z = (proj hI a, y))
+      intro b
+      refine ⟨proj hK (a * f + b * e), ?_⟩
+      rw [crtMap_proj]
+      apply prod_mk_eq
+      · apply (proj_eq_iff hI _ _).mpr
+        have hf1 : f = 1 - e := by rw [← hef]; ring
+        have heq : a * f + b * e - a = (b - a) * e := by rw [hf1, ← intCast_one]; ring
+        rw [heq]
+        exact hI.right.right _ _ he
+      · apply (proj_eq_iff hJ _ _).mpr
+        have he1 : e = 1 - f := by rw [← hef]; ring
+        have heq : a * f + b * e - b = (a - b) * f := by rw [he1, ← intCast_one]; ring
+        rw [heq]
+        exact hJ.right.right _ _ hf
+
+/-- **Chinese remainder theorem, ring-homomorphism form** (proper ideals). -/
+theorem crt_ring_isRingHom (hI : IsIdeal I) (hJ : IsIdeal J) (hco : Comaximal I J)
+    [IsProper I] [IsProper J] [IsProper (I ∩ J)] :
+    IsRingHom (crtMap hI hJ) ∧ Leemath.Function.Injective (crtMap hI hJ) ∧
+      Leemath.Function.Surjective (crtMap hI hJ) := by
+  obtain ⟨hadd, hmul, hone, hinj, hsurj⟩ := crt_ring hI hJ hco
+  exact ⟨⟨hadd, hmul, hone⟩, hinj, hsurj⟩
+
+/-- **Chinese remainder theorem (integers)**: `gcd(m, n) = 1` ⇒
+`ℤ/((m) ∩ (n)) ≅ ℤ/(m) × ℤ/(n)` with `(m) = span m`; comaximality is Bézout's `u·m + v·n = 1`. -/
+theorem crt_int {m n : Nat} (h : _root_.Nat.gcd m n = 1) :
+    (∀ x y, crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left (x + y)
+        = crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left x
+          + crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left y) ∧
+      (∀ x y, crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left (x * y)
+        = crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left x
+          * crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left y) ∧
+      crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left 1 = 1 ∧
+      Leemath.Function.Injective (crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left) ∧
+      Leemath.Function.Surjective (crtMap (span_isIdeal (m : Int)).left (span_isIdeal (n : Int)).left) := by
+  obtain ⟨u, v, huv⟩ := NumberTheory.bezout m n
+  rw [h] at huv
+  have hco : Comaximal (span (m : Int)) (span (n : Int)) :=
+    ⟨u * m, v * n, ⟨u, rfl⟩, ⟨v, rfl⟩, huv⟩
+  exact crt_ring _ _ hco
+
+end RingHom
+
+end Leemath

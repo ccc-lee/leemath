@@ -1,0 +1,37 @@
+import Leemath.SetTheory
+import Leemath.SigmaAlgebra
+import Leemath.Zorn
+
+open Leemath Leemath.SetTheory Leemath.MeasureTheory Leemath.Function
+
+-- Knaster–Tarski: the least fixed point of a monotone map is a fixed point
+example {α : Type} (F : Set α → Set α) (hF : Monotone F) : F (lfp F) = lfp F := lfp_fixed hF
+
+-- Schröder–Bernstein
+example {α β : Type} (f : α → β) (g : β → α) (hf : Injective f) (hg : Injective g) :
+    ∃ h : α → β, Fn.Bijective h := schroeder_bernstein hf hg
+
+-- Cantor pairing and the zigzag numbering are bijections
+example : Fn.Bijective pair := pair_bijective
+example : pair (unpair 17) = 17 := pair_unpair 17
+example : Countable Int := countable_int
+example : Countable (Int × Nat) := countable_prod countable_int countable_nat
+example : ¬Countable (Set Nat) := not_countable_set_nat
+
+-- σ-algebras: intersections and differences of measurable sets are measurable
+example {α : Type} (M : SigmaAlgebra α) (s t : Set α) (hs : M.meas s) (ht : M.meas t) :
+    M.meas (s \ t) := SigmaAlgebra.diff_meas M hs ht
+
+-- Zorn's lemma and the well-ordering theorem
+example {α : Type} (le : α → α → Prop) (hrefl : ∀ x, le x x)
+    (htrans : ∀ {x y z : α}, le x y → le y z → le x z)
+    (hanti : ∀ {x y : α}, le x y → le y x → x = y)
+    (hub : ∀ C : Set α, IsChain le C → ∃ u, IsUB le C u) :
+    ∃ m, IsMaximal le m := zorn hrefl htrans hanti hub
+
+example : ∃ r : Nat → Nat → Prop, IsWellOrder r := well_ordering Nat
+
+#eval (List.range 6).map (fun n => pair (unpair n))
+-- expect: [0, 1, 2, 3, 4, 5]
+#eval (List.range 6).map unpair
+-- expect: [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)]

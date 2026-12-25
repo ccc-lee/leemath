@@ -1,0 +1,709 @@
+/-! # Leemath.Zorn
+
+Set theory: **Zorn's lemma**, the **well-ordering theorem** and transfinite induction.
+
+- **Bourbaki–Witt fixed point theorem** (`bourbaki_witt`): an inflationary map `f`
+  (`x ≤ f x`) on a partial order in which every chain has a supremum has a fixed point. The
+  proof is the tower argument: every element of the least tower is an "extreme point", so the
+  least tower is itself a chain.
+- **Zorn's lemma** (`zorn`): if every chain has an upper bound, there is a maximal element.
+  Bourbaki–Witt applied to the chains (ordered by inclusion, the union is the supremum).
+- **Hausdorff maximal chain principle** (`hausdorff_maximal_chain`) and the stronger
+  **Zorn's lemma above a point** (`zorn_above`: there is a maximal element above any element).
+- **Well-ordering theorem** (`well_ordering`): every type has a well-order, by Zorn's lemma
+  applied to partial well-orders (ordered by end extension).
+- **Transfinite induction** (`transfinite_induction`): induction over a well-founded relation.
+
+No new axioms: only `em` from `Logic` and Lee's `Classical.choice` (the axiom of choice is the
+source of Zorn's lemma), `propext`.
+
+Lee adaptations: the predicates `IsChain`, `IsUB`, `IsSup`, `IsMaximal`, `IsWellOrder`,
+`chainLe` and `PartialWO.le` are `abbrev`s (Lean: `def`) so that proofs see through them as in
+Lean; the `let`s of the Lean proofs are top-level definitions here (`bwTower`, `bwT0`,
+`bwExtreme`, `zornStep`, `woUnion`, `woExtend`, …), since Lee has no `let` in tactic blocks.
+-/
+import Leemath.Set
+
+namespace Leemath
+
+open Leemath.Set
+
+variable {α : Type u}
+
+/-! ## Chains, upper bounds, suprema, maximal elements -/
+
+/-- A chain: a set whose elements are pairwise comparable. -/
+abbrev IsChain (le : α → α → Prop) (C : Set α) : Prop :=
+  ∀ x ∈ C, ∀ y ∈ C, le x y ∨ le y x
+
+/-- `u` is an upper bound of `C`. -/
+abbrev IsUB (le : α → α → Prop) (C : Set α) (u : α) : Prop :=
+  ∀ x ∈ C, le x u
+
+/-- `s` is a supremum (least upper bound) of `C`. -/
+abbrev IsSup (le : α → α → Prop) (C : Set α) (s : α) : Prop :=
+  IsUB le C s ∧ ∀ u, IsUB le C u → le s u
+
+/-- `m` is maximal: nothing is strictly above it. -/
+abbrev IsMaximal (le : α → α → Prop) (m : α) : Prop :=
+  ∀ x, le m x → x = m
+
+/-- The empty set is a chain. -/
+theorem isChain_empty (le : α → α → Prop) : IsChain le Set.empty :=
+  fun x hx => absurd hx (Set.not_mem_empty x)
+
+/-- Equality of subtype values gives equality (Lee's prelude has no `Subtype.ext`). -/
+theorem subtype_ext {β : Type v} {p : β → Prop} {a b : Subtype p} (h : a.val = b.val) :
+    a = b := by
+  cases a with
+  | mk x hx =>
+    cases b with
+    | mk y hy =>
+      have h' : x = y := h
+      subst h'
+      rfl
+
+/-! ## The Bourbaki–Witt fixed point theorem -/
+
+section BourbakiWitt
+
+/-- A tower for the chosen suprema `S`: contains the bottom `S ∅`, is closed under `f` and
+under suprema of chains inside it. -/
+abbrev bwTower (le : α → α → Prop) (f : α → α) (S : (C : Set α) → IsChain le C → α)
+    (T : Set α) : Prop :=
+  S Set.empty (isChain_empty le) ∈ T ∧ (∀ x, x ∈ T → f x ∈ T) ∧
+    ∀ C : Set α, C ⊆ T → ∀ hC : IsChain le C, S C hC ∈ T
+
+/-- The least tower: the intersection of all towers. -/
+abbrev bwT0 (le : α → α → Prop) (f : α → α) (S : (C : Set α) → IsChain le C → α) : Set α :=
+  fun x => ∀ T : Set α, bwTower le f S T → x ∈ T
+
+/-- Extreme points: `y < x` (`y ∈ T₀`) ⇒ `f y ≤ x`. -/
+abbrev bwExtreme (le : α → α → Prop) (f : α → α) (S : (C : Set α) → IsChain le C → α)
+    (x : α) : Prop :=
+  x ∈ bwT0 le f S ∧ ∀ y, y ∈ bwT0 le f S → le y x → y ≠ x → le (f y) x
+
+/-- Bourbaki–Witt for a given choice `S` of suprema of chains. -/
+theorem bourbaki_witt_of {le : α → α → Prop} {f : α → α} (hrefl : ∀ x, le x x)
+    (htrans : ∀ {x y z : α}, le x y → le y z → le x z)
+    (hanti : ∀ {x y : α}, le x y → le y x → x = y)
+    (hf : ∀ x, le x (f x))
+    (S : (C : Set α) → IsChain le C → α)
+    (hS : ∀ (C : Set α) (hC : IsChain le C), IsSup le C (S C hC)) :
+    ∃ x, f x = x := by
+  -- the bottom `a₀ = sup ∅` is the least element
+  have ha₀ : ∀ x, le (S Set.empty (isChain_empty le)) x := fun x =>
+    (hS Set.empty (isChain_empty le)).2 x (fun y hy => absurd hy (Set.not_mem_empty y))
+  have hT₀ : bwTower le f S (bwT0 le f S) := by
+    refine ⟨fun T hT => hT.1, fun x hx T hT => hT.2.1 x (hx T hT), ?_⟩
+    intro C hCsub hC T hT
+    exact hT.2.2 C (fun x hx => hCsub x hx T hT) hC
+  have hT₀sub : ∀ T, bwTower le f S T → bwT0 le f S ⊆ T := fun T hT x hx => hx T hT
+  -- an extreme point is comparable with every element of `T₀` (the key lemma)
+  have key : ∀ x, bwExtreme le f S x → ∀ y, y ∈ bwT0 le f S → le y x ∨ le (f x) y := by
+    intro x hx
+    -- `{y ∈ T₀ | y ≤ x ∨ f x ≤ y}` is a tower, hence it is `T₀`
+    have hT' : bwTower le f S (fun y => y ∈ bwT0 le f S ∧ (le y x ∨ le (f x) y)) := by
+      refine ⟨⟨hT₀.1, Or.inl (ha₀ x)⟩, ?_, ?_⟩
+      · rintro y ⟨hyT₀, hy⟩
+        refine ⟨hT₀.2.1 y hyT₀, ?_⟩
+        cases hy with
+        | inl hyx =>
+          cases em (y = x) with
+          | inl h =>
+            subst h
+            exact Or.inr (hrefl _)
+          | inr hne => exact Or.inl (hx.2 y hyT₀ hyx hne)
+        | inr hfy => exact Or.inr (htrans hfy (hf y))
+      · intro C hCsub hC
+        refine ⟨hT₀.2.2 C (fun y hy => (hCsub y hy).1) hC, ?_⟩
+        cases em (∃ y, y ∈ C ∧ le (f x) y) with
+        | inl h =>
+          obtain ⟨y, hyC, hfy⟩ := h
+          exact Or.inr (htrans hfy ((hS C hC).1 y hyC))
+        | inr hnone =>
+          refine Or.inl ((hS C hC).2 x ?_)
+          intro y hyC
+          cases (hCsub y hyC).2 with
+          | inl hyx => exact hyx
+          | inr hfy => exact absurd ⟨y, hyC, hfy⟩ hnone
+    intro y hy
+    exact (hT₀sub _ hT' y hy).2
+  -- `a₀` is extreme
+  have ha₀ext : bwExtreme le f S (S Set.empty (isChain_empty le)) := by
+    refine ⟨hT₀.1, fun y _ hyx hne => ?_⟩
+    exact absurd (hanti hyx (ha₀ y)) hne
+  -- the image of an extreme point is extreme
+  have hfext : ∀ x, bwExtreme le f S x → bwExtreme le f S (f x) := by
+    intro x hx
+    refine ⟨hT₀.2.1 x hx.1, fun y hyT₀ hyfx hne => ?_⟩
+    cases key x hx y hyT₀ with
+    | inl hyx =>
+      cases em (y = x) with
+      | inl h =>
+        subst h
+        exact hrefl _
+      | inr hne' => exact htrans (hx.2 y hyT₀ hyx hne') (hf x)
+    | inr hfy => exact absurd (hanti hyfx hfy) hne
+  -- the supremum of a chain of extreme points is extreme
+  have hsupext : ∀ (C : Set α), C ⊆ bwT0 le f S → ∀ hC : IsChain le C,
+      (∀ x, x ∈ C → bwExtreme le f S x) → bwExtreme le f S (S C hC) := by
+    intro C hCsub hC hCext
+    refine ⟨hT₀.2.2 C hCsub hC, fun y hyT₀ hys hne => ?_⟩
+    -- some `c ∈ C` has `y < c` (otherwise `sup C ≤ y`, contradicting `y < sup C`)
+    have hex : ∃ c, c ∈ C ∧ le y c ∧ y ≠ c := by
+      apply by_contra
+      intro hnone
+      have hle : ∀ c, c ∈ C → le c y := by
+        intro c hc
+        cases key c (hCext c hc) y hyT₀ with
+        | inl hyc =>
+          cases em (y = c) with
+          | inl h =>
+            subst h
+            exact hrefl _
+          | inr hne' => exact absurd ⟨c, hc, hyc, hne'⟩ hnone
+        | inr hfc => exact htrans (hf c) hfc
+      exact hne (hanti hys ((hS C hC).2 y hle))
+    obtain ⟨c, hc, hyc, hne'⟩ := hex
+    exact htrans ((hCext c hc).2 y hyT₀ hyc hne') ((hS C hC).1 c hc)
+  -- the extreme points form a tower, so every element of `T₀` is extreme
+  have hall : ∀ x, x ∈ bwT0 le f S → bwExtreme le f S x := by
+    have hE : bwTower le f S (fun x => bwExtreme le f S x) :=
+      ⟨ha₀ext, fun x hx => hfext x hx,
+        fun C hCsub hC => hsupext C (fun x hx => (hCsub x hx).1) hC hCsub⟩
+    intro x hx
+    exact hT₀sub _ hE x hx
+  -- `T₀` is a chain: for `x, y ∈ T₀`, `y ≤ x` or `f x ≤ y` (so `x ≤ y`)
+  have hchain : IsChain le (bwT0 le f S) := by
+    intro x hx y hy
+    cases key x (hall x hx) y hy with
+    | inl hyx => exact Or.inr hyx
+    | inr hfy => exact Or.inl (htrans (hf x) hfy)
+  -- `s = sup T₀ ∈ T₀`, and `f s ≤ s ≤ f s`, so `f s = s`
+  have hsT₀ : S (bwT0 le f S) hchain ∈ bwT0 le f S :=
+    hT₀.2.2 (bwT0 le f S) (fun x hx => hx) hchain
+  exact ⟨S (bwT0 le f S) hchain,
+    hanti ((hS (bwT0 le f S) hchain).1 _ (hT₀.2.1 _ hsT₀)) (hf _)⟩
+
+/-- **Bourbaki–Witt fixed point theorem**: if every chain of a partial order has a supremum,
+an inflationary map `f` (`x ≤ f x` everywhere) has a fixed point. -/
+theorem bourbaki_witt {le : α → α → Prop} {f : α → α} (hrefl : ∀ x, le x x)
+    (htrans : ∀ {x y z : α}, le x y → le y z → le x z)
+    (hanti : ∀ {x y : α}, le x y → le y x → x = y)
+    (hf : ∀ x, le x (f x))
+    (hsup : ∀ C : Set α, IsChain le C → ∃ s, IsSup le C s) :
+    ∃ x, f x = x :=
+  bourbaki_witt_of hrefl htrans hanti hf (fun C hC => Classical.choose (hsup C hC))
+    (fun C hC => Classical.choose_spec (hsup C hC))
+
+end BourbakiWitt
+
+/-! ## The set of chains: the union is the supremum -/
+
+section Chains
+
+/-- The chains of `α` (a subtype). -/
+abbrev ChainSet (le : α → α → Prop) : Type u := Subtype (fun C : Set α => IsChain le C)
+
+/-- The order on chains: inclusion. -/
+abbrev chainLe (le : α → α → Prop) : ChainSet le → ChainSet le → Prop :=
+  fun C D => C.1 ⊆ D.1
+
+/-- The union of a family of chains is a chain, and the supremum of the family under
+inclusion. -/
+theorem chainUnion_isSup {le : α → α → Prop} (𝒞 : Set (ChainSet le))
+    (h𝒞 : IsChain (chainLe le) 𝒞) :
+    ∃ U : ChainSet le, IsSup (chainLe le) 𝒞 U := by
+  have hU : IsChain le (fun x => ∃ C, C ∈ 𝒞 ∧ x ∈ C.1) := by
+    rintro x ⟨C, hC, hxC⟩ y ⟨D, hD, hyD⟩
+    cases h𝒞 C hC D hD with
+    | inl hCD => exact D.2 x (hCD x hxC) y hyD
+    | inr hDC => exact C.2 x hxC y (hDC y hyD)
+  refine ⟨⟨_, hU⟩, fun C hC x hx => ⟨C, hC, hx⟩, ?_⟩
+  intro V hV x hx
+  obtain ⟨C, hC, hxC⟩ := hx
+  exact hV C hC x hxC
+
+end Chains
+
+/-! ## Zorn's lemma -/
+
+section Zorn
+
+/-- The inflationary map on chains used for Zorn's lemma: `C ↦ C ∪ {g (ub C)}`. -/
+def zornStep {le : α → α → Prop} (ub : (C : Set α) → IsChain le C → α) (g : α → α)
+    (hc : ∀ C : ChainSet le, IsChain le (fun x => x ∈ C.1 ∨ x = g (ub C.1 C.2)))
+    (C : ChainSet le) : ChainSet le :=
+  ⟨fun x => x ∈ C.1 ∨ x = g (ub C.1 C.2), hc C⟩
+
+theorem zornStep_val {le : α → α → Prop} (ub : (C : Set α) → IsChain le C → α) (g : α → α)
+    (hc : ∀ C : ChainSet le, IsChain le (fun x => x ∈ C.1 ∨ x = g (ub C.1 C.2)))
+    (C : ChainSet le) : (zornStep ub g hc C).1 = fun x => x ∈ C.1 ∨ x = g (ub C.1 C.2)
+    unfolding zornStep := rfl
+
+/-- **Zorn's lemma**: if every chain of a partial order has an upper bound, there is a
+maximal element. -/
+theorem zorn {le : α → α → Prop} (hrefl : ∀ x, le x x)
+    (htrans : ∀ {x y z : α}, le x y → le y z → le x z)
+    (hanti : ∀ {x y : α}, le x y → le y x → x = y)
+    (hub : ∀ C : Set α, IsChain le C → ∃ u, IsUB le C u) :
+    ∃ m, IsMaximal le m := by
+  -- choose an upper bound for each chain, and a strictly larger element above each
+  -- non-maximal element
+  have hubOf : ∀ (C : Set α) (hC : IsChain le C), IsUB le C (Classical.choose (hub C hC)) :=
+    fun C hC => Classical.choose_spec (hub C hC)
+  have hex : ∀ x : α, ∃ y, le x y ∧ (y = x → IsMaximal le x) := by
+    intro x
+    cases em (IsMaximal le x) with
+    | inl hmax => exact ⟨x, hrefl x, fun _ => hmax⟩
+    | inr hmax =>
+      have hgt : ∃ z, le x z ∧ z ≠ x := by
+        apply by_contra
+        intro hnone
+        apply hmax
+        intro z hz
+        apply by_contra
+        intro hne
+        exact hnone ⟨z, hz, hne⟩
+      obtain ⟨z, hz, hne⟩ := hgt
+      exact ⟨z, hz, fun h => absurd h hne⟩
+  have hf₀ : ∀ x, le x (Classical.choose (hex x)) ∧
+      (Classical.choose (hex x) = x → IsMaximal le x) :=
+    fun x => Classical.choose_spec (hex x)
+  -- the inflationary map `C ↦ C ∪ {f₀ (ub C)}` on chains
+  have hc : ∀ C : ChainSet le, IsChain le (fun x => x ∈ C.1 ∨
+      x = (fun x => Classical.choose (hex x))
+        ((fun C hC => Classical.choose (hub C hC)) C.1 C.2)) := by
+    intro C
+    rintro x hx y hy
+    cases hx with
+    | inl hx =>
+      cases hy with
+      | inl hy => exact C.2 x hx y hy
+      | inr hy =>
+        subst hy
+        exact Or.inl (htrans (hubOf C.1 C.2 x hx) (hf₀ _).1)
+    | inr hx =>
+      subst hx
+      cases hy with
+      | inl hy => exact Or.inr (htrans (hubOf C.1 C.2 y hy) (hf₀ _).1)
+      | inr hy =>
+        subst hy
+        exact Or.inl (hrefl _)
+  have hF : ∀ C : ChainSet le, chainLe le C
+      (zornStep (fun C hC => Classical.choose (hub C hC))
+        (fun x => Classical.choose (hex x)) hc C) := by
+    intro C x hx
+    rw [zornStep_val]
+    exact Or.inl hx
+  -- Bourbaki–Witt: the map has a fixed point `C`, and `ub C` is maximal
+  obtain ⟨C, hC⟩ := bourbaki_witt (le := chainLe le)
+    (f := zornStep (fun C hC => Classical.choose (hub C hC))
+      (fun x => Classical.choose (hex x)) hc)
+    (fun C x hx => hx)
+    (fun h₁ h₂ x hx => h₂ x (h₁ x hx))
+    (fun h₁ h₂ => subtype_ext (Set.subset_antisymm h₁ h₂))
+    hF
+    (fun 𝒞 h𝒞 => chainUnion_isSup 𝒞 h𝒞)
+  have hmem : Classical.choose (hex (Classical.choose (hub C.1 C.2))) ∈ C.1 := by
+    have h : Classical.choose (hex (Classical.choose (hub C.1 C.2))) ∈
+        (zornStep (fun C hC => Classical.choose (hub C hC))
+          (fun x => Classical.choose (hex x)) hc C).1 := by
+      rw [zornStep_val]
+      exact Or.inr rfl
+    rw [hC] at h
+    exact h
+  have heq : Classical.choose (hex (Classical.choose (hub C.1 C.2))) =
+      Classical.choose (hub C.1 C.2) :=
+    hanti (hubOf C.1 C.2 _ hmem) (hf₀ _).1
+  exact ⟨Classical.choose (hub C.1 C.2), (hf₀ _).2 heq⟩
+
+/-- **Hausdorff maximal chain principle**: every partial order has a maximal chain (no
+upper-bound hypothesis needed). -/
+theorem hausdorff_maximal_chain {le : α → α → Prop} :
+    ∃ C : Set α, IsChain le C ∧
+      ∀ D : Set α, IsChain le D → C ⊆ D → D ⊆ C := by
+  obtain ⟨⟨C, hC⟩, hmax⟩ := zorn (le := chainLe le)
+    (fun C x hx => hx)
+    (fun h₁ h₂ x hx => h₂ x (h₁ x hx))
+    (fun h₁ h₂ => subtype_ext (Set.subset_antisymm h₁ h₂))
+    (fun 𝒞 h𝒞 => by
+      obtain ⟨U, hU, _⟩ := chainUnion_isSup 𝒞 h𝒞
+      exact ⟨U, hU⟩)
+  refine ⟨C, hC, fun D hD hCD => ?_⟩
+  have h := hmax ⟨D, hD⟩ hCD
+  have hDC : D = C := congrArg Subtype.val h
+  intro x hx
+  rw [hDC] at hx
+  exact hx
+
+/-- **Zorn's lemma above a point**: if every chain has an upper bound, every element `a`
+lies below a maximal element. -/
+theorem zorn_above {le : α → α → Prop} (hrefl : ∀ x, le x x)
+    (htrans : ∀ {x y z : α}, le x y → le y z → le x z)
+    (hanti : ∀ {x y : α}, le x y → le y x → x = y)
+    (hub : ∀ C : Set α, IsChain le C → ∃ u, IsUB le C u) (a : α) :
+    ∃ m, le a m ∧ IsMaximal le m := by
+  -- Zorn's lemma for the sub-order `{x // a ≤ x}`
+  obtain ⟨⟨m, ham⟩, hmax⟩ := zorn
+    (le := fun x y : Subtype (fun x : α => le a x) => le x.1 y.1)
+    (fun x => hrefl x.1)
+    (fun h₁ h₂ => htrans h₁ h₂)
+    (fun h₁ h₂ => subtype_ext (hanti h₁ h₂))
+    (by
+      intro 𝒞 h𝒞
+      cases em (∃ y, y ∈ 𝒞) with
+      | inr hempty =>
+        exact ⟨⟨a, hrefl a⟩, fun y hy => absurd ⟨y, hy⟩ hempty⟩
+      | inl h =>
+        obtain ⟨y₀, hy₀⟩ := h
+        -- the image of `𝒞` in `α` is a chain; take an upper bound of it
+        have hC : IsChain le (fun x => ∃ y, y ∈ 𝒞 ∧ y.1 = x) := by
+          rintro x ⟨y, hy, hyx⟩ z ⟨w, hw, hwz⟩
+          subst hyx
+          subst hwz
+          exact h𝒞 y hy w hw
+        obtain ⟨u, hu⟩ := hub _ hC
+        exact ⟨⟨u, htrans y₀.2 (hu y₀.1 ⟨y₀, hy₀, rfl⟩)⟩,
+          fun y hy => hu y.1 ⟨y, hy, rfl⟩⟩)
+  refine ⟨m, ham, fun z hz => ?_⟩
+  have h := hmax ⟨z, htrans ham hz⟩ hz
+  exact congrArg Subtype.val h
+
+end Zorn
+
+/-! ## The well-ordering theorem -/
+
+/-- A well-order: a strict total order in which every nonempty set has a least element. -/
+abbrev IsWellOrder (r : α → α → Prop) : Prop :=
+  (∀ x, ¬r x x) ∧
+  (∀ {x y z : α}, r x y → r y z → r x z) ∧
+  (∀ x y : α, x ≠ y → r x y ∨ r y x) ∧
+  (∀ t : Set α, (∃ x, x ∈ t) → ∃ m ∈ t, ∀ x ∈ t, x ≠ m → r m x)
+
+/-- A partial well-order: a well-order on some subset (the relation holds only inside it). -/
+structure PartialWO (α : Type u) where
+  /-- The carrier. -/
+  carrier : Set α
+  /-- The relation. -/
+  rel : α → α → Prop
+  /-- The relation lives on the carrier. -/
+  rel_mem : ∀ {x y : α}, rel x y → x ∈ carrier ∧ y ∈ carrier
+  /-- Irreflexive. -/
+  irrefl : ∀ x, ¬rel x x
+  /-- Transitive. -/
+  trans : ∀ {x y z : α}, rel x y → rel y z → rel x z
+  /-- Total on the carrier. -/
+  total : ∀ x ∈ carrier, ∀ y ∈ carrier, x ≠ y → rel x y ∨ rel y x
+  /-- Every nonempty subset has a least element. -/
+  min : ∀ t : Set α, t ⊆ carrier → (∃ x, x ∈ t) →
+    ∃ m ∈ t, ∀ x ∈ t, x ≠ m → rel m x
+
+/-- The order on partial well-orders: end extension (the old carrier is an initial segment of
+the new one, with the same relation). -/
+abbrev PartialWO.le (p q : PartialWO α) : Prop :=
+  p.carrier ⊆ q.carrier ∧
+  (∀ x ∈ p.carrier, ∀ y ∈ p.carrier, p.rel x y ↔ q.rel x y) ∧
+  ∀ x ∈ p.carrier, ∀ y ∈ q.carrier, y ∉ p.carrier → q.rel x y
+
+/-- Partial well-orders with the same carrier and relation are equal. -/
+theorem PartialWO.ext' {p q : PartialWO α} (h1 : p.carrier = q.carrier) (h2 : p.rel = q.rel) :
+    p = q := by
+  cases p with
+  | mk c r rm ir tr to mi =>
+    cases q with
+    | mk c' r' rm' ir' tr' to' mi' =>
+      have e1 : c = c' := h1
+      have e2 : r = r' := h2
+      subst e1
+      subst e2
+      rfl
+
+section WellOrdering
+
+/-- The union of the carriers of a family. -/
+abbrev woCarrier (𝒞 : Set (PartialWO α)) : Set α := fun x => ∃ p, p ∈ 𝒞 ∧ x ∈ p.carrier
+
+/-- The union of the relations of a family. -/
+abbrev woRel (𝒞 : Set (PartialWO α)) : α → α → Prop := fun x y => ∃ p, p ∈ 𝒞 ∧ p.rel x y
+
+/-- Partial well-orders `p ≤ q`: `q` restricted to `p`'s carrier is `p`'s relation. -/
+theorem woAgree {p q : PartialWO α} (h : PartialWO.le p q ∨ PartialWO.le q p) {x y : α}
+    (hx : x ∈ p.carrier) (hy : y ∈ p.carrier) (hxy : q.rel x y) : p.rel x y := by
+  cases h with
+  | inl hpq => exact (hpq.2.1 x hx y hy).2 hxy
+  | inr hqp =>
+    have hm := q.rel_mem hxy
+    exact (hqp.2.1 x hm.1 y hm.2).1 hxy
+
+theorem woUnion_rel_mem (𝒞 : Set (PartialWO α)) {x y : α} (h : woRel 𝒞 x y) :
+    x ∈ woCarrier 𝒞 ∧ y ∈ woCarrier 𝒞 := by
+  obtain ⟨p, hp, hxy⟩ := h
+  have hm := p.rel_mem hxy
+  exact ⟨⟨p, hp, hm.1⟩, ⟨p, hp, hm.2⟩⟩
+
+theorem woUnion_irrefl (𝒞 : Set (PartialWO α)) (x : α) : ¬woRel 𝒞 x x := by
+  intro h
+  obtain ⟨p, _, hxx⟩ := h
+  exact p.irrefl x hxx
+
+theorem woUnion_trans (𝒞 : Set (PartialWO α)) (h𝒞 : IsChain PartialWO.le 𝒞) {x y z : α}
+    (h1 : woRel 𝒞 x y) (h2 : woRel 𝒞 y z) : woRel 𝒞 x z := by
+  obtain ⟨p, hp, hxy⟩ := h1
+  obtain ⟨q, hq, hyz⟩ := h2
+  have hm := p.rel_mem hxy
+  have hm' := q.rel_mem hyz
+  cases h𝒞 p hp q hq with
+  | inl hpq => exact ⟨q, hq, q.trans ((hpq.2.1 x hm.1 y hm.2).1 hxy) hyz⟩
+  | inr hqp => exact ⟨p, hp, p.trans hxy ((hqp.2.1 y hm'.1 z hm'.2).1 hyz)⟩
+
+theorem woUnion_total (𝒞 : Set (PartialWO α)) (h𝒞 : IsChain PartialWO.le 𝒞) :
+    ∀ x ∈ woCarrier 𝒞, ∀ y ∈ woCarrier 𝒞, x ≠ y → woRel 𝒞 x y ∨ woRel 𝒞 y x := by
+  rintro x ⟨p, hp, hx⟩ y ⟨q, hq, hy⟩ hne
+  cases h𝒞 p hp q hq with
+  | inl hpq =>
+    cases q.total x (hpq.1 x hx) y hy hne with
+    | inl h => exact Or.inl ⟨q, hq, h⟩
+    | inr h => exact Or.inr ⟨q, hq, h⟩
+  | inr hqp =>
+    cases p.total x hx y (hqp.1 y hy) hne with
+    | inl h => exact Or.inl ⟨p, hp, h⟩
+    | inr h => exact Or.inr ⟨p, hp, h⟩
+
+theorem woUnion_min (𝒞 : Set (PartialWO α)) (h𝒞 : IsChain PartialWO.le 𝒞) :
+    ∀ t : Set α, t ⊆ woCarrier 𝒞 → (∃ x, x ∈ t) →
+      ∃ m ∈ t, ∀ x ∈ t, x ≠ m → woRel 𝒞 m x := by
+  intro t ht hne
+  obtain ⟨x₀, hx₀⟩ := hne
+  obtain ⟨p₀, hp₀, hx₀p⟩ := ht x₀ hx₀
+  -- take the least element of `t ∩ p₀.carrier`, then show it is least in all of `t`
+  obtain ⟨m, hm, hmmin⟩ := p₀.min
+    (fun x => x ∈ t ∧ x ∈ p₀.carrier)
+    (fun x hx => hx.2) ⟨x₀, hx₀, hx₀p⟩
+  refine ⟨m, hm.1, fun y hy hne => ?_⟩
+  obtain ⟨q, hq, hyq⟩ := ht y hy
+  cases h𝒞 p₀ hp₀ q hq with
+  | inr hqp => exact ⟨p₀, hp₀, hmmin y ⟨hy, hqp.1 y hyq⟩ hne⟩
+  | inl hpq =>
+    cases em (y ∈ p₀.carrier) with
+    | inl hyp => exact ⟨p₀, hp₀, hmmin y ⟨hy, hyp⟩ hne⟩
+    | inr hyp => exact ⟨q, hq, hpq.2.2 m hm.2 y hyq hyp⟩
+
+/-- The union of a chain of partial well-orders (carriers and relations united). -/
+def woUnion (𝒞 : Set (PartialWO α)) (h𝒞 : IsChain PartialWO.le 𝒞) : PartialWO α :=
+  ⟨woCarrier 𝒞, woRel 𝒞, fun h => woUnion_rel_mem 𝒞 h, woUnion_irrefl 𝒞,
+    fun h1 h2 => woUnion_trans 𝒞 h𝒞 h1 h2, woUnion_total 𝒞 h𝒞, woUnion_min 𝒞 h𝒞⟩
+
+theorem woUnion_carrier (𝒞 : Set (PartialWO α)) (h𝒞 : IsChain PartialWO.le 𝒞) :
+    (woUnion 𝒞 h𝒞).carrier = woCarrier 𝒞 unfolding woUnion := rfl
+
+theorem woUnion_rel (𝒞 : Set (PartialWO α)) (h𝒞 : IsChain PartialWO.le 𝒞) :
+    (woUnion 𝒞 h𝒞).rel = woRel 𝒞 unfolding woUnion := rfl
+
+/-- A chain of partial well-orders has an upper bound: the union of carriers and of
+relations. -/
+theorem partialWO_chain_ub (𝒞 : Set (PartialWO α))
+    (h𝒞 : IsChain PartialWO.le 𝒞) :
+    ∃ u, IsUB PartialWO.le 𝒞 u := by
+  refine ⟨woUnion 𝒞 h𝒞, fun p hp => ⟨?_, ?_, ?_⟩⟩
+  · intro x hx
+    rw [woUnion_carrier]
+    exact ⟨p, hp, hx⟩
+  · intro x hx y hy
+    rw [woUnion_rel]
+    constructor
+    · intro hxy
+      exact ⟨p, hp, hxy⟩
+    · rintro ⟨q, hq, hxy⟩
+      exact woAgree (h𝒞 p hp q hq) hx hy hxy
+  · intro x hx y hy hyp
+    rw [woUnion_carrier] at hy
+    rw [woUnion_rel]
+    obtain ⟨q, hq, hyq⟩ := hy
+    cases h𝒞 p hp q hq with
+    | inl hpq => exact ⟨q, hq, hpq.2.2 x hx y hyq hyp⟩
+    | inr hqp => exact absurd (hqp.1 y hyq) hyp
+
+/-! ### Adding one element at the top -/
+
+/-- The carrier of `p` extended by `a`. -/
+abbrev extCarrier (p : PartialWO α) (a : α) : Set α := fun x => x ∈ p.carrier ∨ x = a
+
+/-- The relation of `p` extended by `a` on top. -/
+abbrev extRel (p : PartialWO α) (a : α) : α → α → Prop :=
+  fun x y => p.rel x y ∨ (x ∈ p.carrier ∧ y = a)
+
+theorem ext_rel_mem (p : PartialWO α) (a : α) {x y : α} (h : extRel p a x y) :
+    x ∈ extCarrier p a ∧ y ∈ extCarrier p a := by
+  cases h with
+  | inl hxy =>
+    have hm := p.rel_mem hxy
+    exact ⟨Or.inl hm.1, Or.inl hm.2⟩
+  | inr h => exact ⟨Or.inl h.1, Or.inr h.2⟩
+
+theorem ext_irrefl (p : PartialWO α) (a : α) (ha : a ∉ p.carrier) (x : α) :
+    ¬extRel p a x x := by
+  intro h
+  cases h with
+  | inl hxx => exact p.irrefl x hxx
+  | inr h =>
+    have hx := h.1
+    rw [h.2] at hx
+    exact ha hx
+
+theorem ext_trans (p : PartialWO α) (a : α) (ha : a ∉ p.carrier) {x y z : α}
+    (h1 : extRel p a x y) (h2 : extRel p a y z) : extRel p a x z := by
+  cases h1 with
+  | inl hxy =>
+    cases h2 with
+    | inl hyz => exact Or.inl (p.trans hxy hyz)
+    | inr h => exact Or.inr ⟨(p.rel_mem hxy).1, h.2⟩
+  | inr h =>
+    have hy := h.2
+    subst hy
+    cases h2 with
+    | inl hyz => exact absurd (p.rel_mem hyz).1 ha
+    | inr h' => exact absurd h'.1 ha
+
+theorem ext_total (p : PartialWO α) (a : α) :
+    ∀ x ∈ extCarrier p a, ∀ y ∈ extCarrier p a, x ≠ y → extRel p a x y ∨ extRel p a y x := by
+  intro x hx y hy hne
+  cases hx with
+  | inl hx =>
+    cases hy with
+    | inl hy =>
+      cases p.total x hx y hy hne with
+      | inl h => exact Or.inl (Or.inl h)
+      | inr h => exact Or.inr (Or.inl h)
+    | inr hy => exact Or.inl (Or.inr ⟨hx, hy⟩)
+  | inr hx =>
+    cases hy with
+    | inl hy => exact Or.inr (Or.inr ⟨hy, hx⟩)
+    | inr hy =>
+      rw [hx, hy] at hne
+      exact absurd rfl hne
+
+theorem ext_min (p : PartialWO α) (a : α) :
+    ∀ t : Set α, t ⊆ extCarrier p a → (∃ x, x ∈ t) →
+      ∃ m ∈ t, ∀ x ∈ t, x ≠ m → extRel p a m x := by
+  intro t ht hne0
+  obtain ⟨x₀, hx₀⟩ := hne0
+  cases em (∃ x, x ∈ t ∧ x ∈ p.carrier) with
+  | inl hne' =>
+    obtain ⟨m, hm, hmmin⟩ := p.min
+      (fun x => x ∈ t ∧ x ∈ p.carrier) (fun x hx => hx.2) hne'
+    refine ⟨m, hm.1, fun y hy hne => ?_⟩
+    cases ht y hy with
+    | inl hyp => exact Or.inl (hmmin y ⟨hy, hyp⟩ hne)
+    | inr hya => exact Or.inr ⟨hm.2, hya⟩
+  | inr hnone =>
+    have hx₀a : x₀ = a := by
+      cases ht x₀ hx₀ with
+      | inl hx => exact absurd ⟨x₀, hx₀, hx⟩ hnone
+      | inr h => exact h
+    rw [hx₀a] at hx₀
+    refine ⟨a, hx₀, fun y hy hne => ?_⟩
+    cases ht y hy with
+    | inl hyp => exact absurd ⟨y, hy, hyp⟩ hnone
+    | inr h => exact absurd h hne
+
+/-- `p` extended by a new element `a ∉ p.carrier` on top. -/
+def woExtend (p : PartialWO α) (a : α) (ha : a ∉ p.carrier) : PartialWO α :=
+  ⟨extCarrier p a, extRel p a, fun h => ext_rel_mem p a h, ext_irrefl p a ha,
+    fun h1 h2 => ext_trans p a ha h1 h2, ext_total p a, ext_min p a⟩
+
+theorem woExtend_carrier (p : PartialWO α) (a : α) (ha : a ∉ p.carrier) :
+    (woExtend p a ha).carrier = extCarrier p a unfolding woExtend := rfl
+
+theorem woExtend_rel (p : PartialWO α) (a : α) (ha : a ∉ p.carrier) :
+    (woExtend p a ha).rel = extRel p a unfolding woExtend := rfl
+
+/-- **Well-ordering theorem**: every type has a well-order. -/
+theorem well_ordering (α : Type u) : ∃ r : α → α → Prop, IsWellOrder r := by
+  obtain ⟨p, hpmax⟩ := zorn (le := PartialWO.le (α := α))
+    (fun p => ⟨fun x hx => hx, fun x _ y _ => Iff.rfl,
+      fun x _ y hy hyp => absurd hy hyp⟩)
+    (by
+      intro p q r hpq hqr
+      obtain ⟨hpq1, hagree₁, hinit₁⟩ := hpq
+      obtain ⟨hqr1, hagree₂, hinit₂⟩ := hqr
+      refine ⟨fun x hx => hqr1 x (hpq1 x hx), fun x hx y hy =>
+        Iff.trans (hagree₁ x hx y hy) (hagree₂ x (hpq1 x hx) y (hpq1 y hy)), ?_⟩
+      intro x hx y hy hyp
+      cases em (y ∈ q.carrier) with
+      | inl hyq =>
+        exact (hagree₂ x (hpq1 x hx) y hyq).1 (hinit₁ x hx y hyq hyp)
+      | inr hyq => exact hinit₂ x (hpq1 x hx) y hy hyq)
+    (by
+      intro p q hpq hqp
+      have hcarrier : p.carrier = q.carrier :=
+        Set.subset_antisymm hpq.1 hqp.1
+      have hrel : p.rel = q.rel := by
+        apply funext
+        intro x
+        apply funext
+        intro y
+        apply propext
+        constructor
+        · intro hxy
+          have hm := p.rel_mem hxy
+          exact (hpq.2.1 x hm.1 y hm.2).1 hxy
+        · intro hxy
+          have hm := q.rel_mem hxy
+          exact (hqp.2.1 x hm.1 y hm.2).1 hxy
+      exact PartialWO.ext' hcarrier hrel)
+    (fun 𝒞 h𝒞 => partialWO_chain_ub 𝒞 h𝒞)
+  -- the carrier of a maximal partial well-order is everything: otherwise add an element on
+  -- top
+  have hall : ∀ x, x ∈ p.carrier := by
+    intro a
+    apply by_contra
+    intro ha
+    have hle : PartialWO.le p (woExtend p a ha) := by
+      refine ⟨?_, ?_, ?_⟩
+      · rw [woExtend_carrier]
+        exact fun x hx => Or.inl hx
+      · rw [woExtend_rel]
+        intro x hx y hy
+        refine ⟨Or.inl, ?_⟩
+        intro h
+        cases h with
+        | inl hxy => exact hxy
+        | inr h =>
+          have hya := h.2
+          rw [hya] at hy
+          exact absurd hy ha
+      · rw [woExtend_carrier, woExtend_rel]
+        intro x hx y hy hyp
+        cases hy with
+        | inl hy => exact absurd hy hyp
+        | inr hya => exact Or.inr ⟨hx, hya⟩
+    have hback := hpmax _ hle
+    have ha' : a ∈ (woExtend p a ha).carrier := by
+      rw [woExtend_carrier]
+      exact Or.inr rfl
+    rw [hback] at ha'
+    exact ha ha'
+  refine ⟨p.rel, p.irrefl, p.trans, fun x y hne => ?_, fun t ht => ?_⟩
+  · exact p.total x (hall x) y (hall y) hne
+  · exact p.min t (fun x _ => hall x) ht
+
+end WellOrdering
+
+/-! ## Transfinite induction -/
+
+/-- **Transfinite induction**: induction over a well-founded relation `r`: if each `x` has
+the property whenever every `y < x` has it, every `x` has it. -/
+theorem transfinite_induction {r : α → α → Prop} (hwf : ∀ x, Acc r x)
+    {P : α → Prop} (h : ∀ x, (∀ y, r y x → P y) → P x) : ∀ x, P x :=
+  fun x => @Acc.rec α r (fun x _ => P x) (fun x _ ih => h x ih) x (hwf x)
+
+/-- The least element principle of a well-order: every nonempty set has a least element (the
+fourth component of `IsWellOrder`, stated separately for reference). -/
+theorem IsWellOrder.minimal {r : α → α → Prop} (hr : IsWellOrder r)
+    (t : Set α) (ht : ∃ x, x ∈ t) :
+    ∃ m ∈ t, ∀ x ∈ t, x ≠ m → r m x :=
+  hr.2.2.2 t ht
+
+end Leemath

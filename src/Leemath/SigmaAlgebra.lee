@@ -1,0 +1,142 @@
+/-! # Leemath.SigmaAlgebra
+
+**σ-algebras** (the first step of measure theory). No new axioms; depends on `Set`.
+
+- `iUnion A`, `iInter A`: countable unions and intersections indexed by `Nat`.
+- `SigmaAlgebra α`: a family of "measurable" sets containing the universe and closed under
+  complement and countable union.
+- Consequences: the empty set, binary unions and intersections, differences and countable
+  intersections are measurable.
+-/
+import Leemath.Set
+
+namespace Leemath
+
+namespace MeasureTheory
+
+open Leemath.Set
+
+variable {α : Type}
+
+/-- The countable union `⋃ₙ Aₙ`. -/
+def iUnion (A : Nat → Set α) : Set α := fun a => ∃ n, a ∈ A n
+
+/-- The countable intersection `⋂ₙ Aₙ`. -/
+def iInter (A : Nat → Set α) : Set α := fun a => ∀ n, a ∈ A n
+
+theorem mem_iUnion {A : Nat → Set α} {a : α} : a ∈ iUnion A ↔ ∃ n, a ∈ A n
+    unfolding iUnion := Iff.rfl
+
+theorem mem_iInter {A : Nat → Set α} {a : α} : a ∈ iInter A ↔ ∀ n, a ∈ A n
+    unfolding iInter := Iff.rfl
+
+theorem subset_iUnion (A : Nat → Set α) (n : Nat) : A n ⊆ iUnion A :=
+  fun _ h => mem_iUnion.mpr ⟨n, h⟩
+
+/-- A **σ-algebra**. -/
+structure SigmaAlgebra (α : Type) where
+  /-- The measurable sets. -/
+  meas : Set α → Prop
+  univ_meas : meas Set.univ
+  compl_meas : ∀ s, meas s → meas (Set.compl s)
+  iUnion_meas : ∀ A : Nat → Set α, (∀ n, meas (A n)) → meas (iUnion A)
+
+/-- The sequence `s, t, t, t, …` used for binary unions. -/
+def pick (s t : Set α) (n : Nat) : Set α := if n = 0 then s else t
+
+theorem pick_zero (s t : Set α) : pick s t 0 = s unfolding pick := if_pos rfl
+
+theorem pick_ne (s t : Set α) {n : Nat} (h : ¬n = 0) : pick s t n = t unfolding pick :=
+  if_neg h
+
+namespace SigmaAlgebra
+
+variable (M : SigmaAlgebra α)
+
+theorem empty_meas : M.meas Set.empty := by
+  have h := M.compl_meas _ M.univ_meas
+  rw [Set.compl_univ] at h
+  exact h
+
+/-- Binary union (take `A₀ = s`, all others `= t`). -/
+theorem union_meas {s t : Set α} (hs : M.meas s) (ht : M.meas t) : M.meas (s ∪ t) := by
+  have hA : ∀ n, M.meas (pick s t n) := by
+    intro n
+    cases em (n = 0) with
+    | inl e =>
+      rw [e, pick_zero]
+      exact hs
+    | inr e =>
+      rw [pick_ne s t e]
+      exact ht
+  have h := M.iUnion_meas (pick s t) hA
+  have e : iUnion (pick s t) = s ∪ t := by
+    apply Set.ext
+    intro a
+    rw [mem_iUnion, mem_union]
+    constructor
+    · intro hn
+      obtain ⟨n, hn⟩ := hn
+      cases em (n = 0) with
+      | inl e =>
+        rw [e, pick_zero] at hn
+        exact Or.inl hn
+      | inr e =>
+        rw [pick_ne s t e] at hn
+        exact Or.inr hn
+    · intro h
+      cases h with
+      | inl h =>
+        refine ⟨0, ?_⟩
+        rw [pick_zero]
+        exact h
+      | inr h =>
+        refine ⟨1, ?_⟩
+        rw [pick_ne s t (n := 1) (by decide)]
+        exact h
+  rw [e] at h
+  exact h
+
+theorem compl_compl_eq (s : Set α) : Set.compl (Set.compl s) = s := Set.compl_compl s
+
+theorem inter_meas {s t : Set α} (hs : M.meas s) (ht : M.meas t) : M.meas (s ∩ t) := by
+  have h := M.compl_meas _ (union_meas M (M.compl_meas s hs) (M.compl_meas t ht))
+  rw [← Set.compl_inter, compl_compl_eq] at h
+  exact h
+
+theorem diff_meas {s t : Set α} (hs : M.meas s) (ht : M.meas t) : M.meas (s \ t) := by
+  have h := inter_meas M hs (M.compl_meas t ht)
+  have e : s ∩ Set.compl t = s \ t := by
+    apply Set.ext
+    intro a
+    rw [mem_inter, mem_diff, mem_compl]
+  rw [e] at h
+  exact h
+
+theorem iInter_meas (A : Nat → Set α) (hA : ∀ n, M.meas (A n)) : M.meas (iInter A) := by
+  have h := M.compl_meas _
+    (M.iUnion_meas (fun n => Set.compl (A n)) (fun n => M.compl_meas _ (hA n)))
+  have e : Set.compl (iUnion (fun n => Set.compl (A n))) = iInter A := by
+    apply Set.ext
+    intro a
+    rw [mem_compl, mem_iUnion, mem_iInter]
+    constructor
+    · intro h n
+      apply by_contra
+      intro h'
+      exact h ⟨n, mem_compl.mpr h'⟩
+    · intro h hex
+      obtain ⟨n, hn⟩ := hex
+      exact mem_compl.mp hn (h n)
+  rw [e] at h
+  exact h
+
+end SigmaAlgebra
+
+/-- The largest σ-algebra: every set is measurable. -/
+def SigmaAlgebra.top (α : Type) : SigmaAlgebra α :=
+  ⟨fun _ => True, trivial, fun _ _ => trivial, fun _ _ => trivial⟩
+
+end MeasureTheory
+
+end Leemath
