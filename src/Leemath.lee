@@ -1,0 +1,7 @@
+/-! # leemath
+
+A small mathlib for Lee, ported from lean-minilib. `import Leemath` brings in every module;
+each `Leemath.X` can also be imported alone.
+-/
+import Leemath.Logic
+import Leemath.Algebra

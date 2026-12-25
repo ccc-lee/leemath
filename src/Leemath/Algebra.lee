@@ -1,0 +1,601 @@
+/-! # Leemath.Algebra
+
+Groups, rings and fields: the minimal hierarchy. The class fields are the axioms;
+right inverses, cancellation, `a⁻¹⁻¹ = a`, `zero_add`, `neg_neg`, `mul_zero`, … are theorems.
+
+Every `Leemath.CommRing` is also a `CommRing` of `Std.CommRing` (`CommRing.toStd`), so Lee's
+`ring` tactic proves identities over it (it replaces lean-minilib's `ring_ac`).
+-/
+import Leemath.Logic
+import Std.CommRing
+
+namespace Leemath
+
+/-! ## Natural powers -/
+
+/-- `a ^ n` for any multiplication with a unit. -/
+def npow {R : Type} [Mul R] [One R] (a : R) : Nat → R
+  | 0 => One.one
+  | n + 1 => npow a n * a
+
+theorem npow_zero {R : Type} [Mul R] [One R] (a : R) : npow a 0 = One.one unfolding npow := rfl
+
+theorem npow_succ {R : Type} [Mul R] [One R] (a : R) (n : Nat) :
+    npow a (n + 1) = npow a n * a unfolding npow := rfl
+
+/-! ## Monoids -/
+
+class Monoid (G : Type) extends Mul G where
+  one : G
+  mul_assoc : ∀ a b c : G, a * b * c = a * (b * c)
+  one_mul : ∀ a : G, one * a = a
+  mul_one : ∀ a : G, a * one = a
+
+namespace Monoid
+
+variable {G : Type} [Monoid G]
+
+instance : One G := ⟨Monoid.one⟩
+
+theorem one_eq : (One.one : G) = Monoid.one := rfl
+
+/-- `a^(m+n) = a^m · a^n`. -/
+theorem pow_add (a : G) (m n : Nat) : npow a (m + n) = npow a m * npow a n := by
+  induction n with
+  | zero =>
+    rw [Nat.add_zero, npow_zero, one_eq, mul_one]
+  | succ n ih =>
+    have he : m + (n + 1) = m + n + 1 := by omega
+    rw [he, npow_succ, ih, npow_succ, mul_assoc]
+
+theorem npow_one (a : G) : npow a 1 = a := by
+  rw [npow_succ, npow_zero, one_eq, one_mul]
+
+theorem one_unique (e : G) (h1 : ∀ a, e * a = a) : e = Monoid.one := by
+  rw [← h1 Monoid.one, mul_one]
+
+end Monoid
+
+/-! ## Groups -/
+
+class Group (G : Type) extends Monoid G where
+  inv : G → G
+  mul_left_inv : ∀ a : G, inv a * a = Monoid.one
+
+namespace Group
+
+open Monoid
+
+variable {G : Type} [Group G]
+
+/-- Left cancellation. -/
+theorem mul_left_cancel (a x y : G) (h : a * x = a * y) : x = y := by
+  rw [← one_mul x, ← one_mul y, ← mul_left_inv a, mul_assoc, mul_assoc, h]
+
+/-- Right inverses follow from left inverses. -/
+theorem mul_right_inv (a : G) : a * inv a = Monoid.one :=
+  mul_left_cancel (inv a) (a * inv a) Monoid.one
+    (by rw [← mul_assoc, mul_left_inv, one_mul, mul_one])
+
+/-- Right cancellation. -/
+theorem mul_right_cancel (x a y : G) (h : x * a = y * a) : x = y := by
+  have h1 : x * a * inv a = y * a * inv a := by rw [h]
+  rw [mul_assoc, mul_assoc, mul_right_inv, mul_one, mul_one] at h1
+  exact h1
+
+/-- Inverses are unique: `b * a = 1` and `a * c = 1` give `b = c`. -/
+theorem inv_unique {a b c : G} (h1 : b * a = Monoid.one) (h2 : a * c = Monoid.one) : b = c := by
+  rw [← mul_one b, ← h2, ← mul_assoc, h1, one_mul]
+
+theorem inv_inv (a : G) : inv (inv a) = a :=
+  inv_unique (mul_left_inv (inv a)) (mul_left_inv a)
+
+theorem one_inv : inv (Monoid.one : G) = Monoid.one := by
+  have h := mul_right_inv (Monoid.one : G)
+  rw [one_mul] at h
+  exact h
+
+end Group
+
+/-! ## Rings -/
+
+class Ring (R : Type) extends Zero R, One R, Add R, Mul R, Neg R where
+  add_assoc : ∀ a b c : R, a + b + c = a + (b + c)
+  add_comm : ∀ a b : R, a + b = b + a
+  add_zero : ∀ a : R, a + 0 = a
+  add_left_neg : ∀ a : R, -a + a = 0
+  mul_assoc : ∀ a b c : R, a * b * c = a * (b * c)
+  one_mul : ∀ a : R, 1 * a = a
+  mul_one : ∀ a : R, a * 1 = a
+  left_distrib : ∀ a b c : R, a * (b + c) = a * b + a * c
+  right_distrib : ∀ a b c : R, (a + b) * c = a * c + b * c
+  zero_ne_one : (0 : R) ≠ 1
+
+namespace Ring
+
+variable {R : Type} [Ring R]
+
+/-- Subtraction. -/
+instance : Sub R := ⟨fun a b => a + -b⟩
+
+theorem sub_eq_add_neg (a b : R) : a - b = a + -b := rfl
+
+theorem zero_add (a : R) : 0 + a = a := by rw [add_comm, add_zero]
+
+theorem add_right_neg (a : R) : a + -a = 0 := by rw [add_comm, add_left_neg]
+
+theorem add_left_cancel (a x y : R) (h : a + x = a + y) : x = y := by
+  have h1 : -a + (a + x) = -a + (a + y) := by rw [h]
+  rw [← add_assoc, ← add_assoc, add_left_neg, zero_add, zero_add] at h1
+  exact h1
+
+theorem add_right_cancel (x a y : R) (h : x + a = y + a) : x = y := by
+  rw [add_comm x a, add_comm y a] at h
+  exact add_left_cancel a x y h
+
+theorem neg_unique {a b : R} (h : b + a = 0) : b = -a := by
+  rw [← add_zero b, ← add_right_neg a, ← add_assoc, h, zero_add]
+
+theorem neg_neg (a : R) : - -a = a := (neg_unique (add_right_neg a)).symm
+
+theorem neg_zero : -(0 : R) = 0 := (neg_unique (add_zero (0 : R))).symm
+
+theorem mul_zero (a : R) : a * 0 = 0 := by
+  have h : a * 0 + 0 = a * 0 + a * 0 := by
+    rw [add_zero, ← left_distrib, add_zero]
+  exact (add_left_cancel _ _ _ h).symm
+
+theorem zero_mul (a : R) : 0 * a = 0 := by
+  have h : 0 * a + 0 = 0 * a + 0 * a := by
+    rw [add_zero, ← right_distrib, add_zero]
+  exact (add_left_cancel _ _ _ h).symm
+
+theorem neg_mul (a b : R) : -a * b = -(a * b) := by
+  apply neg_unique
+  rw [← right_distrib, add_left_neg, zero_mul]
+
+theorem mul_neg (a b : R) : a * -b = -(a * b) := by
+  apply neg_unique
+  rw [← left_distrib, add_left_neg, mul_zero]
+
+theorem neg_add (a b : R) : -(a + b) = -a + -b := by
+  apply Eq.symm
+  apply neg_unique
+  rw [add_assoc, ← add_assoc (-b) a b, add_comm (-b) a, add_assoc a (-b) b, add_left_neg,
+    add_zero, add_left_neg]
+
+theorem sub_zero (a : R) : a - 0 = a := by
+  rw [sub_eq_add_neg, neg_zero, add_zero]
+
+theorem add_sub_cancel (a b : R) : a + b - b = a := by
+  rw [sub_eq_add_neg, add_assoc, add_right_neg, add_zero]
+
+theorem sub_add_cancel (a b : R) : (a - b) + b = a := by
+  rw [sub_eq_add_neg, add_assoc, add_left_neg, add_zero]
+
+theorem neg_sub (a b : R) : -(a - b) = -a + b := by
+  rw [sub_eq_add_neg, neg_add, neg_neg]
+
+theorem sub_add_sub_cancel (a b c : R) : (a - b) + (b - c) = a - c := by
+  rw [sub_eq_add_neg a b, sub_eq_add_neg b c, add_assoc a (-b) (b + -c),
+    ← add_assoc (-b) b (-c), add_left_neg, zero_add, ← sub_eq_add_neg]
+
+theorem sub_sub_sub_cancel_right (a b c : R) : a - c - (b - c) = a - b := by
+  rw [sub_eq_add_neg (a - c), neg_sub, add_comm (-b) c, ← sub_eq_add_neg c b,
+    sub_add_sub_cancel a c b]
+
+theorem sub_swap (a b : R) : a - b = -(b - a) := by
+  rw [neg_sub, sub_eq_add_neg, add_comm]
+
+theorem sub_eq_zero {a b : R} (h : a - b = 0) : a = b := by
+  rw [← sub_add_cancel a b, h, zero_add]
+
+theorem eq_sub_of_add_eq {a b c : R} (h : a + b = c) : b = c - a := by
+  rw [← h, sub_eq_add_neg, add_comm a b, add_assoc, add_right_neg, add_zero]
+
+/-- The square. -/
+def sq (a : R) : R := a * a
+
+theorem sq_eq (a : R) : sq a = a * a unfolding sq := rfl
+
+theorem sq_neg (a : R) : sq (-a) = sq a := by
+  rw [sq_eq, sq_eq, mul_neg, neg_mul, neg_neg]
+
+/-- Expanding a square of a sum (no numeral `2`). -/
+theorem sq_add (a b : R) : sq (a + b) = sq a + b * a + (a * b + sq b) := by
+  rw [sq_eq, sq_eq, sq_eq, left_distrib, right_distrib, right_distrib, add_assoc]
+
+theorem sq_sub (a b : R) : sq (a - b) = sq a + -(b * a) + (-(a * b) + sq b) := by
+  rw [sub_eq_add_neg, sq_add, sq_neg, neg_mul, mul_neg]
+
+theorem mul_sub (a b c : R) : a * (b - c) = a * b - a * c := by
+  rw [sub_eq_add_neg b c, left_distrib, mul_neg, ← sub_eq_add_neg]
+
+theorem sub_mul (a b c : R) : (a - b) * c = a * c - b * c := by
+  rw [sub_eq_add_neg a b, right_distrib, neg_mul, ← sub_eq_add_neg]
+
+theorem sub_self (a : R) : a - a = 0 := add_right_neg a
+
+end Ring
+
+/-! ## Commutative rings -/
+
+class CommRing (R : Type) extends Ring R where
+  mul_comm : ∀ a b : R, a * b = b * a
+
+namespace CommRing
+
+open Leemath.Ring
+
+variable {R : Type} [CommRing R]
+
+theorem mul_left_comm (a b c : R) : a * (b * c) = b * (a * c) := by
+  rw [← mul_assoc, mul_comm a b, mul_assoc]
+
+theorem add_left_comm (a b c : R) : a + (b + c) = b + (a + c) := by
+  rw [← add_assoc, add_comm a b, add_assoc]
+
+/-! ### The bridge to `Std.CommRing`
+
+The integers map in by `intCastR i = natCastR (posPart i) - natCastR (negPart i)`;
+with it every `Leemath.CommRing` is a `_root_.CommRing`, so `ring` works. -/
+
+/-- `n ↦ 1 + ⋯ + 1`. -/
+def natCastR : Nat → R
+  | 0 => 0
+  | n + 1 => natCastR n + 1
+
+theorem natCastR_zero : natCastR (R := R) 0 = 0 unfolding natCastR := rfl
+
+theorem natCastR_succ (n : Nat) : natCastR (R := R) (n + 1) = natCastR n + 1
+    unfolding natCastR := rfl
+
+theorem natCastR_add (m n : Nat) : natCastR (R := R) (m + n) = natCastR m + natCastR n := by
+  induction n with
+  | zero => rw [Nat.add_zero, natCastR_zero, add_zero]
+  | succ n ih =>
+    rw [← Nat.add_assoc, natCastR_succ, natCastR_succ, ih, add_assoc]
+
+theorem natCastR_mul (m n : Nat) : natCastR (R := R) (m * n) = natCastR m * natCastR n := by
+  induction n with
+  | zero => rw [Nat.mul_zero, natCastR_zero, mul_zero]
+  | succ n ih =>
+    rw [Nat.mul_succ, natCastR_add, ih, natCastR_succ, left_distrib, mul_one]
+
+/-- `i ↦ posPart i - negPart i`. -/
+def intCastR (i : Int) : R := natCastR (Int.posPart i) - natCastR (Int.negPart i)
+
+instance (priority := low) : IntCast R := ⟨intCastR⟩
+
+theorem intCast_eq (i : Int) :
+    (i : R) = natCastR (Int.posPart i) - natCastR (Int.negPart i) unfolding intCastR := rfl
+
+theorem neg_add_cancel_left (u v : R) : -u + (u + v) = v := by
+  rw [← add_assoc, add_left_neg, zero_add]
+
+theorem sub_eq_sub_of_add_eq {x y z w : R} (h : x + w = z + y) : x - y = z - w := by
+  apply add_right_cancel _ (y + w)
+  rw [sub_eq_add_neg, sub_eq_add_neg, add_assoc, neg_add_cancel_left, h, add_comm y w,
+    add_assoc, neg_add_cancel_left]
+
+/-- `p - q = a - b` in `R` when `p + b = a + q` in `Nat`. -/
+theorem natCastR_sub_eq {p q a b : Nat} (h : p + b = a + q) :
+    natCastR (R := R) p - natCastR q = natCastR a - natCastR b := by
+  have h2 : natCastR (R := R) p + natCastR b = natCastR a + natCastR q := by
+    rw [← natCastR_add, ← natCastR_add, h]
+  exact sub_eq_sub_of_add_eq h2
+
+theorem intCast_subNatNat (a b : Nat) :
+    ((Int.subNatNat a b : Int) : R) = natCastR a - natCastR b := by
+  rw [intCast_eq]
+  apply natCastR_sub_eq
+  exact Int.posPart_sub a b
+
+theorem sub_add_sub (a b c d : R) : (a - b) + (c - d) = (a + c) - (b + d) := by
+  rw [sub_eq_add_neg, sub_eq_add_neg, sub_eq_add_neg, neg_add, add_assoc, add_assoc,
+    add_left_comm (-b) c (-d)]
+
+theorem add_neg_cancel_left (u v : R) : u + (-u + v) = v := by
+  rw [← add_assoc, add_right_neg, zero_add]
+
+theorem sub_sub_sub (x y z w : R) : (x - y) - (z - w) = (x + w) - (y + z) := by
+  apply sub_eq_sub_of_add_eq
+  rw [sub_eq_add_neg x y, add_assoc, neg_add_cancel_left, sub_eq_add_neg z w, add_comm z (-w),
+    add_assoc, add_neg_cancel_left]
+
+theorem sub_mul_sub (a b c d : R) :
+    (a - b) * (c - d) = (a * c + b * d) - (a * d + b * c) := by
+  rw [sub_mul, mul_sub, mul_sub, sub_sub_sub]
+
+theorem intCast_ofNat (n : Nat) : ((Int.ofNat n : Int) : R) = natCastR n
+    unfolding Int.posPart Int.negPart := by
+  rw [intCast_eq]
+  show natCastR n - natCastR 0 = natCastR n
+  rw [natCastR_zero, sub_zero]
+
+theorem intCast_negSucc (n : Nat) : ((Int.negSucc n : Int) : R) = -natCastR (n + 1)
+    unfolding Int.posPart Int.negPart := by
+  rw [intCast_eq]
+  show natCastR 0 - natCastR (n + 1) = -natCastR (n + 1)
+  rw [natCastR_zero, sub_eq_add_neg, zero_add]
+
+theorem int_add_eq (m n : Int) :
+    m + n = Int.subNatNat (Int.posPart m + Int.posPart n) (Int.negPart m + Int.negPart n)
+    unfolding Int.add := rfl
+
+theorem int_mul_eq (m n : Int) :
+    m * n = Int.subNatNat (Int.posPart m * Int.posPart n + Int.negPart m * Int.negPart n)
+      (Int.posPart m * Int.negPart n + Int.negPart m * Int.posPart n)
+    unfolding Int.mul := rfl
+
+theorem int_zero_eq : (0 : Int) = Int.ofNat 0 := rfl
+theorem int_one_eq : (1 : Int) = Int.ofNat 1 := rfl
+
+/-- Every `Leemath.CommRing` is a `Std.CommRing`. -/
+instance (priority := low) toStd : _root_.CommRing R where
+  add_assoc := Ring.add_assoc
+  add_comm := Ring.add_comm
+  mul_assoc := Ring.mul_assoc
+  mul_comm := CommRing.mul_comm
+  mul_add := Ring.left_distrib
+  sub_eq_add_neg := fun _ _ => rfl
+  neg_eq := fun a => by
+    rw [intCast_negSucc, natCastR_succ, natCastR_zero, zero_add, neg_mul, one_mul]
+  intCast_add := fun m n => by
+    rw [int_add_eq, intCast_subNatNat, intCast_eq m, intCast_eq n, sub_add_sub, natCastR_add,
+      natCastR_add]
+  intCast_mul := fun m n => by
+    rw [int_mul_eq, intCast_subNatNat, intCast_eq m, intCast_eq n, sub_mul_sub, natCastR_add,
+      natCastR_add, natCastR_mul, natCastR_mul, natCastR_mul, natCastR_mul]
+  zero_add := fun a => by
+    rw [int_zero_eq, intCast_ofNat, natCastR_zero, zero_add]
+  one_mul := fun a => by
+    rw [int_one_eq, intCast_ofNat, natCastR_succ, natCastR_zero, zero_add, one_mul]
+  zero_mul := fun a => by
+    rw [int_zero_eq, intCast_ofNat, natCastR_zero, zero_mul]
+
+theorem intCast_zero : ((0 : Int) : R) = 0 := by
+  rw [int_zero_eq, intCast_ofNat, natCastR_zero]
+
+theorem intCast_one : ((1 : Int) : R) = 1 := by
+  rw [int_one_eq, intCast_ofNat, natCastR_succ, natCastR_zero, zero_add]
+
+end CommRing
+
+namespace CommRing
+
+open Leemath.Ring
+
+variable {R : Type} [CommRing R]
+
+theorem sub_add_distrib (a b c : R) : a - (b + c) = (a - b) - c := by ring
+
+theorem sub_self_add (a b : R) : a - (a + b) = -b := by ring
+
+theorem sub_add_right (a b c : R) : (a + b) - c = a + (b - c) := by ring
+
+/-- If two halves make one, subtracting one half leaves the other. -/
+theorem sub_mul_self {c : R} (h : c + c = 1) (x : R) : x - x * c = x * c := by
+  have e : x * (c + c) - x * c = x * c := by ring
+  rw [h, mul_one] at e
+  exact e
+
+theorem sq_mul (a x : R) : sq (a * x) = a * a * sq x := by
+  rw [sq_eq, sq_eq]
+  ring
+
+theorem add_add_neg_add (a b : R) : (a + b) + (a + -b) = a + a := by ring
+
+theorem add_add_right (p q d : R) : (p + d) + (q + d) = (p + q) + (d + d) := by ring
+
+theorem add_add_left (a x y : R) : (a + x) + (a + y) = (a + a) + (x + y) := by ring
+
+theorem pair_neg_pair (x : R) : (x + x) + ((-x) + (-x)) = 0 := by
+  rw [← intCast_zero]
+  ring
+
+theorem add_add_swap (a b c d : R) : (a + b) + (c + d) = (a + c) + (b + d) := by ring
+
+theorem add_sub_add (a b c d : R) : (a + b) - (c + d) = (a - c) + (b - d) := by ring
+
+theorem npow_two (a : R) : npow a 2 = sq a := by
+  rw [npow_succ, npow_succ, npow_zero, sq_eq]
+  show 1 * a * a = a * a
+  rw [one_mul]
+
+theorem sub_sub_self (a b : R) : a - (a - b) = b := by ring
+
+/-- Difference of squares. -/
+theorem mul_sub_mul_add (a b : R) : (a - b) * (a + b) = a * a - b * b := by ring
+
+end CommRing
+
+/-! ## Fields -/
+
+class Field (F : Type) extends CommRing F where
+  inv : F → F
+  mul_inv_cancel : ∀ a : F, a ≠ 0 → a * inv a = 1
+
+namespace Field
+
+open Leemath.Ring Leemath.CommRing
+
+variable {F : Type} [Field F]
+
+theorem inv_mul_cancel (a : F) (ha : a ≠ 0) : inv a * a = 1 := by
+  rw [CommRing.mul_comm, mul_inv_cancel a ha]
+
+theorem inv_ne_zero (a : F) (ha : a ≠ 0) : inv a ≠ 0 := by
+  intro h
+  have h1 : a * inv a = a * 0 := by rw [h]
+  rw [mul_inv_cancel a ha, mul_zero] at h1
+  exact Ring.zero_ne_one h1.symm
+
+theorem mul_left_cancel (a : F) (ha : a ≠ 0) (x y : F) (h : a * x = a * y) : x = y := by
+  rw [← one_mul x, ← one_mul y, ← inv_mul_cancel a ha, Ring.mul_assoc, Ring.mul_assoc, h]
+
+theorem mul_eq_zero (a b : F) (h : a * b = 0) : a = 0 ∨ b = 0 := by
+  cases em (a = 0) with
+  | inl h0 => exact Or.inl h0
+  | inr h0 =>
+    apply Or.inr
+    rw [← one_mul b, ← inv_mul_cancel a h0, Ring.mul_assoc, h, mul_zero]
+
+theorem sq_eq_zero {a : F} (h : sq a = 0) : a = 0 := by
+  rw [sq_eq] at h
+  cases mul_eq_zero a a h with
+  | inl h0 => exact h0
+  | inr h0 => exact h0
+
+theorem inv_inv (a : F) (ha : a ≠ 0) : inv (inv a) = a := by
+  have h1 : inv a * inv (inv a) = 1 := mul_inv_cancel (inv a) (inv_ne_zero a ha)
+  have h2 : inv a * a = 1 := inv_mul_cancel a ha
+  exact mul_left_cancel (inv a) (inv_ne_zero a ha) _ _ (by rw [h1, h2])
+
+/-- Division. -/
+instance : Div F := ⟨fun a b => a * inv b⟩
+
+theorem div_eq_mul_inv (a b : F) : a / b = a * inv b := rfl
+
+theorem div_self (a : F) (ha : a ≠ 0) : a / a = 1 := mul_inv_cancel a ha
+
+theorem div_add_distrib (a b c : F) : (a + b) / c = a / c + b / c := by
+  rw [div_eq_mul_inv, div_eq_mul_inv, div_eq_mul_inv, right_distrib]
+
+theorem div_mul_div_cancel (a b c : F) (hb : b ≠ 0) : (a / b) * (b / c) = a / c := by
+  rw [div_eq_mul_inv, div_eq_mul_inv, div_eq_mul_inv]
+  have e : a * inv b * (b * inv c) = a * inv c * (inv b * b) := by ring
+  rw [e, inv_mul_cancel b hb, mul_one]
+
+theorem mul_div_mul (a b c : F) : a * b / c = a / c * b := by
+  rw [div_eq_mul_inv, div_eq_mul_inv]
+  ring
+
+theorem mul_div_assoc (a b c : F) : a * b / c = a * (b / c) := by
+  rw [div_eq_mul_inv, div_eq_mul_inv, Ring.mul_assoc]
+
+/-- Cross multiplication: `a·d = c·b` (`b, d ≠ 0`) gives `a/b = c/d`. -/
+theorem div_eq_div_of_mul_eq {a b c d : F} (hb : b ≠ 0) (hd : d ≠ 0) (h : a * d = c * b) :
+    a / b = c / d := by
+  have e1 : a / b = a * d * (inv b * inv d) := by
+    rw [div_eq_mul_inv]
+    have e : a * d * (inv b * inv d) = a * inv b * (d * inv d) := by ring
+    rw [e, mul_inv_cancel d hd, mul_one]
+  have e2 : c / d = c * b * (inv b * inv d) := by
+    rw [div_eq_mul_inv]
+    have e : c * b * (inv b * inv d) = c * inv d * (b * inv b) := by ring
+    rw [e, mul_inv_cancel b hb, mul_one]
+  rw [e1, e2, h]
+
+theorem inv_eq_of_mul_eq_one {a b : F} (h : a * b = 1) : inv a = b := by
+  have ha : a ≠ 0 := fun h0 => Ring.zero_ne_one (by rw [← h, h0, zero_mul])
+  rw [← mul_one (inv a), ← h, ← Ring.mul_assoc, inv_mul_cancel a ha, one_mul]
+
+theorem div_eq_inv_div {x y : F} (hx : x ≠ 0) (hy : y ≠ 0) : x / y = inv (y / x) := by
+  apply Eq.symm
+  apply inv_eq_of_mul_eq_one
+  rw [div_eq_mul_inv, div_eq_mul_inv]
+  have e : y * inv x * (x * inv y) = (y * inv y) * (x * inv x) := by ring
+  rw [e, mul_inv_cancel y hy, mul_inv_cancel x hx, one_mul]
+
+/-! ## Quadratic equations over any field -/
+
+theorem eq_or_eq_neg_of_mul_self_eq {y s : F} (h : y * y = s * s) : y = s ∨ y = -s := by
+  have h0 : (y - s) * (y + s) = 0 := by rw [mul_sub_mul_add, h, sub_self]
+  cases mul_eq_zero _ _ h0 with
+  | inl h1 => exact Or.inl (sub_eq_zero h1)
+  | inr h1 =>
+    apply Or.inr
+    have h2 : y = (y + s) + -s := by ring
+    rw [h2, h1, zero_add]
+
+/-- Completing the square (`t` stands for `2`). -/
+theorem complete_square {t : F} (ht : t = 1 + 1) (a b c x : F) :
+    t * t * a * (a * x * x + b * x + c)
+      = (t * a * x + b) * (t * a * x + b) - (b * b - t * t * a * c) := by
+  rw [ht, ← intCast_one]
+  ring
+
+/-- **The quadratic formula over any field**: with `t = 1 + 1 ≠ 0`, `a ≠ 0` and
+`s² = b² − t²ac`, `ax² + bx + c = 0 ⇔ x = (−b + s)/(ta) ∨ x = (−b − s)/(ta)`. -/
+theorem quadratic_eq_zero_iff {t a b c s x : F} (ht : t = 1 + 1) (h2 : t ≠ 0) (ha : a ≠ 0)
+    (hs : b * b - t * t * a * c = s * s) :
+    a * x * x + b * x + c = 0 ↔ x = (-b + s) / (t * a) ∨ x = (-b - s) / (t * a) := by
+  have h2a : t * a ≠ 0 := fun h => by
+    cases mul_eq_zero _ _ h with
+    | inl h' => exact h2 h'
+    | inr h' => exact ha h'
+  have h4a : t * t * a ≠ 0 := fun h => by
+    rw [Ring.mul_assoc] at h
+    cases mul_eq_zero _ _ h with
+    | inl h' => exact h2 h'
+    | inr h' => exact h2a h'
+  have hdiv : ∀ y : F, y / (t * a) * (t * a) = y := fun y => by
+    rw [div_eq_mul_inv, Ring.mul_assoc, inv_mul_cancel _ h2a, mul_one]
+  have hsolve : ∀ y : F, x = (y - b) / (t * a) ↔ t * a * x + b = y := by
+    intro y
+    constructor
+    · intro hx
+      rw [hx, CommRing.mul_comm, hdiv, sub_add_cancel]
+    · intro hy
+      apply mul_left_cancel (t * a) h2a
+      rw [CommRing.mul_comm (t * a) ((y - b) / (t * a)), hdiv, ← hy, add_sub_cancel]
+  have e1 : -b + s = s - b := by ring
+  have e2 : -b - s = -s - b := by ring
+  rw [e1, e2, hsolve, hsolve]
+  constructor
+  · intro hq
+    apply eq_or_eq_neg_of_mul_self_eq
+    have h := complete_square ht a b c x
+    rw [hq, mul_zero] at h
+    rw [← hs]
+    exact sub_eq_zero h.symm
+  · intro hy
+    have hsq : (t * a * x + b) * (t * a * x + b) = b * b - t * t * a * c := by
+      cases hy with
+      | inl h => rw [h, hs]
+      | inr h => rw [h, neg_mul, mul_neg, neg_neg, hs]
+    have h := complete_square ht a b c x
+    rw [hsq, sub_self] at h
+    cases mul_eq_zero _ _ h with
+    | inl h' => exact absurd h' h4a
+    | inr h' => exact h'
+
+/-- **Vieta's formulas** over any field (`t = 1 + 1`). -/
+theorem vieta {t a b c d : F} (ht : t = 1 + 1) (h2 : t ≠ 0) (ha : a ≠ 0)
+    (hd : b * b - t * t * a * c = d * d) :
+    a * ((-b + d) / (t * a) + (-b - d) / (t * a)) = -b ∧
+      a * ((-b + d) / (t * a) * ((-b - d) / (t * a))) = c := by
+  have hta : t * a ≠ 0 := fun h => by
+    cases mul_eq_zero _ _ h with
+    | inl h' => exact h2 h'
+    | inr h' => exact ha h'
+  have hk : t * a * inv (t * a) = 1 := mul_inv_cancel _ hta
+  rw [div_eq_mul_inv, div_eq_mul_inv]
+  generalize inv (t * a) = k at hk
+  constructor
+  · have e : a * ((-b + d) * k + (-b - d) * k) = -b * (t * a * k) := by
+      rw [ht, ← intCast_one]
+      ring
+    rw [e, hk, mul_one]
+  · have hbd : b * b - d * d = t * t * a * c := by
+      rw [← hd]
+      ring
+    have e : a * ((-b + d) * k * ((-b - d) * k)) = a * k * k * (b * b - d * d) := by ring
+    have e2 : a * k * k * (t * t * a * c) = c * ((t * a * k) * (t * a * k)) := by ring
+    rw [e, hbd, e2, hk, mul_one, mul_one]
+
+/-- Factoring a quadratic: `ax² + bx + c = a(x − r)(x − s)`. -/
+theorem quadratic_factor {t a b c d : F} (ht : t = 1 + 1) (h2 : t ≠ 0) (ha : a ≠ 0)
+    (hd : b * b - t * t * a * c = d * d) (x : F) :
+    a * x * x + b * x + c
+      = a * ((x - (-b + d) / (t * a)) * (x - (-b - d) / (t * a))) := by
+  obtain ⟨hsum, hprod⟩ := vieta ht h2 ha hd
+  generalize (-b + d) / (t * a) = r at hsum hprod
+  generalize (-b - d) / (t * a) = s at hsum hprod
+  have e : a * ((x - r) * (x - s)) = a * x * x + -(a * (r + s)) * x + a * (r * s) := by ring
+  rw [e, hsum, hprod, neg_neg]
+
+end Field
+
+end Leemath

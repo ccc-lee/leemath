@@ -1,0 +1,5 @@
+[package]
+name = "leemath"
+version = "0.1.0"
+description = "A small mathlib for Lee, ported from lean-minilib"
+main = "src/Leemath.lee"

@@ -1,0 +1,174 @@
+/-! # Leemath.Logic
+
+Propositional and first-order logic: the minimal core.
+
+Classical reasoning uses `Classical.em` from `Std.Classical` (derived there from
+`propext` and `Classical.choice`); lean-minilib's own axiom `em` is not needed.
+-/
+import Std.Classical
+import Std.Arith
+
+namespace Leemath
+
+/-- Excluded middle. -/
+theorem em (p : Prop) : p ∨ ¬p := Classical.em p
+
+/-- Proof by contradiction. -/
+theorem by_contra {p : Prop} (h : ¬p → False) : p := by
+  cases em p with
+  | inl hp => exact hp
+  | inr hnp => exact absurd hnp h
+
+/-- Double negation elimination. -/
+theorem dne {p : Prop} (h : ¬¬p) : p := by_contra (fun hn => h hn)
+
+/-- `¬¬p ↔ p`. -/
+theorem not_not {p : Prop} : ¬¬p ↔ p := ⟨dne, fun h hn => hn h⟩
+
+theorem imp_refl (p : Prop) : p → p := fun h => h
+
+theorem imp_trans {p q r : Prop} (h1 : p → q) (h2 : q → r) : p → r :=
+  fun hp => h2 (h1 hp)
+
+theorem and_comm {p q : Prop} : p ∧ q ↔ q ∧ p :=
+  ⟨fun h => ⟨h.right, h.left⟩, fun h => ⟨h.right, h.left⟩⟩
+
+theorem and_assoc {p q r : Prop} : (p ∧ q) ∧ r ↔ p ∧ (q ∧ r) :=
+  ⟨fun h => ⟨h.left.left, h.left.right, h.right⟩,
+   fun h => ⟨⟨h.left, h.right.left⟩, h.right.right⟩⟩
+
+theorem or_comm {p q : Prop} : p ∨ q ↔ q ∨ p :=
+  ⟨Or.symm, Or.symm⟩
+
+theorem or_assoc {p q r : Prop} : (p ∨ q) ∨ r ↔ p ∨ (q ∨ r) := by
+  constructor
+  · intro h
+    rcases h with (hp | hq) | hr
+    · exact Or.inl hp
+    · exact Or.inr (Or.inl hq)
+    · exact Or.inr (Or.inr hr)
+  · intro h
+    rcases h with hp | hq | hr
+    · exact Or.inl (Or.inl hp)
+    · exact Or.inl (Or.inr hq)
+    · exact Or.inr hr
+
+/-- De Morgan (disjunction), intuitionistic. -/
+theorem demorgan_or {p q : Prop} : ¬(p ∨ q) ↔ ¬p ∧ ¬q :=
+  ⟨fun h => ⟨fun hp => h (Or.inl hp), fun hq => h (Or.inr hq)⟩,
+   fun h hpq => by
+    cases hpq with
+    | inl hp => exact h.left hp
+    | inr hq => exact h.right hq⟩
+
+/-- De Morgan (conjunction), classical. -/
+theorem demorgan_and {p q : Prop} : ¬(p ∧ q) ↔ ¬p ∨ ¬q := by
+  constructor
+  · intro h
+    cases em p with
+    | inl hp => exact Or.inr (fun hq => h ⟨hp, hq⟩)
+    | inr hnp => exact Or.inl hnp
+  · intro h hpq
+    cases h with
+    | inl hnp => exact hnp hpq.left
+    | inr hnq => exact hnq hpq.right
+
+/-- Contraposition. -/
+theorem contraposition {p q : Prop} (h : p → q) : ¬q → ¬p :=
+  fun hnq hp => hnq (h hp)
+
+/-- A negated implication, classically. -/
+theorem not_imp {p q : Prop} : ¬(p → q) ↔ p ∧ ¬q := by
+  constructor
+  · intro h
+    have hp : p := dne (fun hnp => h (fun hp => absurd hp hnp))
+    have hnq : ¬q := fun hq => h (fun _ => hq)
+    exact ⟨hp, hnq⟩
+  · intro h hi
+    exact h.right (hi h.left)
+
+theorem not_false_iff_true {p : Prop} : (¬p → False) ↔ p :=
+  ⟨by_contra, fun hp hnp => absurd hp hnp⟩
+
+theorem forall_and_distrib {α : Sort u} {p q : α → Prop} :
+    (∀ x, p x ∧ q x) ↔ (∀ x, p x) ∧ (∀ x, q x) :=
+  ⟨fun h => ⟨fun x => (h x).left, fun x => (h x).right⟩,
+   fun h x => ⟨h.left x, h.right x⟩⟩
+
+theorem and_or_distrib_left {p q r : Prop} : p ∧ (q ∨ r) ↔ (p ∧ q) ∨ (p ∧ r) := by
+  constructor
+  · intro h
+    cases h.right with
+    | inl hq => exact Or.inl ⟨h.left, hq⟩
+    | inr hr => exact Or.inr ⟨h.left, hr⟩
+  · intro h
+    cases h with
+    | inl hpq => exact ⟨hpq.left, Or.inl hpq.right⟩
+    | inr hpr => exact ⟨hpr.left, Or.inr hpr.right⟩
+
+theorem or_and_distrib_left {p q r : Prop} : p ∨ (q ∧ r) ↔ (p ∨ q) ∧ (p ∨ r) := by
+  constructor
+  · intro h
+    cases h with
+    | inl hp => exact ⟨Or.inl hp, Or.inl hp⟩
+    | inr hqr => exact ⟨Or.inr hqr.left, Or.inr hqr.right⟩
+  · intro h
+    cases em p with
+    | inl hp => exact Or.inl hp
+    | inr hnp =>
+      cases h.left with
+      | inl hp => exact absurd hp hnp
+      | inr hq =>
+        cases h.right with
+        | inl hp => exact absurd hp hnp
+        | inr hr => exact Or.inr ⟨hq, hr⟩
+
+theorem exists_or_distrib {α : Sort u} {p q : α → Prop} :
+    (∃ x, p x ∨ q x) ↔ (∃ x, p x) ∨ (∃ x, q x) := by
+  constructor
+  · intro h
+    obtain ⟨x, hx⟩ := h
+    cases hx with
+    | inl hp => exact Or.inl ⟨x, hp⟩
+    | inr hq => exact Or.inr ⟨x, hq⟩
+  · intro h
+    cases h with
+    | inl hx =>
+      obtain ⟨x, hp⟩ := hx
+      exact ⟨x, Or.inl hp⟩
+    | inr hx =>
+      obtain ⟨x, hq⟩ := hx
+      exact ⟨x, Or.inr hq⟩
+
+/-- `¬∀ ↔ ∃¬`, classically. -/
+theorem not_forall {α : Sort u} {p : α → Prop} : ¬(∀ x, p x) ↔ ∃ x, ¬p x := by
+  constructor
+  · intro h
+    cases em (∃ x, ¬p x) with
+    | inl hex => exact hex
+    | inr hnex => exact absurd (fun x => dne (fun hnp => hnex ⟨x, hnp⟩)) h
+  · intro h hall
+    obtain ⟨x, hnp⟩ := h
+    exact hnp (hall x)
+
+/-- Peano's third axiom: a successor is not zero. -/
+theorem succ_ne_zero (n : Nat) : n + 1 ≠ 0 := by omega
+
+/-- Peano induction. -/
+theorem peano_induction {P : Nat → Prop} (h0 : P 0) (hs : ∀ n, P n → P (n + 1)) :
+    ∀ n, P n := by
+  intro n
+  induction n with
+  | zero => exact h0
+  | succ k ih => exact hs k ih
+
+/-- **Russell's paradox** (barber form): no `s` relates to exactly the `x`
+that do not relate to themselves. -/
+theorem russell {α : Type} (r : α → α → Prop) : ¬∃ s, ∀ x, r x s ↔ ¬r x x := by
+  intro h
+  obtain ⟨s, hs⟩ := h
+  have h := hs s
+  have hn : ¬r s s := fun hr => h.mp hr hr
+  exact hn (h.mpr hn)
+
+end Leemath
