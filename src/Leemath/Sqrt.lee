@@ -1,0 +1,254 @@
+/-! # Leemath.Sqrt
+
+The **square root** of a nonnegative real, and the two-dimensional Cauchy–Schwarz and Minkowski
+(triangle) inequalities. Ported from lean-minilib's `Minilib/Sqrt.lean`.
+
+- Existence (`exists_sqrt`) comes straight from the **intermediate value theorem** (`x ↦ x²` is
+  continuous on `[0, a + 1]`), without redoing the sup argument of `sqrt2_exists`.
+- `sqrt a` is fixed with `Classical.choose`; it is `0` for `a < 0`.
+- Uniqueness rests on "nonnegative numbers with equal squares are equal"
+  (`eq_of_mul_self_eq`).
+- The Minkowski inequality `sqrt_add_le`.
+- **`√p` is irrational for every prime `p`** (`sqrt_prime_irrational`, from
+  `NumberTheory.no_sqrt_prime`; `√2` is the special case `sqrt_two_irrational`), and the
+  **AM–GM inequality** `2√(ab) ≤ a + b` (`am_gm`).
+- The **quadratic formula** (`quadratic_formula`): for a discriminant `D ≥ 0`,
+  `ax² + bx + c = 0 ⇔ x = (−b ± √D) / (2a)` (the real case of `Field.quadratic_eq_zero_iff`).
+
+Lee differences:
+- `sqrt` is opaque; `sqrt_of_nonneg` and `sqrt_of_neg` are its two equations.
+- `ContinuousOn` is opaque, so `exists_sqrt` proves continuity of `x ↦ x²` with `unfold`.
+- The original's `grind` steps are `ring`/`linarith` (which normalises polynomials); over a
+  generic ordered field (`le_of_mul_self_le`) the order lemmas are chained by hand.
+- No statement changes.
+-/
+import Leemath.RealAnalysis
+import Leemath.NumberTheory
+
+namespace Leemath
+
+namespace LinearOrderedField
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Classical
+
+variable {F : Type} [LinearOrderedField F]
+
+/-! ## Comparing squares of nonnegative numbers (any ordered field) -/
+
+/-- `0 ≤ x ≤ y ⇒ x² ≤ y²`. -/
+theorem mul_self_le_mul_self {x y : F} (hx : 0 ≤ x) (h : x ≤ y) : x * x ≤ y * y :=
+  le_trans _ _ _ (mul_le_mul_left h x hx) (mul_le_mul_right h (le_trans _ _ _ hx h))
+
+/-- `0 ≤ y` and `x² ≤ y²` ⇒ `x ≤ y`. -/
+theorem le_of_mul_self_le {x y : F} (hy : 0 ≤ y) (h : x * x ≤ y * y) : x ≤ y := by
+  apply le_of_not_lt
+  intro hyx
+  have h1 := mul_le_mul_left (le_of_lt hyx) y hy
+  have h2 := mul_lt_mul_right hyx (lt_of_le_of_lt hy hyx)
+  exact lt_irrefl _ (lt_of_le_of_lt (le_trans _ _ _ h h1) h2)
+
+/-- Nonnegative numbers with equal squares are equal. -/
+theorem eq_of_mul_self_eq {x y : F} (hx : 0 ≤ x) (hy : 0 ≤ y) (h : x * x = y * y) :
+    x = y :=
+  le_antisymm x y (le_of_mul_self_le hy (by rw [h]; exact le_refl _))
+    (le_of_mul_self_le hx (by rw [h]; exact le_refl _))
+
+/-- `(xy)² = x²y²`. -/
+theorem mul_mul_self (x y : F) : (x * y) * (x * y) = (x * x) * (y * y) := by ring
+
+/-- **The two-dimensional Lagrange identity**: `(a²+b²)(c²+d²) = (ac+bd)² + (ad−bc)²`. -/
+theorem lagrange (a b c d : F) :
+    (a * a + b * b) * (c * c + d * d)
+      = (a * c + b * d) * (a * c + b * d) + (a * d - b * c) * (a * d - b * c) := by
+  ring
+
+/-- `(ac+bd)² ≤ (a²+b²)(c²+d²)` (Cauchy–Schwarz, squared). -/
+theorem cauchy_schwarz_sq (a b c d : F) :
+    (a * c + b * d) * (a * c + b * d) ≤ (a * a + b * b) * (c * c + d * d) := by
+  rw [lagrange]
+  exact le_add_of_nonneg_right (sq_nonneg _)
+
+end LinearOrderedField
+
+namespace Real
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field
+  Leemath.RealAnalysis Classical
+
+/-! ## Square roots -/
+
+/-- **Square roots exist**: `0 ≤ a ⇒ ∃ r ≥ 0, r² = a` (IVT for `x ↦ x²` on `[0, a + 1]`). -/
+theorem exists_sqrt {a : Real} (ha : 0 ≤ a) : ∃ r, 0 ≤ r ∧ r * r = a := by
+  have hb : (0 : Real) ≤ a + 1 := by linarith
+  have hfb : a ≤ (a + 1) * (a + 1) := by
+    have := sq_nonneg a
+    linarith
+  have hc : ContinuousOn (fun x : Real => x * x) 0 (a + 1) := by
+    unfold ContinuousOn
+    intro x _ _
+    exact continuousAt_mul (continuousAt_id x) (continuousAt_id x)
+  obtain ⟨r, hr0, _, hr⟩ := IVT (f := fun x => x * x) hb hc
+    (show (0 : Real) * 0 ≤ a by linarith) hfb
+  exact ⟨r, hr0, hr⟩
+
+/-- The square root (`0` when `a < 0`). -/
+noncomputable def sqrt (a : Real) : Real :=
+  if h : 0 ≤ a then Classical.choose (exists_sqrt h) else 0
+
+theorem sqrt_of_nonneg {a : Real} (h : 0 ≤ a) : sqrt a = Classical.choose (exists_sqrt h) := by
+  unfold sqrt
+  rw [dif_pos h]
+
+theorem sqrt_of_neg {a : Real} (h : ¬ 0 ≤ a) : sqrt a = 0 := by
+  unfold sqrt
+  rw [dif_neg h]
+
+theorem sqrt_nonneg (a : Real) : 0 ≤ sqrt a := by
+  by_cases h : 0 ≤ a
+  · rw [sqrt_of_nonneg h]
+    exact (Classical.choose_spec (exists_sqrt h)).left
+  · rw [sqrt_of_neg h]
+    exact le_refl 0
+
+/-- `√a · √a = a` (`a ≥ 0`). -/
+theorem mul_self_sqrt {a : Real} (ha : 0 ≤ a) : sqrt a * sqrt a = a := by
+  rw [sqrt_of_nonneg ha]
+  exact (Classical.choose_spec (exists_sqrt ha)).right
+
+/-- **Uniqueness**: a nonnegative `r` with `r² = a` is `√a`. -/
+theorem sqrt_eq_of {a r : Real} (hr : 0 ≤ r) (h : r * r = a) : sqrt a = r := by
+  have ha : 0 ≤ a := by
+    rw [← h]
+    exact sq_nonneg r
+  exact eq_of_mul_self_eq (sqrt_nonneg a) hr (by rw [mul_self_sqrt ha, h])
+
+/-- `√(x²) = x` (`x ≥ 0`). -/
+theorem sqrt_mul_self {x : Real} (hx : 0 ≤ x) : sqrt (x * x) = x := sqrt_eq_of hx rfl
+
+/-- `√(x²) = |x|`. -/
+theorem sqrt_mul_self_eq_abs (x : Real) : sqrt (x * x) = abs x := by
+  refine sqrt_eq_of (abs_nonneg x) ?_
+  rw [← abs_mul, abs_of_nonneg (sq_nonneg x)]
+
+theorem sqrt_zero : sqrt 0 = 0 := sqrt_eq_of (le_refl 0) (Ring.mul_zero 0)
+
+theorem sqrt_one : sqrt 1 = 1 := sqrt_eq_of zero_le_one (Ring.mul_one 1)
+
+/-- `√(ab) = √a · √b` (`a, b ≥ 0`). -/
+theorem sqrt_mul {a b : Real} (ha : 0 ≤ a) (hb : 0 ≤ b) :
+    sqrt (a * b) = sqrt a * sqrt b :=
+  sqrt_eq_of (mul_nonneg (sqrt_nonneg a) (sqrt_nonneg b))
+    (by rw [mul_mul_self, mul_self_sqrt ha, mul_self_sqrt hb])
+
+/-- The square root is monotone. -/
+theorem sqrt_le_sqrt {a b : Real} (ha : 0 ≤ a) (h : a ≤ b) : sqrt a ≤ sqrt b :=
+  le_of_mul_self_le (sqrt_nonneg b)
+    (by rw [mul_self_sqrt ha, mul_self_sqrt (le_trans _ _ _ ha h)]; exact h)
+
+/-- `√a = 0 ⇒ a = 0` (`a ≥ 0`). -/
+theorem eq_zero_of_sqrt_eq_zero {a : Real} (ha : 0 ≤ a) (h : sqrt a = 0) : a = 0 := by
+  rw [← mul_self_sqrt ha, h, Ring.mul_zero]
+
+/-- The square of `√2` is `2` (another route than `sqrt2_exists`). -/
+theorem mul_self_sqrt_two : sqrt 2 * sqrt 2 = 2 := mul_self_sqrt (le_of_lt two_pos)
+
+/-! ## Cauchy–Schwarz and Minkowski (two dimensions) -/
+
+/-- **Cauchy–Schwarz**: `ac + bd ≤ √(a²+b²) · √(c²+d²)`. -/
+theorem cauchy_schwarz (a b c d : Real) :
+    a * c + b * d ≤ sqrt (a * a + b * b) * sqrt (c * c + d * d) := by
+  have hA : 0 ≤ a * a + b * b := add_nonneg (sq_nonneg a) (sq_nonneg b)
+  have hC : 0 ≤ c * c + d * d := add_nonneg (sq_nonneg c) (sq_nonneg d)
+  refine le_of_mul_self_le (mul_nonneg (sqrt_nonneg _) (sqrt_nonneg _)) ?_
+  rw [mul_mul_self, mul_self_sqrt hA, mul_self_sqrt hC]
+  exact cauchy_schwarz_sq a b c d
+
+/-- **The Minkowski (triangle) inequality**:
+    `√((a+c)² + (b+d)²) ≤ √(a²+b²) + √(c²+d²)`. -/
+theorem sqrt_add_le (a b c d : Real) :
+    sqrt ((a + c) * (a + c) + (b + d) * (b + d))
+      ≤ sqrt (a * a + b * b) + sqrt (c * c + d * d) := by
+  have hA : 0 ≤ a * a + b * b := add_nonneg (sq_nonneg a) (sq_nonneg b)
+  have hC : 0 ≤ c * c + d * d := add_nonneg (sq_nonneg c) (sq_nonneg d)
+  have hS : 0 ≤ (a + c) * (a + c) + (b + d) * (b + d) :=
+    add_nonneg (sq_nonneg _) (sq_nonneg _)
+  refine le_of_mul_self_le (add_nonneg (sqrt_nonneg _) (sqrt_nonneg _)) ?_
+  -- expand both sides; Cauchy–Schwarz bounds the cross terms
+  have := cauchy_schwarz a b c d
+  have := mul_self_sqrt hA
+  have := mul_self_sqrt hC
+  rw [mul_self_sqrt hS]
+  linarith
+
+/-! ## Quadratic equations -/
+
+/-- Completing the square: `4a(ax² + bx + c) = (2ax + b)² − (b² − 4ac)`. -/
+theorem complete_square (a b c x : Real) :
+    4 * a * (a * x * x + b * x + c)
+      = (2 * a * x + b) * (2 * a * x + b) - (b * b - 4 * a * c) := by
+  ring
+
+/-- **The quadratic formula**: for `a ≠ 0` and `D = b² − 4ac ≥ 0`,
+    `ax² + bx + c = 0 ⇔ x = (−b + √D)/(2a) ∨ x = (−b − √D)/(2a)`.
+    The case `s = √D` of `Field.quadratic_eq_zero_iff` (any field). -/
+theorem quadratic_formula {a b c x : Real} (ha : a ≠ 0)
+    (hD : 0 ≤ b * b - 4 * a * c) :
+    a * x * x + b * x + c = 0 ↔
+      x = (-b + sqrt (b * b - 4 * a * c)) / (2 * a) ∨
+      x = (-b - sqrt (b * b - 4 * a * c)) / (2 * a) :=
+  Field.quadratic_eq_zero_iff two_eq (Ne.symm two_pos.right) ha
+    (by rw [mul_self_sqrt hD]; ring)
+
+/-! ## `√p` is irrational; the AM–GM inequality -/
+
+/-- **`√p` is irrational** (`p` prime): no naturals `x, y` (`y ≠ 0`) have `x/y = √p`. -/
+theorem sqrt_prime_irrational {p : Nat} (hp : NumberTheory.Prime p) (x y : Nat) (hy : y ≠ 0) :
+    natCast x * Field.inv (natCast y) ≠ sqrt (natCast p) := by
+  intro h
+  have hypos : (0 : Real) < natCast y := natCast_pos y (by omega)
+  have hw : Field.inv (natCast y) * natCast y = 1 := Field.inv_mul_cancel _ (Ne.symm hypos.right)
+  have hsq : natCast x * Field.inv (natCast y) * (natCast x * Field.inv (natCast y))
+      = natCast p := by
+    rw [h]
+    exact mul_self_sqrt (natCast_nonneg p)
+  -- multiply both sides by `y²`: `x² = p·y²`
+  have hreal : natCast x * natCast x = natCast p * natCast y * natCast y := by
+    have e : natCast x * Field.inv (natCast y) * (natCast x * Field.inv (natCast y))
+        * natCast y * natCast y
+        = natCast x * natCast x * (Field.inv (natCast y) * natCast y)
+          * (Field.inv (natCast y) * natCast y) := by ring
+    rw [hsq, hw] at e
+    rw [e]
+    ring
+  have hnat : x * x = p * y * y := by
+    apply natCast_inj
+    rw [natCast_mul, natCast_mul, natCast_mul]
+    exact hreal
+  exact NumberTheory.no_sqrt_prime hp x y hy hnat
+
+/-- `natCast 2 = 2`. -/
+theorem natCast_two : natCast 2 = (2 : Real) := by
+  have e : natCast 2 = natCast (0 + 1 + 1) := rfl
+  rw [e, natCast_succ, natCast_succ, natCast_zero]
+  ring
+
+/-- **`√2` is irrational**: no naturals `p, q` (`q ≠ 0`) have `p/q = √2`. -/
+theorem sqrt_two_irrational (p q : Nat) (hq : q ≠ 0) :
+    natCast p * Field.inv (natCast q) ≠ sqrt 2 := by
+  rw [← natCast_two]
+  exact sqrt_prime_irrational NumberTheory.prime_two p q hq
+
+/-- `0 ≤ a − b` ⇒ `b ≤ a`. -/
+theorem le_of_sub_nonneg {a b : Real} (h : 0 ≤ a - b) : b ≤ a := by linarith
+
+/-- **The AM–GM inequality**: `a, b ≥ 0` ⇒ `2√(ab) ≤ a + b` (from `(√a − √b)² ≥ 0`). -/
+theorem am_gm {a b : Real} (ha : 0 ≤ a) (hb : 0 ≤ b) : 2 * sqrt (a * b) ≤ a + b := by
+  have := sq_nonneg (sqrt a - sqrt b)
+  have := mul_self_sqrt ha
+  have := mul_self_sqrt hb
+  rw [sqrt_mul ha hb]
+  linarith
+
+end Real
+
+end Leemath

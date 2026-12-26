@@ -1,0 +1,7 @@
+-- `unfold f at h1 h2` (several locations, as in Lean) is refused:
+-- "this tactic takes one location". Expected: unfold in both hypotheses.
+def P (n : Nat) : Prop := n = n
+
+theorem t (a b : Nat) (h1 : P a) (h2 : P b) : a = a ∧ b = b := by
+  unfold P at h1 h2
+  exact ⟨h1, h2⟩

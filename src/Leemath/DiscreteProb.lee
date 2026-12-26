@@ -1,0 +1,661 @@
+/-! # Leemath.DiscreteProb
+
+**Discrete probability**: connects the probability axioms (`Prob`) with finite statistics
+(`Stats`). **No axioms at this level** beyond `Real`'s. Ported from lean-minilib's
+`Minilib/DiscreteProb.lean`.
+
+- **The uniform distribution** `uniformProbSpace`: the uniform model on a nonempty list satisfies
+  every probability axiom (a concrete model of the axioms).
+- **The n-ary law of total probability** `p_total_list`.
+- **Expectation** `expectation` and its linearity, **Markov's inequality**, **Chebyshev's
+  inequality**, shifting the mean, shifting and scaling the variance.
+- **The binomial distribution** `binomPmf`: probabilities are nonnegative and sum to 1 (the
+  binomial theorem), **mean `np`** (`binom_mean`, by absorption), **variance `np(1 − p)`**
+  (`binom_var`), Chebyshev's inequality, and the **weak law of large numbers** (`weak_lln`,
+  `weak_lln_tendsTo`).
+
+Lee differences:
+- Lee has no `∅` notation for `Set`: the empty set is `Set.empty`; the filter condition
+  `s x` is written `x ∈ s`.
+- `setFilter`, `uniform`, `PairwiseDisjoint`, `expectation`, `binomPmf` and `devProb` are opaque
+  definitions with equation lemmas.
+- `weak_lln_tendsTo`: `Leemath.Sequence` (with `SeqTendsTo`) is not ported yet, so the statement
+  spells out `SeqTendsTo (fun n => devProb (n + 1) p ε) 0` as its ε–N definition, and the proof
+  does the squeeze by hand with the Archimedean property instead of `seq_squeeze`/`seq_inv_nat`.
+- The `|X − np| ≥ c` case split in `binom_chebyshev` is the helper lemma `cheb_term` over a
+  variable `d`, so that `if_pos`/`if_neg` see a plain condition.
+-/
+import Leemath.Prob
+import Leemath.Stats
+import Leemath.Binomial
+
+namespace Leemath
+
+/-! ## The uniform distribution: a concrete model of the `ProbSpace` axioms -/
+
+namespace Stats
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.Set Classical
+
+variable {α : Type}
+
+/-- Filtering a list by a set (classical decidability, hence `noncomputable`). -/
+noncomputable def setFilter (s : Set α) : List α → List α
+  | [] => []
+  | x :: xs => if x ∈ s then x :: setFilter s xs else setFilter s xs
+
+theorem setFilter_nil (s : Set α) : setFilter s [] = [] unfolding setFilter := rfl
+
+theorem setFilter_cons (s : Set α) (x : α) (xs : List α) :
+    setFilter s (x :: xs) = if x ∈ s then x :: setFilter s xs else setFilter s xs
+    unfolding setFilter := rfl
+
+theorem setFilter_cons_pos {s : Set α} {x : α} (xs : List α) (h : x ∈ s) :
+    setFilter s (x :: xs) = x :: setFilter s xs := by
+  rw [setFilter_cons, if_pos h]
+
+theorem setFilter_cons_neg {s : Set α} {x : α} (xs : List α) (h : ¬x ∈ s) :
+    setFilter s (x :: xs) = setFilter s xs := by
+  rw [setFilter_cons, if_neg h]
+
+/-- Filtering by the empty set keeps nothing. -/
+theorem setFilter_empty (xs : List α) : setFilter Set.empty xs = [] := by
+  induction xs with
+  | nil => rw [setFilter_nil]
+  | cons x xs ih => rw [setFilter_cons_neg xs (not_mem_empty x), ih]
+
+/-- Filtering by the universe keeps the whole list. -/
+theorem length_setFilter_univ (xs : List α) :
+    (setFilter Set.univ xs).length = xs.length := by
+  induction xs with
+  | nil => rw [setFilter_nil]
+  | cons x xs ih => rw [setFilter_cons_pos xs (mem_univ x), length_cons, length_cons, ih]
+
+/-- Filtering by a disjoint union: the counts add up. -/
+theorem length_setFilter_union {s t : Set α} (hd : Set.Disjoint s t) (xs : List α) :
+    (setFilter (s ∪ t) xs).length
+      = (setFilter s xs).length + (setFilter t xs).length := by
+  induction xs with
+  | nil => rw [setFilter_nil, setFilter_nil, setFilter_nil, length_nil]; rfl
+  | cons x xs ih =>
+    by_cases hs : x ∈ s
+    · have htn : ¬ x ∈ t := fun ht => (disjoint_def s t).mp hd x ⟨hs, ht⟩
+      rw [setFilter_cons_pos xs (mem_union.mpr (Or.inl hs)), setFilter_cons_pos xs hs,
+        setFilter_cons_neg xs htn, length_cons, length_cons, ih]
+      omega
+    · by_cases ht : x ∈ t
+      · rw [setFilter_cons_pos xs (mem_union.mpr (Or.inr ht)), setFilter_cons_neg xs hs,
+          setFilter_cons_pos xs ht, length_cons, length_cons, ih]
+        omega
+      · have hst : ¬ x ∈ s ∪ t := fun h => (mem_union.mp h).elim hs ht
+        rw [setFilter_cons_neg xs hst, setFilter_cons_neg xs hs, setFilter_cons_neg xs ht, ih]
+
+/-- The uniform distribution on a nonempty list: `P s = #{x ∈ xs | x ∈ s} / xs.length`. -/
+noncomputable def uniform (xs : List α) (s : Set α) : Real :=
+  natCast (setFilter s xs).length / natCast xs.length
+
+theorem uniform_eq (xs : List α) (s : Set α) :
+    uniform xs s = natCast (setFilter s xs).length * inv (natCast xs.length)
+    unfolding uniform := rfl
+
+theorem uniform_nonneg {xs : List α} (hne : xs ≠ []) (s : Set α) : 0 ≤ uniform xs s := by
+  rw [uniform_eq]
+  exact mul_nonneg (natCast_nonneg _) (le_of_lt (inv_pos (natCast_length_pos hne)))
+
+theorem uniform_empty (xs : List α) : uniform xs Set.empty = 0 := by
+  rw [uniform_eq, setFilter_empty, length_nil, natCast_zero, Ring.zero_mul]
+
+theorem uniform_full (xs : List α) (hne : xs ≠ []) :
+    uniform xs Set.univ = 1 := by
+  rw [uniform_eq, length_setFilter_univ]
+  exact mul_inv_cancel _ (natCast_length_ne hne)
+
+theorem uniform_add (xs : List α) (s t : Set α) (hd : Set.Disjoint s t) :
+    uniform xs s + uniform xs t = uniform xs (s ∪ t) := by
+  rw [uniform_eq, uniform_eq, uniform_eq, length_setFilter_union hd, natCast_add,
+    Ring.right_distrib]
+
+/-- Support lemma: if `s` hits an element of the list, the filtered list is nonempty. -/
+theorem setFilter_ne_nil_of_mem {s : Set α} {xs : List α}
+    (h : ∃ x, x ∈ xs ∧ x ∈ s) : setFilter s xs ≠ [] := by
+  induction xs with
+  | nil =>
+    obtain ⟨x, hx, _⟩ := h
+    cases hx
+  | cons y ys ih =>
+    intro hnil
+    obtain ⟨x, hx, hxs⟩ := h
+    cases hx with
+    | head =>
+      rw [setFilter_cons_pos ys hxs] at hnil
+      exact cons_ne_nil _ _ hnil
+    | tail _ hy' =>
+      by_cases hsy : y ∈ s
+      · rw [setFilter_cons_pos ys hsy] at hnil
+        exact cons_ne_nil _ _ hnil
+      · rw [setFilter_cons_neg ys hsy] at hnil
+        exact ih ⟨x, hy', hxs⟩ hnil
+
+/-- Uniform distribution: an event that hits a sample point has positive probability. -/
+theorem uniform_pos {xs : List α} (hne : xs ≠ []) {s : Set α}
+    (h : ∃ x, x ∈ xs ∧ x ∈ s) : 0 < uniform xs s := by
+  rw [uniform_eq]
+  exact mul_pos (natCast_length_pos (setFilter_ne_nil_of_mem h))
+    (inv_pos (natCast_length_pos hne))
+
+/-- **A concrete model of the `ProbSpace` axioms**: the uniform distribution on a nonempty
+    list. This shows that the five axioms are (relatively) consistent. -/
+noncomputable def uniformProbSpace (xs : List α) (hne : xs ≠ []) : ProbSpace α where
+  P := uniform xs
+  p_nonneg := fun s => uniform_nonneg hne s
+  p_empty := uniform_empty xs
+  p_full := uniform_full xs hne
+  p_add := fun s t hd => uniform_add xs s t hd
+
+theorem uniformProbSpace_P (xs : List α) (hne : xs ≠ []) (s : Set α) :
+    @ProbSpace.P α (uniformProbSpace xs hne) s = uniform xs s unfolding uniformProbSpace := rfl
+
+end Stats
+
+/-! ## The n-ary law of total probability -/
+
+namespace ProbSpace
+
+/-- The union of a list of sets: the empty list. -/
+theorem foldr_union_nil {α : Type} :
+    ([] : List (Set α)).foldr (· ∪ ·) Set.empty = Set.empty unfolding List.foldr := rfl
+
+theorem foldr_union_cons {α : Type} (t : Set α) (ts : List (Set α)) :
+    (t :: ts).foldr (· ∪ ·) Set.empty = t ∪ ts.foldr (· ∪ ·) Set.empty unfolding List.foldr := rfl
+
+/-- A list of events is pairwise disjoint. -/
+def PairwiseDisjoint {Ω : Type} : List (Set Ω) → Prop
+  | [] => True
+  | t :: ts' => (∀ s', s' ∈ ts' → Set.Disjoint t s') ∧ PairwiseDisjoint ts'
+
+theorem pairwiseDisjoint_cons {Ω : Type} (t : Set Ω) (ts : List (Set Ω)) :
+    PairwiseDisjoint (t :: ts) ↔ (∀ s', s' ∈ ts → Set.Disjoint t s') ∧ PairwiseDisjoint ts
+    unfolding PairwiseDisjoint := Iff.rfl
+
+open Leemath.Set Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField
+  Leemath.Real Leemath.Stats Classical
+
+variable {Ω : Type} [ProbSpace Ω]
+
+/-- Membership in the union of a list gives membership in one of its sets. -/
+theorem mem_foldr_union {α : Type} (a : α) (ts : List (Set α))
+    (h : a ∈ ts.foldr (· ∪ ·) Set.empty) : ∃ t, t ∈ ts ∧ a ∈ t := by
+  induction ts with
+  | nil =>
+    rw [foldr_union_nil] at h
+    exact absurd h (not_mem_empty a)
+  | cons t ts ih =>
+    rw [foldr_union_cons] at h
+    cases em (a ∈ t) with
+    | inl hm => exact ⟨t, List.Mem.head _, hm⟩
+    | inr hnm =>
+      have h2 : a ∈ ts.foldr (· ∪ ·) Set.empty := (mem_union.mp h).elim (fun h' => absurd h' hnm) id
+      obtain ⟨t', ht', hat'⟩ := ih h2
+      exact ⟨t', List.Mem.tail _ ht', hat'⟩
+
+/-- **The n-ary law of total probability** (relative form): for a pairwise disjoint list of
+    events, the probability of the intersection is the sum of the probabilities. -/
+theorem p_total_list (s : Set Ω) (ts : List (Set Ω)) (hdisj : PairwiseDisjoint ts) :
+    P (s ∩ ts.foldr (· ∪ ·) Set.empty) = listSum (ts.map fun t => P (s ∩ t)) := by
+  induction ts with
+  | nil =>
+    rw [foldr_union_nil, inter_empty, p_empty, List.map_nil, listSum_nil]
+  | cons t ts ih =>
+    have hdisj2 := (pairwiseDisjoint_cons t ts).mp hdisj
+    have hd : Disjoint (s ∩ t) (s ∩ (ts.foldr (· ∪ ·) Set.empty)) := by
+      rw [disjoint_def]
+      intro a hpair
+      have h1 := mem_inter.mp hpair.left
+      have h2 := mem_inter.mp hpair.right
+      obtain ⟨t', ht', hat'⟩ := mem_foldr_union a ts h2.right
+      exact (disjoint_def t t').mp (hdisj2.left t' ht') a ⟨h1.right, hat'⟩
+    rw [foldr_union_cons, inter_distrib_left,
+      ← p_add (s ∩ t) (s ∩ (ts.foldr (· ∪ ·) Set.empty)) hd, ih hdisj2.right,
+      List.map_cons, listSum_cons]
+
+/-- **The n-ary law of total probability**: for a pairwise disjoint list of events covering
+    the universe, `P s = Σ P (s ∩ tᵢ)`. -/
+theorem p_total_list_univ (s : Set Ω) (ts : List (Set Ω))
+    (hdisj : PairwiseDisjoint ts) (hcov : ts.foldr (· ∪ ·) Set.empty = univ) :
+    P s = listSum (ts.map fun t => P (s ∩ t)) := by
+  have h1 : P s = P (s ∩ univ) := by rw [inter_univ]
+  rw [h1, ← hcov]
+  exact p_total_list s ts hdisj
+
+end ProbSpace
+
+/-! ## Expectation and Markov's inequality -/
+
+namespace Stats
+
+open Leemath.Set Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField
+  Leemath.Real Classical
+
+variable {α : Type}
+
+/-- The filtered sum is at most the full sum (nonnegative terms). -/
+theorem listSum_filter_le (s : Set α) (xs : List α) (f : α → Real)
+    (hpos : ∀ x, x ∈ xs → 0 ≤ f x) :
+    listSum ((setFilter s xs).map f) ≤ listSum (xs.map f) := by
+  induction xs with
+  | nil =>
+    rw [setFilter_nil]
+    exact le_refl _
+  | cons y ys ih =>
+    have h2 := ih fun z hz => hpos z (List.Mem.tail _ hz)
+    by_cases hsy : y ∈ s
+    · rw [setFilter_cons_pos ys hsy, List.map_cons, List.map_cons, listSum_cons, listSum_cons]
+      exact add_le_add (le_refl _) h2
+    · rw [setFilter_cons_neg ys hsy, List.map_cons, listSum_cons]
+      have h3 := hpos y (List.Mem.head ys)
+      linarith
+
+/-- The elements of a filtered list lie in the list and satisfy the condition. -/
+theorem mem_setFilter_iff {s : Set α} {xs : List α} {x : α}
+    (h : x ∈ setFilter s xs) : x ∈ xs ∧ x ∈ s := by
+  induction xs with
+  | nil =>
+    rw [setFilter_nil] at h
+    cases h
+  | cons y ys ih =>
+    by_cases hsy : y ∈ s
+    · rw [setFilter_cons_pos ys hsy] at h
+      cases h with
+      | head => exact ⟨List.Mem.head _, hsy⟩
+      | tail _ h' =>
+        have h2 := ih h'
+        exact ⟨List.Mem.tail _ h2.left, h2.right⟩
+    · rw [setFilter_cons_neg ys hsy] at h
+      have h2 := ih h
+      exact ⟨List.Mem.tail _ h2.left, h2.right⟩
+
+/-- If every element is at least `c`, the sum is at least length times `c`. -/
+theorem listSum_ge_mul_const (c : Real) {ys : List Real}
+    (h : ∀ x, x ∈ ys → c ≤ x) : natCast ys.length * c ≤ listSum ys := by
+  induction ys with
+  | nil =>
+    rw [length_nil, natCast_zero, Ring.zero_mul, listSum_nil]
+    exact le_refl _
+  | cons x ys ih =>
+    rw [length_cons, natCast_succ, listSum_cons]
+    have h1 := h x (List.Mem.head ys)
+    have h2 := ih fun z hz => h z (List.Mem.tail _ hz)
+    linarith
+
+/-- Division into multiplication: `a ≤ b / c ↔ a · c ≤ b` (`c > 0`). -/
+theorem le_div_iff_mul_le {c : Real} (hc : 0 < c) {a b : Real} :
+    a ≤ b / c ↔ a * c ≤ b := by
+  rw [Field.div_eq_mul_inv]
+  constructor
+  · intro h
+    have h2 : a * c ≤ b * inv c * c := mul_le_mul_right h (le_of_lt hc)
+    rw [Ring.mul_assoc, inv_mul_cancel c (Ne.symm hc.right), Ring.mul_one] at h2
+    exact h2
+  · intro h
+    have h2 : a * c * inv c ≤ b * inv c :=
+      mul_le_mul_right h (le_of_lt (inv_pos hc))
+    rw [Ring.mul_assoc, mul_inv_cancel c (Ne.symm hc.right), Ring.mul_one] at h2
+    exact h2
+
+/-- Expectation: the mean of a random variable over the uniform model. -/
+noncomputable def expectation (xs : List α) (f : α → Real) : Real :=
+  mean (xs.map f)
+
+theorem expectation_def (xs : List α) (f : α → Real) : expectation xs f = mean (xs.map f)
+    unfolding expectation := rfl
+
+theorem expectation_eq (xs : List α) (f : α → Real) :
+    expectation xs f = listSum (xs.map f) * inv (natCast xs.length) := by
+  rw [expectation_def, mean_eq, List.length_map]
+
+/-- The sum of sums (any sample type). -/
+theorem listSum_map_add (xs : List α) (f g : α → Real) :
+    listSum (xs.map fun x => f x + g x) = listSum (xs.map f) + listSum (xs.map g) := by
+  induction xs with
+  | nil => rw [List.map_nil, List.map_nil, List.map_nil, listSum_nil, Ring.add_zero]
+  | cons x xs ih =>
+    rw [List.map_cons, List.map_cons, List.map_cons, listSum_cons, listSum_cons, listSum_cons, ih]
+    ring
+
+/-- The sum of a constant multiple (any sample type). -/
+theorem listSum_map_const_mul (xs : List α) (c : Real) (f : α → Real) :
+    listSum (xs.map fun x => c * f x) = c * listSum (xs.map f) := by
+  induction xs with
+  | nil => rw [List.map_nil, List.map_nil, listSum_nil, Ring.mul_zero]
+  | cons x xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons, ih, Ring.left_distrib]
+
+/-- **Linearity of expectation (sums)**: `E[f + g] = E[f] + E[g]`. -/
+theorem expectation_add (xs : List α) (f g : α → Real) :
+    expectation xs (fun x => f x + g x) = expectation xs f + expectation xs g := by
+  rw [expectation_eq, expectation_eq, expectation_eq, listSum_map_add, Ring.right_distrib]
+
+/-- **Linearity of expectation (scalars)**: `E[c·f] = c·E[f]`. -/
+theorem expectation_const_mul (xs : List α) (c : Real) (f : α → Real) :
+    expectation xs (fun x => c * f x) = c * expectation xs f := by
+  rw [expectation_eq, expectation_eq, listSum_map_const_mul, Ring.mul_assoc]
+
+/-- **Markov's inequality** (uniform model): the fraction of sample points where a nonnegative
+    random variable reaches the threshold `c` is at most `E[f] / c`. -/
+theorem markov (xs : List α) (hne : xs ≠ []) (f : α → Real)
+    (hpos : ∀ x, x ∈ xs → 0 ≤ f x) (c : Real) (hc : 0 < c) :
+    uniform xs (fun x => c ≤ f x) ≤ expectation xs f / c := by
+  rw [le_div_iff_mul_le hc, uniform_eq, expectation_eq]
+  have hcount : natCast ((setFilter (fun x => c ≤ f x) xs).map f).length * c
+      ≤ listSum ((setFilter (fun x => c ≤ f x) xs).map f) := by
+    refine listSum_ge_mul_const c fun x hx => ?_
+    obtain ⟨z, hz, hzx⟩ := List.mem_map.mp hx
+    rw [← hzx]
+    exact (mem_setFilter_iff hz).right
+  rw [List.length_map] at hcount
+  have hall : listSum ((setFilter (fun x => c ≤ f x) xs).map f)
+      ≤ listSum (xs.map f) :=
+    listSum_filter_le (fun x => c ≤ f x) xs f hpos
+  have hinv := le_of_lt (inv_pos (natCast_length_pos hne))
+  have h1 := mul_le_mul_right (le_trans _ _ _ hcount hall) hinv
+  have e : natCast (setFilter (fun x => c ≤ f x) xs).length * inv (natCast xs.length) * c
+      = natCast (setFilter (fun x => c ≤ f x) xs).length * c * inv (natCast xs.length) := by ring
+  rw [e]
+  exact h1
+
+/-! ## Shifting the mean, and Chebyshev's inequality -/
+
+/-- The mean is shift-equivariant: `mean (map (·+c) xs) = mean xs + c`. -/
+theorem mean_add_const {xs : List Real} (hne : xs ≠ []) (c : Real) :
+    mean (xs.map fun x => x + c) = mean xs + c := by
+  rw [mean_eq, mean_eq, listSum_add_map, listSum_map_id, listSum_map_const, List.length_map]
+  have e : (listSum xs + natCast xs.length * c) * inv (natCast xs.length)
+      = listSum xs * inv (natCast xs.length) + c * (natCast xs.length * inv (natCast xs.length)) :=
+    by ring
+  rw [e, mul_inv_cancel _ (natCast_length_ne hne), Ring.mul_one]
+
+/-- **Chebyshev's inequality** (squared form): for `c > 0`, the fraction of sample points
+    whose squared deviation from the mean reaches `c` is at most `variance xs / c`. -/
+theorem chebyshev (xs : List Real) (hne : xs ≠ []) (c : Real) (hc : 0 < c) :
+    uniform xs (fun x => c ≤ Ring.sq (x - mean xs)) ≤ variance xs / c := by
+  have h := markov xs hne (fun x => Ring.sq (x - mean xs))
+    (fun x _ => by rw [sq_eq]; exact sq_nonneg (x - mean xs)) c hc
+  rw [expectation_def, ← variance_def] at h
+  exact h
+
+/-- The mean of a constant multiple: `mean(k·f(x)) = k·mean(f(x))`. -/
+theorem mean_map_mul (xs : List Real) (k : Real) (f : Real → Real) :
+    mean (xs.map fun x => k * f x) = k * mean (xs.map f) := by
+  rw [mean_eq, mean_eq, List.length_map, List.length_map, listSum_map_const_mul, Ring.mul_assoc]
+
+/-- `mean(c·x) = c·mean(x)`. -/
+theorem mean_const_mul (xs : List Real) (c : Real) :
+    mean (xs.map fun x => c * x) = c * mean xs := by
+  have h := mean_map_mul xs c (fun x => x)
+  rw [List.map_id] at h
+  exact h
+
+/-- **The variance is shift-invariant**: `Var(X + c) = Var(X)`. -/
+theorem variance_add_const {xs : List Real} (hne : xs ≠ []) (c : Real) :
+    variance (xs.map fun x => x + c) = variance xs := by
+  rw [variance_def, variance_def, mean_add_const hne, List.map_map]
+  apply mean_congr hne
+  intro x _
+  have e : x + c - (mean xs + c) = x - mean xs := by ring
+  rw [e]
+
+/-- Pointwise equal functions have equal means (any list). -/
+theorem mean_map_congr {xs : List Real} {f g : Real → Real}
+    (h : ∀ x, x ∈ xs → f x = g x) : mean (xs.map f) = mean (xs.map g) := by
+  rw [mean_eq, mean_eq, listSum_congr h, List.length_map, List.length_map]
+
+/-- **Scaling the variance**: `Var(cX) = c²·Var(X)`. -/
+theorem variance_const_mul (xs : List Real) (c : Real) :
+    variance (xs.map fun x => c * x) = c * c * variance xs := by
+  rw [variance_def, variance_def, mean_const_mul, List.map_map,
+    ← mean_map_mul xs (c * c) (fun x => Ring.sq (x - mean xs))]
+  have h : ∀ x, x ∈ xs → Ring.sq (c * x - c * mean xs) = c * c * Ring.sq (x - mean xs) := by
+    intro x _
+    rw [sq_eq, sq_eq]
+    ring
+  exact mean_map_congr h
+
+end Stats
+
+/-! ## The binomial distribution -/
+
+namespace Stats
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField Leemath.Real
+  Leemath.Binomial Classical
+
+/-- **The binomial distribution** `B(n, p)`: `P(X = k) = C(n, k)·pᵏ·(1 − p)ⁿ⁻ᵏ`. -/
+noncomputable def binomPmf (n : Nat) (p : Real) (k : Nat) : Real := term p (1 - p) n k
+
+theorem binomPmf_eq (n : Nat) (p : Real) (k : Nat) : binomPmf n p k = term p (1 - p) n k
+    unfolding binomPmf := rfl
+
+theorem binomPmf_fun (n : Nat) (p : Real) : binomPmf n p = term p (1 - p) n
+    unfolding binomPmf := rfl
+
+/-- `natCast m = m·1`. -/
+theorem natCast_eq_nsmul (m : Nat) : natCast m = nsmul m (1 : Real) := by
+  induction m with
+  | zero => rw [natCast_zero, nsmul_zero]
+  | succ m ih => rw [natCast_succ, nsmul_succ, ih]
+
+/-- `nsmul m x = natCast m · x`. -/
+theorem nsmul_eq_natCast_mul (m : Nat) (x : Real) : nsmul m x = natCast m * x := by
+  rw [nsmul_eq_mul, natCast_eq_nsmul]
+
+/-- `0 ≤ p ≤ 1` gives nonnegative probabilities. -/
+theorem binomPmf_nonneg {p : Real} (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (n k : Nat) :
+    0 ≤ binomPmf n p k := by
+  rw [binomPmf_eq, term_eq, nsmul_eq_natCast_mul]
+  exact mul_nonneg (natCast_nonneg _)
+    (mul_nonneg (npow_nonneg hp0 k) (npow_nonneg (sub_nonneg hp1) (n - k)))
+
+theorem p_add_one_sub (p : Real) : p + (1 - p) = 1 := by ring
+
+/-- The probabilities sum to 1: `Σ_k C(n, k)·pᵏ·(1 − p)ⁿ⁻ᵏ = (p + (1 − p))ⁿ = 1` (the binomial
+    theorem). -/
+theorem binomPmf_sum (n : Nat) (p : Real) : sumRange (binomPmf n p) (n + 1) = 1 := by
+  rw [binomPmf_fun, ← binomial, p_add_one_sub, one_npow]
+
+/-- **The mean of the binomial distribution**: `E[X] = Σ_k k·P(X = k) = np`. -/
+theorem binom_mean (n : Nat) (p : Real) :
+    sumRange (fun k => natCast k * binomPmf n p k) (n + 1) = natCast n * p := by
+  cases n with
+  | zero =>
+    rw [sumRange_succ, sumRange_zero, natCast_zero, Ring.zero_mul, Ring.zero_mul, Ring.add_zero]
+  | succ m =>
+    have h := sum_nsmul_term p (1 - p) m
+    rw [p_add_one_sub, one_npow, Ring.mul_one, nsmul_eq_natCast_mul] at h
+    rw [← h]
+    apply sumRange_congr
+    intro k _
+    rw [binomPmf_eq, nsmul_eq_natCast_mul]
+
+/-- `k(k − 1) + k = k²` (cast to the reals). -/
+theorem natCast_sq_eq (k : Nat) :
+    natCast (k * (k - 1)) + natCast k = natCast k * (natCast k : Real) := by
+  rw [← natCast_add, ← natCast_mul]
+  have e : k * (k - 1) + k = k * k := by
+    cases k with
+    | zero => rfl
+    | succ k =>
+      show (k + 1) * (k + 1 - 1) + (k + 1) = (k + 1) * (k + 1)
+      have e1 : k + 1 - 1 = k := by omega
+      rw [e1]
+      ring
+  rw [e]
+
+/-- **The second factorial moment of the binomial distribution**:
+    `E[X(X − 1)] = n(n − 1)p²`. -/
+theorem binom_fact2 (n : Nat) (p : Real) :
+    sumRange (fun k => natCast (k * (k - 1)) * binomPmf n p k) (n + 1)
+      = natCast (n * (n - 1)) * (p * p) := by
+  match n with
+  | 0 =>
+    show sumRange (fun k => natCast (k * (k - 1)) * binomPmf 0 p k) (0 + 1)
+      = natCast (0 * (0 - 1)) * (p * p)
+    rw [sumRange_succ, sumRange_zero, show 0 * (0 - 1) = 0 by decide, natCast_zero,
+      Ring.zero_mul, Ring.zero_mul, Ring.add_zero]
+  | 1 =>
+    show sumRange (fun k => natCast (k * (k - 1)) * binomPmf 1 p k) (0 + 1 + 1)
+      = natCast (1 * (1 - 1)) * (p * p)
+    rw [sumRange_succ, sumRange_succ, sumRange_zero, show 0 * (0 - 1) = 0 by decide,
+      show (0 + 1) * (0 + 1 - 1) = 0 by decide, show 1 * (1 - 1) = 0 by decide, natCast_zero]
+    ring
+  | m + 2 =>
+    have h := sum_nsmul2_term p (1 - p) m
+    rw [p_add_one_sub, one_npow, Ring.mul_one, nsmul_eq_natCast_mul] at h
+    rw [show m + 2 - 1 = m + 1 by omega, show (m + 2) * (m + 1) = (m + 2) * (m + 1) from rfl]
+    rw [← h]
+    apply sumRange_congr
+    intro k _
+    rw [binomPmf_eq, nsmul_eq_natCast_mul]
+
+/-- **The variance of the binomial distribution**: `Var X = Σ (k − np)²·P(X = k) = np(1 − p)`. -/
+theorem binom_var (n : Nat) (p : Real) :
+    sumRange (fun k => (natCast k - natCast n * p) * (natCast k - natCast n * p)
+        * binomPmf n p k) (n + 1)
+      = natCast n * p * (1 - p) := by
+  have hpt : ∀ k, k < n + 1 →
+      (natCast k - natCast n * p) * (natCast k - natCast n * p) * binomPmf n p k
+        = (natCast (k * (k - 1)) * binomPmf n p k
+          + (1 - (natCast n * p + natCast n * p)) * (natCast k * binomPmf n p k))
+          + natCast n * p * (natCast n * p) * binomPmf n p k := by
+    intro k _
+    have hk := natCast_sq_eq k
+    have e : natCast (k * (k - 1)) = natCast k * natCast k - natCast k := by
+      rw [← hk]
+      ring
+    rw [e]
+    ring
+  have hs1 := sumRange_congr hpt
+  rw [hs1]
+  have hadd1 := sumRange_add
+    (fun k => natCast (k * (k - 1)) * binomPmf n p k
+      + (1 - (natCast n * p + natCast n * p)) * (natCast k * binomPmf n p k))
+    (fun k => natCast n * p * (natCast n * p) * binomPmf n p k) (n + 1)
+  rw [hadd1]
+  have hadd2 := sumRange_add
+    (fun k => natCast (k * (k - 1)) * binomPmf n p k)
+    (fun k => (1 - (natCast n * p + natCast n * p)) * (natCast k * binomPmf n p k)) (n + 1)
+  rw [hadd2, ← mul_sumRange, ← mul_sumRange, binom_fact2, binom_mean, binomPmf_sum, Ring.mul_one]
+  have hn := natCast_sq_eq n
+  have e : natCast (n * (n - 1)) = natCast n * natCast n - natCast n := by
+    rw [← hn]
+    ring
+  rw [e]
+  ring
+
+/-- Termwise `≤` gives `≤` of finite sums. -/
+theorem sumRange_le {f g : Nat → Real} (h : ∀ k, f k ≤ g k) (n : Nat) :
+    sumRange f n ≤ sumRange g n := by
+  induction n with
+  | zero =>
+    rw [sumRange_zero, sumRange_zero]
+    exact le_refl _
+  | succ n ih =>
+    rw [sumRange_succ, sumRange_succ]
+    exact add_le_add ih (h n)
+
+theorem sumRange_nonneg {f : Nat → Real} (h : ∀ k, 0 ≤ f k) (n : Nat) : 0 ≤ sumRange f n := by
+  induction n with
+  | zero =>
+    rw [sumRange_zero]
+    exact le_refl _
+  | succ n ih =>
+    rw [sumRange_succ]
+    exact add_nonneg ih (h n)
+
+/-- One term of Chebyshev's inequality: `c²·[c ≤ |d|]·q ≤ d²·q`. -/
+theorem cheb_term {c d q : Real} (hc : 0 < c) (hq : 0 ≤ q) :
+    c * c * (if c ≤ abs d then q else 0) ≤ d * d * q := by
+  by_cases h : c ≤ abs d
+  · rw [if_pos h]
+    refine mul_le_mul_right ?_ hq
+    have h1 : c * c ≤ abs d * abs d :=
+      le_trans _ _ _ (mul_le_mul_left h c (le_of_lt hc)) (mul_le_mul_right h (abs_nonneg d))
+    rw [← abs_mul, abs_of_nonneg (sq_nonneg d)] at h1
+    exact h1
+  · rw [if_neg h, Ring.mul_zero]
+    exact mul_nonneg (sq_nonneg d) hq
+
+/-- **Chebyshev's inequality for the binomial distribution**:
+    `c² · P(|X − np| ≥ c) ≤ np(1 − p)`. -/
+theorem binom_chebyshev {p c : Real} (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (hc : 0 < c) (n : Nat) :
+    c * c * sumRange (fun k => if c ≤ abs (natCast k - natCast n * p) then binomPmf n p k else 0)
+        (n + 1)
+      ≤ natCast n * p * (1 - p) := by
+  rw [← binom_var, mul_sumRange]
+  exact sumRange_le (fun k => cheb_term hc (binomPmf_nonneg hp0 hp1 n k)) (n + 1)
+
+/-- The probability that `|X − np| ≥ nε` in `n` trials (that is, `|X/n − p| ≥ ε`). -/
+noncomputable def devProb (n : Nat) (p ε : Real) : Real :=
+  sumRange (fun k => if natCast n * ε ≤ abs (natCast k - natCast n * p) then binomPmf n p k
+    else 0) (n + 1)
+
+theorem devProb_eq (n : Nat) (p ε : Real) :
+    devProb n p ε = sumRange (fun k => if natCast n * ε ≤ abs (natCast k - natCast n * p)
+      then binomPmf n p k else 0) (n + 1) unfolding devProb := rfl
+
+theorem devProb_nonneg {p : Real} (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (n : Nat) (ε : Real) :
+    0 ≤ devProb n p ε := by
+  rw [devProb_eq]
+  apply sumRange_nonneg
+  intro k
+  by_cases h : natCast n * ε ≤ abs (natCast k - natCast n * p)
+  · rw [if_pos h]
+    exact binomPmf_nonneg hp0 hp1 n k
+  · rw [if_neg h]
+    exact le_refl 0
+
+/-- **The weak law of large numbers (Bernoulli)**: `n·ε²·P(|X/n − p| ≥ ε) ≤ p(1 − p)`. -/
+theorem weak_lln {p ε : Real} (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (hε : 0 < ε) (n : Nat) :
+    natCast (n + 1) * (ε * ε) * devProb (n + 1) p ε ≤ p * (1 - p) := by
+  have hN : (0 : Real) < natCast (n + 1) := natCast_pos _ (Nat.succ_pos n)
+  have h := binom_chebyshev hp0 hp1 (mul_pos hN hε) (n + 1)
+  rw [← devProb_eq] at h
+  apply le_of_not_lt
+  intro hlt
+  have h2 := mul_lt_mul_left hlt hN
+  have e1 : natCast (n + 1) * (natCast (n + 1) * (ε * ε) * devProb (n + 1) p ε)
+      = natCast (n + 1) * ε * (natCast (n + 1) * ε) * devProb (n + 1) p ε := by ring
+  have e2 : natCast (n + 1) * (p * (1 - p)) = natCast (n + 1) * p * (1 - p) := by ring
+  rw [e1, e2] at h2
+  linarith
+
+/-- **The weak law of large numbers (limit form)**: `P(|X/n − p| ≥ ε) → 0`.
+
+    Statement change: `Leemath.Sequence` is not ported yet, so `SeqTendsTo u 0` is written out
+    as its definition `∀ η > 0, ∃ N, ∀ n ≥ N, |u n − 0| < η`. -/
+theorem weak_lln_tendsTo {p ε : Real} (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (hε : 0 < ε) :
+    ∀ η, 0 < η → ∃ N : Nat, ∀ n, N ≤ n → abs (devProb (n + 1) p ε - 0) < η := by
+  intro η hη
+  have hεε : 0 < ε * ε * η := mul_pos (mul_pos hε hε) hη
+  obtain ⟨N, hN⟩ := archimedean (p * (1 - p) * inv (ε * ε * η))
+  refine ⟨N, fun n hn => ?_⟩
+  have hD := devProb_nonneg hp0 hp1 (n + 1) ε
+  rw [Ring.sub_zero, abs_of_nonneg hD]
+  have hM : natCast N < natCast (n + 1) := natCast_lt_natCast (by omega)
+  have hV : p * (1 - p) < natCast (n + 1) * (ε * ε * η) := by
+    have h1 := mul_lt_mul_right (lt_trans hN hM) hεε
+    rw [Ring.mul_assoc, inv_mul_cancel _ (Ne.symm hεε.right), Ring.mul_one] at h1
+    exact h1
+  have hW := weak_lln hp0 hp1 hε n
+  apply lt_of_not_ge
+  intro hge
+  have hMεε : 0 ≤ natCast (n + 1) * (ε * ε) :=
+    le_of_lt (mul_pos (natCast_pos _ (Nat.succ_pos n)) (mul_pos hε hε))
+  have h3 := mul_le_mul_left hge (natCast (n + 1) * (ε * ε)) hMεε
+  have e : natCast (n + 1) * (ε * ε) * η = natCast (n + 1) * (ε * ε * η) := by ring
+  rw [e] at h3
+  linarith
+
+end Stats
+
+end Leemath

@@ -1,0 +1,133 @@
+-- Real analysis: IVT, EVT, Rolle, MVT, L'Hôpital, Taylor, Heine–Cantor, Darboux; sequences,
+-- series, `exp`, square roots.
+import Leemath.Series
+import Leemath.Sqrt
+
+open Leemath Leemath.LinearOrderedField Leemath.Real Leemath.RealAnalysis Leemath.Series
+
+namespace AnalysisTest
+
+/-! ## RealAnalysis -/
+
+example {f : Real → Real} {a b c : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (h1 : f a ≤ c) (h2 : c ≤ f b) : ∃ x, a ≤ x ∧ x ≤ b ∧ f x = c :=
+  IVT hab hf h1 h2
+
+example {f : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b) :
+    ∃ x, a ≤ x ∧ x ≤ b ∧ ∀ y, a ≤ y → y ≤ b → f y ≤ f x :=
+  EVT hab hf
+
+example {f : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b) :
+    ∃ x, a ≤ x ∧ x ≤ b ∧ ∀ y, a ≤ y → y ≤ b → f x ≤ f y :=
+  EVT_min hab hf
+
+example {g g' : Real → Real} {a b : Real} (hab : a < b) (hc : ContinuousOn g a b)
+    (hd : ∀ x, a < x → x < b → HasDerivAt g x (g' x)) (he : g a = g b) :
+    ∃ c, a < c ∧ c < b ∧ g' c = 0 :=
+  rolle hab hc hd he
+
+example {f f' : Real → Real} {a b : Real} (hab : a < b) (hc : ContinuousOn f a b)
+    (hd : ∀ x, a < x → x < b → HasDerivAt f x (f' x)) :
+    ∃ c, a < c ∧ c < b ∧ f' c = (f b - f a) / (b - a) :=
+  MVT hab hc hd
+
+example {f f' : Real → Real} {a b : Real} (hc : ContinuousOn f a b)
+    (hd : ∀ t, a < t → t < b → HasDerivAt f t (f' t)) (hz : ∀ t, a < t → t < b → f' t = 0) :
+    ∀ x, a ≤ x → x ≤ b → f x = f a :=
+  const_of_deriv_zero hc hd hz
+
+example {f g f' g' : Real → Real} {a L δ0 : Real} (hδ0 : 0 < δ0)
+    (hf : ∀ t, abs (t - a) < δ0 → HasDerivAt f t (f' t))
+    (hg : ∀ t, abs (t - a) < δ0 → HasDerivAt g t (g' t))
+    (hg' : ∀ t, t ≠ a → abs (t - a) < δ0 → g' t ≠ 0) (hfa : f a = 0) (hga : g a = 0)
+    (hlim : TendsTo (fun x => f' x / g' x) a L) : TendsTo (fun x => f x / g x) a L :=
+  lhopital hδ0 hf hg hg' hfa hga hlim
+
+example {f f' f'' : Real → Real} {a x : Real} (hax : a < x)
+    (hf : ∀ t, a ≤ t → t ≤ x → HasDerivAt f t (f' t))
+    (hf2 : ∀ t, a ≤ t → t ≤ x → HasDerivAt f' t (f'' t)) :
+    ∃ ξ, a < ξ ∧ ξ < x ∧ 2 * (f x - f a - f' a * (x - a)) = f'' ξ * ((x - a) * (x - a)) :=
+  taylor2 hax hf hf2
+
+example (n : Nat) (a : Real) :
+    HasDerivAt (fun x => npow x n) a (natCast n * npow a (n - 1)) :=
+  deriv_npow n a
+
+example {f : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b) :
+    UniformContinuousOn f a b :=
+  heine_cantor hab hf
+
+example {f : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (hmap : ∀ x, a ≤ x → x ≤ b → a ≤ f x ∧ f x ≤ b) : ∃ c, a ≤ c ∧ c ≤ b ∧ f c = c :=
+  fixed_point hab hf hmap
+
+example {f f' : Real → Real} {a b c : Real} (hab : a < b)
+    (hf : ∀ x, a ≤ x → x ≤ b → HasDerivAt f x (f' x)) (h1 : f' a < c) (h2 : c < f' b) :
+    ∃ x, a < x ∧ x < b ∧ f' x = c :=
+  darboux hab hf h1 h2
+
+/-! ## Sequence -/
+
+example : SeqTendsTo (fun n => Leemath.Field.inv (natCast n + 1)) 0 := seq_inv_nat
+
+example {u : Nat → Real} (hm : ∀ n, u n ≤ u (n + 1)) (hb : ∃ B, ∀ n, u n ≤ B) :
+    ∃ L, SeqTendsTo u L ∧ ∀ n, u n ≤ L :=
+  monotone_convergence hm hb
+
+example {u : Nat → Real} : IsCauchy u ↔ ∃ L, SeqTendsTo u L := cauchy_iff
+
+example {u : Nat → Real} {B : Real} (hB : ∀ n, abs (u n) ≤ B) :
+    ∃ L, ∀ ε, 0 < ε → ∀ N, ∃ n, N ≤ n ∧ abs (u n - L) < ε :=
+  bolzano_weierstrass hB
+
+example {f : Real → Real} {a : Real} :
+    ContinuousAt f a ↔ ∀ u : Nat → Real, SeqTendsTo u a → SeqTendsTo (fun n => f (u n)) (f a) :=
+  continuousAt_iff_seq
+
+/-! ## Series -/
+
+example (n : Nat) :
+    2 * partialSum (fun k => natCast k) (n + 1) = natCast n * (natCast n + 1) :=
+  gauss_sum n
+
+example {r : Real} (hr : abs r < 1) : HasSum (fun k => npow r k) (Leemath.Field.inv (1 - r)) :=
+  hasSum_geom hr
+
+example : ¬ ∃ S, HasSum harm S := harmonic_diverges
+
+example {a : Nat → Real} (h0 : ∀ n, 0 ≤ a n) (hd : ∀ n, a (n + 1) ≤ a n)
+    (hl : SeqTendsTo a 0) : ∃ S, HasSum (fun k => npow (-1) k * a k) S :=
+  alternating_series h0 hd hl
+
+example (a b : Nat → Real) (n : Nat) :
+    partialSum (fun k => a k * b k) n * partialSum (fun k => a k * b k) n
+      ≤ partialSum (fun k => a k * a k) n * partialSum (fun k => b k * b k) n :=
+  cauchy_schwarz_sum a b n
+
+example : exp 0 = 1 := exp_zero
+
+example {x : Real} (hx : 0 ≤ x) : 1 + x ≤ exp x := one_add_le_exp hx
+
+/-! ## Sqrt -/
+
+example {a : Real} (ha : 0 ≤ a) : sqrt a * sqrt a = a := mul_self_sqrt ha
+
+example (a b c d : Real) :
+    sqrt ((a + c) * (a + c) + (b + d) * (b + d)) ≤ sqrt (a * a + b * b) + sqrt (c * c + d * d) :=
+  sqrt_add_le a b c d
+
+example (p q : Nat) (hq : q ≠ 0) : natCast p * Leemath.Field.inv (natCast q) ≠ sqrt 2 :=
+  sqrt_two_irrational p q hq
+
+example {a b : Real} (ha : 0 ≤ a) (hb : 0 ≤ b) : 2 * sqrt (a * b) ≤ a + b := am_gm ha hb
+
+example {a b c x : Real} (ha : a ≠ 0) (hD : 0 ≤ b * b - 4 * a * c) :
+    a * x * x + b * x + c = 0 ↔
+      x = (-b + sqrt (b * b - 4 * a * c)) / (2 * a) ∨
+      x = (-b - sqrt (b * b - 4 * a * c)) / (2 * a) :=
+  quadratic_formula ha hD
+
+-- √4 = 2
+example : sqrt 4 = 2 := sqrt_eq_of (le_of_lt two_pos) (by ring)
+
+end AnalysisTest

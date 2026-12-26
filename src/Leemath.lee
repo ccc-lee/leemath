@@ -67,6 +67,16 @@ import Leemath.GaussElim
 import Leemath.FieldExt
 import Leemath.SymGroup
 import Leemath.Real
+import Leemath.CayleyHamilton
+import Leemath.CharPoly
+import Leemath.RealAnalysis
+import Leemath.Sequence
+import Leemath.Series
+import Leemath.Sqrt
+import Leemath.Prob
+import Leemath.Stats
+import Leemath.DiscreteProb
+import Leemath.ProbStat
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

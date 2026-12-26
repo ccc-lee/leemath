@@ -1,0 +1,7 @@
+-- draft_pr: small core lemmas that Lean has and Lee lacks: `Or.resolve_left`, `List.cons_ne_nil`
+-- (Std.List). Each line fails with "no field or function".
+import Std.List
+
+example (p q : Prop) (h : p ∨ q) (hp : ¬p) : q := h.resolve_left hp
+
+example (a : Nat) (l : List Nat) : a :: l ≠ [] := List.cons_ne_nil a l

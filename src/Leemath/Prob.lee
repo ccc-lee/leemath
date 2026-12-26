@@ -1,0 +1,264 @@
+/-! # Leemath.Prob
+
+**Axiomatic probability** (the class `ProbSpace`) and the theorems that follow from the axioms.
+Ported from lean-minilib's `Minilib/Prob.lean`.
+
+## Axioms (the fields of `ProbSpace`)
+- `P`: the probability measure `Set Ω → Real`.
+- `p_nonneg`: `0 ≤ P s`.
+- `p_empty`: `P ∅ = 0`.
+- `p_full`: `P univ = 1`.
+- `p_add`: additivity on disjoint sets.
+
+Theorems: the complement rule, monotonicity, inclusion–exclusion, Boole's inequality,
+conditional probability, **Bayes' theorem**, the law of total probability (two-part
+partition), independence. The concrete model (the uniform distribution) and the n-ary law of
+total probability are in `DiscreteProb`.
+
+Lee differences: Lee has no `∅` notation for `Set`, so the empty set is `Set.empty`.
+`Set.Disjoint` and `p_cond` are opaque definitions with equation lemmas
+(`Set.disjoint_def`, `p_cond_eq`, `independent_def`). The original's `grind`/`calc` steps are
+`linarith`/`ring` steps over `Real`.
+-/
+import Leemath.Real
+
+namespace Leemath
+
+/-- Two sets are disjoint. -/
+def Set.Disjoint {α : Type} (s t : Set α) : Prop := ∀ a, ¬ (a ∈ s ∧ a ∈ t)
+
+theorem Set.disjoint_def {α : Type} (s t : Set α) :
+    Set.Disjoint s t ↔ ∀ a, ¬ (a ∈ s ∧ a ∈ t) unfolding Set.Disjoint := Iff.rfl
+
+/-- A finitely additive probability space. -/
+class ProbSpace (Ω : Type) where
+  P : Set Ω → Real
+  p_nonneg : ∀ s : Set Ω, 0 ≤ P s
+  p_empty : P Set.empty = 0
+  p_full : P Set.univ = 1
+  p_add : ∀ s t : Set Ω, Set.Disjoint s t → P s + P t = P (s ∪ t)
+
+namespace ProbSpace
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField Leemath.Set Classical
+
+variable {Ω : Type} [ProbSpace Ω]
+
+/-- Splitting the universe: `P s + P sᶜ = 1`. -/
+theorem p_add_compl (s : Set Ω) : P s + P (compl s) = 1 := by
+  have hd : Disjoint s (compl s) := by
+    rw [disjoint_def]
+    intro a hpair
+    exact (mem_compl.mp hpair.right) hpair.left
+  rw [p_add s (compl s) hd, union_compl, p_full]
+
+/-- **The complement rule**: `P sᶜ = 1 − P s`. -/
+theorem p_compl (s : Set Ω) : P (compl s) = 1 - P s := by
+  have h := p_add_compl s
+  linarith
+
+/-- A probability is at most one. -/
+theorem p_le_one (s : Set Ω) : P s ≤ 1 := by
+  have h := p_add_compl s
+  have h2 := p_nonneg (compl s)
+  linarith
+
+/-- **Monotonicity**: a sub-event has smaller probability. -/
+theorem p_mono {s t : Set Ω} (hsub : s ⊆ t) : P s ≤ P t := by
+  have hsplit : t = s ∪ (t \ s) := Set.eq_union_diff hsub
+  have hdisj : Set.Disjoint s (t \ s) := by
+    rw [disjoint_def]
+    intro a hpair
+    exact (mem_diff.mp hpair.right).right hpair.left
+  have h1 := p_add s (t \ s) hdisj
+  rw [← hsplit] at h1
+  have h2 := p_nonneg (t \ s)
+  linarith
+
+/-- **Inclusion–exclusion**: `P (s ∪ t) = P s + P t − P (s ∩ t)`. -/
+theorem p_union (s t : Set Ω) : P (s ∪ t) = P s + P t - P (s ∩ t) := by
+  -- `s ∪ t = s ⊔ (t \ s)` and `t = (s ∩ t) ⊔ (t \ s)` (disjoint unions)
+  have hd1 : Disjoint s (t \ s) := by
+    rw [disjoint_def]
+    intro a h
+    exact (mem_diff.mp h.right).right h.left
+  have hd2 : Disjoint (s ∩ t) (t \ s) := by
+    rw [disjoint_def]
+    intro a h
+    exact (mem_diff.mp h.right).right (mem_inter.mp h.left).left
+  have h1 := p_add s (t \ s) hd1
+  have h2 := p_add (s ∩ t) (t \ s) hd2
+  rw [union_diff_self] at h1
+  have e2 : (s ∩ t) ∪ (t \ s) = t := by
+    apply Set.ext
+    intro a
+    rw [mem_union, mem_inter, mem_diff]
+    constructor
+    · intro h
+      cases h with
+      | inl h => exact h.right
+      | inr h => exact h.left
+    · intro h
+      cases em (a ∈ s) with
+      | inl hs => exact Or.inl ⟨hs, h⟩
+      | inr hs => exact Or.inr ⟨h, hs⟩
+  rw [e2] at h2
+  linarith
+
+/-- **Boole's inequality** (union bound): `P (s ∪ t) ≤ P s + P t`. -/
+theorem p_union_le (s t : Set Ω) : P (s ∪ t) ≤ P s + P t := by
+  rw [p_union]
+  exact sub_le_self (p_nonneg _)
+
+/-- Inclusion–exclusion for the complement. -/
+theorem p_compl_union (s t : Set Ω) :
+    P (compl (s ∪ t)) = 1 - (P s + P t - P (s ∩ t)) := by
+  rw [p_compl, p_union]
+
+/-- The intersection is less likely than the left event. -/
+theorem p_inter_le_left (s t : Set Ω) : P (s ∩ t) ≤ P s :=
+  p_mono (inter_subset_left s t)
+
+/-- The intersection is less likely than the right event. -/
+theorem p_inter_le_right (s t : Set Ω) : P (s ∩ t) ≤ P t :=
+  p_mono (inter_subset_right s t)
+
+/-- A difference is less likely than the event it is taken from. -/
+theorem p_diff_le (s t : Set Ω) : P (t \ s) ≤ P t :=
+  p_mono (diff_subset t s)
+
+/-! ## Conditional probability and Bayes' theorem -/
+
+/-- Conditional probability `P(s | t) = P (s ∩ t) / P t` (meaningful when `P t ≠ 0`). -/
+noncomputable def p_cond (s t : Set Ω) (_ht : P t ≠ 0) : Real :=
+  P (s ∩ t) / P t
+
+theorem p_cond_eq (s t : Set Ω) (ht : P t ≠ 0) : p_cond s t ht = P (s ∩ t) * inv (P t)
+    unfolding p_cond := rfl
+
+/-- A conditional probability is at most one. -/
+theorem p_cond_le_one (s t : Set Ω) (ht : P t ≠ 0) : p_cond s t ht ≤ 1 := by
+  rw [p_cond_eq]
+  have hpt : 0 < P t := ⟨p_nonneg t, Ne.symm ht⟩
+  have h1 : P (s ∩ t) * inv (P t) ≤ P t * inv (P t) :=
+    mul_le_mul_right (p_inter_le_right s t) (le_of_lt (inv_pos hpt))
+  rw [mul_inv_cancel (P t) ht] at h1
+  exact h1
+
+/-- An event conditioned on itself has probability one. -/
+theorem p_cond_self (s : Set Ω) (hs : P s ≠ 0) : p_cond s s hs = 1 := by
+  rw [p_cond_eq, inter_self]
+  exact mul_inv_cancel (P s) hs
+
+/-- **Bayes' theorem**: `P(s | t) = P(t | s) · P(s) / P(t)`. -/
+theorem bayes (s t : Set Ω) (hs : P s ≠ 0) (ht : P t ≠ 0) :
+    p_cond s t ht = p_cond t s hs * P s / P t := by
+  rw [p_cond_eq, p_cond_eq, Field.div_eq_mul_inv, inter_comm s t,
+    Ring.mul_assoc (P (t ∩ s)) (inv (P s)) (P s), inv_mul_cancel (P s) hs, Ring.mul_one]
+
+/-- **The law of total probability** (two-part partition): if `t₁ ∪ t₂ = univ` and they are
+    disjoint, then `P s = P (s ∩ t₁) + P (s ∩ t₂)`. -/
+theorem p_total (s t₁ t₂ : Set Ω) (hcov : t₁ ∪ t₂ = univ) (hdisj : Disjoint t₁ t₂) :
+    P s = P (s ∩ t₁) + P (s ∩ t₂) := by
+  have hsplit : s ∩ t₁ ∪ s ∩ t₂ = s := by
+    rw [← inter_distrib_left, hcov, inter_univ]
+  have hd : Disjoint (s ∩ t₁) (s ∩ t₂) := by
+    rw [disjoint_def]
+    intro a hpair
+    have h1 := mem_inter.mp hpair.left
+    have h2 := mem_inter.mp hpair.right
+    exact (disjoint_def t₁ t₂).mp hdisj a ⟨h1.right, h2.right⟩
+  rw [p_add (s ∩ t₁) (s ∩ t₂) hd, hsplit]
+
+/-- Additivity of conditional probability: for disjoint `s₁`, `s₂`,
+    `P(s₁ ∪ s₂ | t) = P(s₁ | t) + P(s₂ | t)`. -/
+theorem p_cond_add (s₁ s₂ t : Set Ω) (h : Disjoint s₁ s₂) (ht : P t ≠ 0) :
+    p_cond (s₁ ∪ s₂) t ht = p_cond s₁ t ht + p_cond s₂ t ht := by
+  rw [p_cond_eq, p_cond_eq, p_cond_eq, ← Ring.right_distrib]
+  have hsplit : (s₁ ∪ s₂) ∩ t = (s₁ ∩ t) ∪ (s₂ ∩ t) := inter_distrib_right t s₁ s₂
+  have hd : Disjoint (s₁ ∩ t) (s₂ ∩ t) := by
+    rw [disjoint_def]
+    intro a hpair
+    have h1 := mem_inter.mp hpair.left
+    have h2 := mem_inter.mp hpair.right
+    exact (disjoint_def s₁ s₂).mp h a ⟨h1.left, h2.left⟩
+  rw [hsplit, p_add (s₁ ∩ t) (s₂ ∩ t) hd]
+
+/-- The difference rule: `P (s \ t) = P s − P (s ∩ t)`. -/
+theorem p_diff (s t : Set Ω) : P (s \ t) = P s - P (s ∩ t) := by
+  have hsplit : (s ∩ t) ∪ (s \ t) = s := by
+    apply Set.ext
+    intro a
+    rw [mem_union, mem_inter, mem_diff]
+    constructor
+    · intro h
+      cases h with
+      | inl hst => exact hst.left
+      | inr hd => exact hd.left
+    · intro h
+      cases em (a ∈ t) with
+      | inl ht => exact Or.inl ⟨h, ht⟩
+      | inr hnt => exact Or.inr ⟨h, hnt⟩
+  have hdisj : Set.Disjoint (s ∩ t) (s \ t) := by
+    rw [disjoint_def]
+    intro a hpair
+    exact (mem_diff.mp hpair.right).right (mem_inter.mp hpair.left).right
+  have hp := p_add (s ∩ t) (s \ t) hdisj
+  rw [hsplit] at hp
+  linarith
+
+/-! ## Independence -/
+
+/-- Two events are independent: `P (s ∩ t) = P s · P t`. -/
+def Independent (s t : Set Ω) : Prop := P (s ∩ t) = P s * P t
+
+theorem independent_def (s t : Set Ω) : Independent s t ↔ P (s ∩ t) = P s * P t
+    unfolding Independent := Iff.rfl
+
+/-- Independence is symmetric. -/
+theorem independent_symm {s t : Set Ω} (h : Independent s t) : Independent t s := by
+  rw [independent_def] at h ⊢
+  rw [inter_comm t s, h, CommRing.mul_comm]
+
+/-- Independence passes to the complement (left). -/
+theorem independent_compl_left {s t : Set Ω} (h : Independent s t) :
+    Independent (compl s) t := by
+  rw [independent_def] at h ⊢
+  have h1 : compl s ∩ t = t \ s := by
+    apply Set.ext
+    intro a
+    rw [mem_inter, mem_diff]
+    constructor
+    · intro hh
+      exact ⟨hh.right, mem_compl.mp hh.left⟩
+    · intro hh
+      exact ⟨mem_compl.mpr hh.right, hh.left⟩
+  rw [h1, p_diff t s, inter_comm t s, h, p_compl s]
+  ring
+
+/-- Independence passes to the complement (right). -/
+theorem independent_compl_right {s t : Set Ω} (h : Independent s t) :
+    Independent s (compl t) := by
+  rw [independent_def] at h ⊢
+  have h1 : s ∩ compl t = s \ t := by
+    apply Set.ext
+    intro a
+    rw [mem_inter, mem_diff, mem_compl]
+  rw [h1, p_diff s t, h, p_compl t]
+  ring
+
+/-- Independence in terms of conditional probability. -/
+theorem independent_iff_cond (s t : Set Ω) (ht : P t ≠ 0) :
+    Independent s t ↔ p_cond s t ht = P s := by
+  rw [independent_def, p_cond_eq]
+  constructor
+  · intro h
+    rw [h, Ring.mul_assoc, mul_inv_cancel (P t) ht, Ring.mul_one]
+  · intro h
+    have h1 : P (s ∩ t) * inv (P t) * P t = P s * P t := by rw [h]
+    rw [Ring.mul_assoc, inv_mul_cancel (P t) ht, Ring.mul_one] at h1
+    exact h1
+
+end ProbSpace
+
+end Leemath

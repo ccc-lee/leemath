@@ -1,0 +1,232 @@
+/-! # Leemath.CharPoly
+
+**Evaluating** the characteristic polynomial, and that it is **monic**. No axioms; depends on
+`CayleyHamilton`.
+
+- **Truncated evaluation** `ev N f x = Σ_{k<N} f_k xᵏ`: on power series of low enough degree it
+  is a ring map (`ev_mul`, `ev_add`), so it commutes with determinants (`ev_det`):
+  `χ_A(λ) = det(λI − A)` (`ev_charPoly`).
+- **Monic** (`charPoly_monic`): the coefficient of `tⁿ` in `χ_A` is 1. Expanding along row 0,
+  the term `j = 0` is `(t − a₀₀)·χ_{A'}`; every other minor has a row without `t`, so its degree
+  is `≤ n − 2` (`degLe_det_row`).
+
+Differences from lean-minilib: `ev_mul` compares the sums through the indicator `iteq` of
+`PowerSeries` (the convolution is written with it); the case split `Fin.cases` in
+`degLe_det_row` is `Fin.cases'` (an `Or`). Ring identities use `ring` or explicit rewrites
+instead of `grind`.
+-/
+import Leemath.CayleyHamilton
+
+namespace Leemath
+
+namespace PS
+
+open Leemath.Ring Leemath.CommRing Leemath.Binomial
+
+variable {R : Type} [CommRing R]
+
+theorem npow_add_R (x : R) (m : Nat) : ∀ n : Nat, npow x (m + n) = npow x m * npow x n
+  | 0 => by
+    rw [Nat.add_zero, npow_zero' x, mul_one]
+  | n + 1 => by
+    show npow x (m + n + 1) = npow x m * npow x (n + 1)
+    rw [npow_succ, npow_succ, npow_add_R x m n, Leemath.Ring.mul_assoc]
+
+theorem sumRange_neg_R (u : Nat → R) (N : Nat) : sumRange (fun i => -u i) N = -sumRange u N := by
+  induction N with
+  | zero => rw [sumRange_zero, sumRange_zero, neg_zero]
+  | succ N ih => rw [sumRange_succ, sumRange_succ, ih, neg_add]
+
+/-- Truncated evaluation `ev N f x = Σ_{k<N} f_k xᵏ`. -/
+def ev (N : Nat) (f : PS R) (x : R) : R := sumRange (fun k => f k * npow x k) N
+
+theorem ev_def (N : Nat) (f : PS R) (x : R) : ev N f x = sumRange (fun k => f k * npow x k) N
+    unfolding ev := rfl
+
+theorem ev_add (N : Nat) (f g : PS R) (x : R) : ev N (f + g) x = ev N f x + ev N g x := by
+  rw [ev_def, ev_def, ev_def, ← sumRange_add]
+  apply sumRange_congr
+  intro k _
+  rw [add_apply, right_distrib]
+
+theorem ev_neg (N : Nat) (f : PS R) (x : R) : ev N (-f) x = -ev N f x := by
+  rw [ev_def, ev_def, ← sumRange_neg_R]
+  apply sumRange_congr
+  intro k _
+  rw [neg_apply, neg_mul]
+
+theorem ev_zero (N : Nat) (x : R) : ev N (0 : PS R) x = 0 := by
+  rw [ev_def]
+  apply sumRange_eq_zero
+  intro k _
+  rw [zero_apply, zero_mul]
+
+theorem ev_C (N : Nat) (hN : 0 < N) (a : R) (x : R) : ev N (C a) x = a := by
+  rw [ev_def]
+  have e : ∀ k, k < N → C a k * npow x k = iteq k 0 a := by
+    intro k _
+    rw [C_apply]
+    by_cases h : k = 0
+    · rw [iteq_pos _ h, h, npow_zero' x, mul_one]
+    · rw [iteq_neg _ h, zero_mul]
+  rw [sumRange_congr e, sumRange_ite_eq (fun _ => a) 0 N, if_pos hN]
+
+theorem ev_T (N : Nat) (hN : 1 < N) (x : R) : ev N (T : PS R) x = x := by
+  rw [ev_def]
+  have e : ∀ k, k < N → (T : PS R) k * npow x k = iteq k 1 x := by
+    intro k _
+    rw [T_eq, mono_apply]
+    by_cases h : k = 1
+    · rw [iteq_pos _ h, iteq_pos _ h, h, Leemath.Ring.one_mul, npow_succ, npow_zero' x,
+        Leemath.Ring.one_mul]
+    · rw [iteq_neg _ h, iteq_neg _ h, zero_mul]
+  rw [sumRange_congr e, sumRange_ite_eq (fun _ => x) 1 N, if_pos hN]
+
+/-- **Evaluation is multiplicative** (when the degrees add up to less than `N`). -/
+theorem ev_mul {N a b : Nat} {f g : PS R} (hf : DegLe f a) (hg : DegLe g b) (hN : a + b < N)
+    (x : R) : ev N (f * g) x = ev N f x * ev N g x := by
+  rw [ev_def, ev_def, ev_def]
+  -- left side: `Σ_k Σ_i Σ_j [k = i + j] fᵢ gⱼ x^{i+j}`
+  have hL : ∀ k, k < N → (f * g) k * npow x k = sumRange (fun i => sumRange (fun j =>
+      iteq k (i + j) (f i * g j * npow x (i + j))) N) N := by
+    intro k hk
+    rw [mul_apply, conv_eq f g (show k ≤ N - 1 by omega), show N - 1 + 1 = N by omega, sumRange_mul]
+    apply sumRange_congr
+    intro i _
+    rw [sumRange_mul]
+    apply sumRange_congr
+    intro j _
+    by_cases h : i + j = k
+    · rw [iteq_pos _ h, iteq_pos _ h.symm, h]
+    · rw [iteq_neg _ h, iteq_neg _ (fun e => h e.symm), zero_mul]
+  rw [sumRange_congr hL, sumRange_comm, sumRange_mul]
+  apply sumRange_congr
+  intro i _
+  rw [sumRange_comm, mul_sumRange]
+  apply sumRange_congr
+  intro j _
+  rw [sumRange_ite_eq (fun _ => f i * g j * npow x (i + j)) (i + j) N]
+  by_cases h : i + j < N
+  · rw [if_pos h, npow_add_R]
+    ring
+  · rw [if_neg h]
+    rcases Nat.lt_or_ge a i with hi | hi
+    · rw [(degLe_iff f a).mp hf i hi, zero_mul, zero_mul]
+    · rw [(degLe_iff g b).mp hg j (by omega), zero_mul, mul_zero]
+
+end PS
+
+namespace Matrix
+
+open Leemath.Ring Leemath.CommRing Leemath.Binomial Leemath.PS
+
+variable {R : Type} [CommRing R]
+
+theorem ev_sumFin (N : Nat) (x : R) : ∀ (n : Nat) (F : Fin n → PS R),
+    ev N (sumFin n F) x = sumFin n (fun l => ev N (F l) x)
+  | 0, F => by rw [sumFin_def0, sumFin_def0, ev_zero]
+  | n + 1, F => by rw [sumFin_defS, sumFin_defS, ev_add, ev_sumFin N x n]
+
+theorem PS_neg_one_eq : (-1 : PS R) = -C 1 := by rw [C_one]
+
+theorem ev_sign {N : Nat} (hN : 0 < N) (x : R) :
+    ∀ j : Nat, ev N (npow (-1 : PS R) j) x = npow (-1 : R) j
+  | 0 => by
+    have e : npow (-1 : PS R) 0 = C 1 := by rw [npow_zero', C_one]
+    rw [e, ev_C N hN, npow_zero']
+  | j + 1 => by
+    rw [npow_succ, npow_succ, ev_mul (degLe_sign j) degLe_neg_one (by omega : 0 + 0 < N),
+      ev_sign hN x j, PS_neg_one_eq, ev_neg, ev_C N hN]
+
+theorem minor_ev {N m : Nat} (M : Mat (m + 1) (PS R)) (x : R) (j : Fin (m + 1)) :
+    minor (fun a b => ev N (M a b) x) j = fun a b => ev N (minor M j a b) x := by
+  funext a b
+  rw [minor_apply, minor_apply]
+
+/-- **Evaluation commutes with the determinant** (entries of degree `≤ 1`, `m < N`). -/
+theorem ev_det {N : Nat} (x : R) : ∀ (m : Nat) (M : Mat m (PS R)), (∀ i j, DegLe (M i j) 1) →
+    m < N → ev N (det m M) x = det m (fun i j => ev N (M i j) x)
+  | 0, M, _, hN => by
+    rw [det_zero, det_zero, ← C_one, ev_C N hN]
+  | m + 1, M, hM, hN => by
+    rw [det_succ, det_succ, ev_sumFin]
+    apply sumFin_congr
+    intro j
+    have hD := degLe_det m (minor M j) (degLe_minor hM j)
+    rw [ev_mul (degLe_sign j.val) ((hM 0 j).mul hD) (by omega), ev_mul (hM 0 j) hD (by omega),
+      ev_sign (by omega), ev_det x m (minor M j) (degLe_minor hM j) (by omega), minor_ev]
+
+theorem ev_charMat {N : Nat} (hN : 1 < N) {n : Nat} (A : Mat n R) (x : R) (i j : Fin n) :
+    ev N (charMat A i j) x = (if i = j then x else 0) - A i j := by
+  rw [charMat_apply, ev_add, ev_neg, ev_C N (by omega), sub_eq_add_neg]
+  by_cases h : i = j
+  · rw [if_pos h, if_pos h, ev_T N hN]
+  · rw [if_neg h, if_neg h, ev_zero]
+
+/-- **`χ_A(λ) = det(λI − A)`**. -/
+theorem ev_charPoly {n : Nat} (A : Mat n R) (x : R) :
+    ev (n + 2) (charPoly A) x = det n (fun i j => (if i = j then x else 0) - A i j) := by
+  rw [charPoly_def, ev_det x n _ (degLe_charMat A) (by omega)]
+  have e : (fun i j => ev (n + 2) (charMat A i j) x) = fun i j => (if i = j then x else 0) - A i j :=
+    funext fun i => funext fun j => ev_charMat (by omega) A x i j
+  rw [e]
+
+/-! ## Monic -/
+
+/-- Entries of degree `≤ 1` and one row of degree `≤ 0` ⇒ the determinant has degree `≤ m − 1`. -/
+theorem degLe_det_row : ∀ (m : Nat) (M : Mat m (PS R)), (∀ i j, DegLe (M i j) 1) →
+    ∀ r : Fin m, (∀ j, DegLe (M r j) 0) → DegLe (det m M) (m - 1)
+  | 0, _, _, r, _ => r.elim0
+  | m + 1, M, hM, r, hr => by
+    rw [det_succ]
+    refine degLe_sumFin _ _ fun j => ?_
+    cases Fin.cases' r with
+    | inl h0 =>
+      subst h0
+      exact ((degLe_sign j.val).mul ((hr j).mul (degLe_det m (minor M j) (degLe_minor hM j)))).mono
+        (by omega)
+    | inr h =>
+      obtain ⟨r', hr'⟩ := h
+      subst hr'
+      have hrow : ∀ k, DegLe (minor M j r' k) 0 := fun k => by
+        rw [minor_apply]
+        exact hr _
+      have hd := degLe_det_row m (minor M j) (degLe_minor hM j) r' hrow
+      exact ((degLe_sign j.val).mul ((hM 0 j).mul hd)).mono (by have := r'.isLt; omega)
+
+/-- **The characteristic polynomial is monic**: the coefficient of `tⁿ` is 1. -/
+theorem charPoly_monic : ∀ (n : Nat) (A : Mat n R), charPoly A n = 1
+  | 0, A => by rw [charPoly_def, det_zero, PS.one_apply, iteq_pos _ rfl]
+  | m + 1, A => by
+    rw [charPoly_def, det_succ, PS_sumFin_apply, sumFin_succ]
+    -- the other terms have degree `≤ m`
+    have hrest : sumFin m (fun j => (npow (-1 : PS R) j.succ.val * (charMat A 0 j.succ
+        * det m (minor (charMat A) j.succ))) (m + 1)) = 0 := by
+      refine Eq.trans (sumFin_congr m (g := fun _ => (0 : R)) ?_) (sumFin_zero m)
+      intro j
+      have hrow : ∀ k, DegLe (minor (charMat A) j.succ j k) 0 := fun k => by
+        rw [minor_apply, charMat_apply, if_neg (fun (e : j.succ = skip j.succ k) => skip_ne _ _ e.symm)]
+        exact (DegLe.zero 0).add (DegLe.C _).neg
+      have hd := degLe_det_row m (minor (charMat A) j.succ) (degLe_minor (degLe_charMat A) j.succ)
+        j hrow
+      exact (degLe_iff _ _).mp ((degLe_sign _).mul ((degLe_charMat A 0 j.succ).mul hd)) (m + 1)
+        (by have := j.isLt; omega)
+    rw [hrest, add_zero]
+    -- the term `j = 0`: `(t − a₀₀)·χ_{A'}`
+    have hm : minor (charMat A) 0 = charMat (minor A 0) := by
+      funext i k
+      rw [minor_apply, charMat_apply, charMat_apply, minor_apply, skip_zero]
+      by_cases h : i = k
+      · rw [if_pos h, if_pos (show i.succ = k.succ by rw [h])]
+      · rw [if_neg h, if_neg (fun e => h (Fin.succ_inj e))]
+    show (npow (-1 : PS R) (0 : Fin (m + 1)).val * (charMat A 0 0
+      * det m (minor (charMat A) 0))) (m + 1) = 1
+    rw [hm, Fin.val_zero, npow_zero', Leemath.Ring.one_mul, ← charPoly_def, charMat_apply,
+      if_pos rfl, right_distrib, PS.add_apply, neg_mul, PS.neg_apply, T_mul_apply, C_mul_apply,
+      if_neg (by omega), Nat.add_sub_cancel, charPoly_monic m (minor A 0),
+      (degLe_iff _ _).mp (degLe_charPoly (minor A 0)) (m + 1) (by omega), mul_zero, neg_zero,
+      add_zero]
+
+end Matrix
+
+end Leemath

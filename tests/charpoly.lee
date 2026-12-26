@@ -1,0 +1,72 @@
+-- Characteristic polynomial: Cayley–Hamilton, evaluation, monic.
+import Leemath.CharPoly
+import Leemath.NumberTheory
+open Leemath Leemath.Matrix Leemath.PS
+
+variable {R : Type} [Leemath.CommRing R]
+
+-- Cayley–Hamilton: `χ_A(A) = 0` for every `(n + 1)×(n + 1)` matrix over a commutative ring.
+example {n : Nat} (A : Mat (n + 1) R) : aeval (charPoly A) A (n + 2) = 0 := cayley_hamilton A
+
+-- comparing coefficients of `(tI − A)·adj(tI − A) = χ·I`
+example {n : Nat} (A : Mat (n + 1) R) (k : Nat) :
+    (if k = 0 then 0 else adjCoeff A (k - 1)) = A * adjCoeff A k + smul (charPoly A k) one :=
+  adjCoeff_rec A k
+
+-- degree bounds
+example {n : Nat} (A : Mat n R) : DegLe (charPoly A) n := degLe_charPoly A
+example {n : Nat} (A : Mat (n + 1) R) : adjCoeff A (n + 1) = 0 := adjCoeff_eq_zero A (by omega)
+
+-- the telescoping sum in any ring
+example {M : Type} [Leemath.Ring M] (A : M) (B Bp c : Nat → M) (h0 : Bp 0 = 0)
+    (hs : ∀ k, Bp (k + 1) = B k) (h : ∀ k, Bp k = A * B k + c k) (N : Nat) :
+    rsum (fun k => npow A k * c k) (N + 1) + npow A (N + 1) * B N = 0 :=
+  telescope A B Bp c h0 hs h N
+
+-- evaluation: `χ_A(λ) = det(λI − A)`, and it is multiplicative on low degrees
+example {n : Nat} (A : Mat n R) (x : R) :
+    ev (n + 2) (charPoly A) x = det n (fun i j => (if i = j then x else 0) - A i j) :=
+  ev_charPoly A x
+example {f g : PS R} (hf : DegLe f 1) (hg : DegLe g 2) (x : R) :
+    ev 4 (f * g) x = ev 4 f x * ev 4 g x := ev_mul hf hg (by omega) x
+
+-- monic: the coefficient of `tⁿ` is 1
+example {n : Nat} (A : Mat n R) : charPoly A n = 1 := charPoly_monic n A
+
+-- A = [[1, 2], [3, 4]]: χ_A = t² − 5t − 2
+def A2 : Mat 2 Int := fun i j => 2 * (i.val : Int) + j.val + 1
+
+#eval charPoly A2 0
+-- expect: -2
+#eval charPoly A2 1
+-- expect: -5
+#eval charPoly A2 2
+-- expect: 1
+#eval charPoly A2 3
+-- expect: 0
+
+-- χ_A(3) = 9 − 15 − 2 = det(3I − A)
+#eval ev 4 (charPoly A2) 3
+-- expect: -8
+#eval det 2 (fun i j => (if i = j then (3 : Int) else 0) - A2 i j)
+-- expect: -8
+
+-- Cayley–Hamilton on A: every entry of χ_A(A) is 0
+#eval aeval (charPoly A2) A2 3 0 0
+-- expect: 0
+#eval aeval (charPoly A2) A2 3 0 1
+-- expect: 0
+#eval aeval (charPoly A2) A2 3 1 1
+-- expect: 0
+
+-- A diagonal 3×3 matrix diag(1, 2, 3): χ = (t − 1)(t − 2)(t − 3) = t³ − 6t² + 11t − 6
+def D3 : Mat 3 Int := fun i j => if i = j then (i.val : Int) + 1 else 0
+
+#eval charPoly D3 0
+-- expect: -6
+#eval charPoly D3 1
+-- expect: 11
+#eval charPoly D3 2
+-- expect: -6
+#eval charPoly D3 3
+-- expect: 1

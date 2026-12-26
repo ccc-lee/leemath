@@ -1,0 +1,267 @@
+/-! # Leemath.Stats
+
+**Statistics of finite data**: the sum `listSum`, the mean `mean` and the variance `variance`
+of a list of reals. **No axioms at this level** beyond `Real`'s; no probability space is
+needed. Ported from lean-minilib's `Minilib/Stats.lean`.
+
+Theorems: linearity, monotonicity and nonnegativity of sums and means; the variance is
+nonnegative, and **`Var = E[X²] − E[X]²`** (`variance_eq`).
+
+Lee differences: `listSum`, `mean` and `variance` are opaque definitions with equation lemmas
+(`listSum_nil`, `listSum_cons`, `mean_eq`, `variance_def`). `List.map` and `List.length` are
+opaque too, so proofs rewrite with `List.map_cons` / `length_cons` instead of `show`. The
+original's `simp`/`rfl` steps are `ring` steps.
+-/
+import Leemath.Real
+import Std.List
+
+namespace Leemath
+
+namespace Stats
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+
+theorem length_nil {α : Type} : ([] : List α).length = 0 unfolding List.length := rfl
+
+theorem length_cons {α : Type} (a : α) (l : List α) : (a :: l).length = l.length + 1
+    unfolding List.length := rfl
+
+theorem cons_ne_nil {α : Type} (a : α) (l : List α) : a :: l ≠ [] := fun h => by cases h
+
+/-- A nonempty list has positive length. -/
+theorem list_length_pos {α : Type} {xs : List α} (h : xs ≠ []) : 0 < xs.length := by
+  cases xs with
+  | nil => exact absurd rfl h
+  | cons x xs =>
+    rw [length_cons]
+    exact Nat.succ_pos _
+
+/-- The sum of a list. -/
+noncomputable def listSum : List Real → Real
+  | [] => 0
+  | x :: xs => x + listSum xs
+
+theorem listSum_nil : listSum [] = 0 unfolding listSum := rfl
+
+theorem listSum_cons (x : Real) (xs : List Real) : listSum (x :: xs) = x + listSum xs
+    unfolding listSum := rfl
+
+/-- The sum splits over concatenation. -/
+theorem listSum_append (xs ys : List Real) :
+    listSum (xs ++ ys) = listSum xs + listSum ys := by
+  induction xs with
+  | nil =>
+    rw [List.nil_append, listSum_nil, Ring.zero_add]
+  | cons x xs ih =>
+    rw [List.cons_append, listSum_cons, listSum_cons, ih, Ring.add_assoc]
+
+/-- A list of nonnegative numbers has a nonnegative sum. -/
+theorem listSum_nonneg {xs : List Real} (h : ∀ x, x ∈ xs → 0 ≤ x) : 0 ≤ listSum xs := by
+  induction xs with
+  | nil =>
+    rw [listSum_nil]
+    exact le_refl 0
+  | cons x xs ih =>
+    rw [listSum_cons]
+    exact add_nonneg (h x (List.Mem.head xs)) (ih fun y hy => h y (List.Mem.tail _ hy))
+
+/-- Mapping the identity leaves the sum unchanged. -/
+theorem listSum_map_id (xs : List Real) : listSum (xs.map fun x => x) = listSum xs := by
+  rw [List.map_id]
+
+/-- Pointwise equal functions have equal sums. -/
+theorem listSum_congr {xs : List Real} {f g : Real → Real}
+    (h : ∀ x, x ∈ xs → f x = g x) : listSum (xs.map f) = listSum (xs.map g) := by
+  induction xs with
+  | nil => rw [List.map_nil, List.map_nil]
+  | cons x xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons, h x (List.Mem.head xs),
+      ih fun y hy => h y (List.Mem.tail _ hy)]
+
+/-- The sum distributes over pointwise addition. -/
+theorem listSum_add_map (xs : List Real) (f g : Real → Real) :
+    listSum (xs.map fun x => f x + g x)
+      = listSum (xs.map f) + listSum (xs.map g) := by
+  induction xs with
+  | nil =>
+    rw [List.map_nil, List.map_nil, List.map_nil, listSum_nil, Ring.add_zero]
+  | cons x xs ih =>
+    rw [List.map_cons, List.map_cons, List.map_cons, listSum_cons, listSum_cons, listSum_cons, ih]
+    ring
+
+/-- The sum of a pointwise right multiple. -/
+theorem listSum_map_mul_right (xs : List Real) (c : Real) :
+    listSum (xs.map fun x => x * c) = listSum xs * c := by
+  induction xs with
+  | nil => rw [List.map_nil, listSum_nil, Ring.zero_mul]
+  | cons x xs ih =>
+    rw [List.map_cons, listSum_cons, listSum_cons, ih, Ring.right_distrib]
+
+/-- The sum of pointwise negated left multiples. -/
+theorem listSum_map_mul_neg_left (xs : List Real) (c : Real) (f : Real → Real) :
+    listSum (xs.map fun x => -(c * f x)) = -(c * listSum (xs.map f)) := by
+  induction xs with
+  | nil => rw [List.map_nil, List.map_nil, listSum_nil, Ring.mul_zero, Ring.neg_zero]
+  | cons x xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons, ih]
+    ring
+
+/-- The sum of pointwise negated right multiples. -/
+theorem listSum_map_mul_neg_right (xs : List Real) (c : Real) (f : Real → Real) :
+    listSum (xs.map fun x => -(f x * c)) = -(listSum (xs.map f) * c) := by
+  induction xs with
+  | nil => rw [List.map_nil, List.map_nil, listSum_nil, Ring.zero_mul, Ring.neg_zero]
+  | cons x xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons, ih]
+    ring
+
+/-- Monotonicity of the sum. -/
+theorem listSum_mono {xs : List Real} {f g : Real → Real}
+    (h : ∀ x, x ∈ xs → f x ≤ g x) : listSum (xs.map f) ≤ listSum (xs.map g) := by
+  induction xs with
+  | nil =>
+    rw [List.map_nil, List.map_nil]
+    exact le_refl _
+  | cons x xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons]
+    exact add_le_add (h x (List.Mem.head xs)) (ih fun y hy => h y (List.Mem.tail _ hy))
+
+/-- A list of nonnegative numbers with sum zero is all zeros. -/
+theorem listSum_eq_zero {xs : List Real} (h : ∀ x, x ∈ xs → 0 ≤ x)
+    (hz : listSum xs = 0) : ∀ x, x ∈ xs → x = 0 := by
+  induction xs with
+  | nil =>
+    intro x hx
+    cases hx
+  | cons x xs ih =>
+    intro y hy
+    have hn : 0 ≤ listSum xs := listSum_nonneg fun z hz' => h z (List.Mem.tail _ hz')
+    have heq : x + listSum xs = 0 := by rw [← listSum_cons]; exact hz
+    have hsplit := add_eq_zero_of_nonneg (h x (List.Mem.head xs)) hn heq
+    cases hy with
+    | head => exact hsplit.left
+    | tail _ hm =>
+      exact ih (fun z hz2 => h z (List.Mem.tail _ hz2)) hsplit.right y hm
+
+/-- The mean (sum over length; the empty list has mean `0`). -/
+noncomputable def mean (xs : List Real) : Real :=
+  listSum xs / natCast xs.length
+
+theorem mean_eq (xs : List Real) : mean xs = listSum xs * inv (natCast xs.length)
+    unfolding mean := rfl
+
+/-- The length of a nonempty list, cast to `Real`, is positive. -/
+theorem natCast_length_pos {α : Type} {xs : List α} (hne : xs ≠ []) :
+    0 < natCast xs.length :=
+  natCast_pos _ (list_length_pos hne)
+
+theorem natCast_length_ne {α : Type} {xs : List α} (hne : xs ≠ []) :
+    natCast xs.length ≠ 0 :=
+  Ne.symm (natCast_length_pos hne).right
+
+/-- Nonnegative data have a nonnegative mean. -/
+theorem mean_nonneg {xs : List Real} (hne : xs ≠ []) (h : ∀ x, x ∈ xs → 0 ≤ x) :
+    0 ≤ mean xs := by
+  rw [mean_eq]
+  exact mul_nonneg (listSum_nonneg h) (le_of_lt (inv_pos (natCast_length_pos hne)))
+
+/-- Pointwise smaller data have a smaller mean (nonempty list). -/
+theorem mean_mono {xs : List Real} (hne : xs ≠ []) {f g : Real → Real}
+    (h : ∀ x, x ∈ xs → f x ≤ g x) : mean (xs.map f) ≤ mean (xs.map g) := by
+  rw [mean_eq, mean_eq, List.length_map, List.length_map]
+  exact mul_le_mul_right (listSum_mono h) (le_of_lt (inv_pos (natCast_length_pos hne)))
+
+/-- The variance: the mean of the squared deviations. -/
+noncomputable def variance (xs : List Real) : Real :=
+  mean (xs.map fun x => Ring.sq (x - mean xs))
+
+theorem variance_def (xs : List Real) :
+    variance xs = mean (xs.map fun x => Ring.sq (x - mean xs)) unfolding variance := rfl
+
+/-- The sum of a constant list is length times the constant. -/
+theorem listSum_map_const (xs : List Real) (c : Real) :
+    listSum (xs.map fun _ => c) = natCast xs.length * c := by
+  induction xs with
+  | nil => rw [List.map_nil, listSum_nil, length_nil, natCast_zero, Ring.zero_mul]
+  | cons x xs ih =>
+    rw [List.map_cons, listSum_cons, ih, length_cons, natCast_succ]
+    ring
+
+/-- A nonempty constant list has that constant as its mean. -/
+theorem mean_map_const {xs : List Real} (hne : xs ≠ []) (c : Real) :
+    mean (xs.map fun _ => c) = c := by
+  rw [mean_eq, listSum_map_const, List.length_map]
+  have e : natCast xs.length * c * inv (natCast xs.length)
+      = c * (natCast xs.length * inv (natCast xs.length)) := by ring
+  rw [e, mul_inv_cancel _ (natCast_length_ne hne), Ring.mul_one]
+
+/-- The variance is nonnegative. -/
+theorem variance_nonneg (xs : List Real) : 0 ≤ variance xs := by
+  rw [variance_def]
+  cases xs with
+  | nil =>
+    rw [List.map_nil, mean_eq, listSum_nil, Ring.zero_mul]
+    exact le_refl 0
+  | cons x xs =>
+    refine mean_nonneg ?_ ?_
+    · rw [List.map_cons]
+      exact cons_ne_nil _ _
+    · intro y hy
+      obtain ⟨z, _, hyz⟩ := List.mem_map.mp hy
+      rw [← hyz, sq_eq]
+      exact sq_nonneg _
+
+/-- Pointwise equal functions have equal means. -/
+theorem mean_congr {xs : List Real} (_hne : xs ≠ []) {f g : Real → Real}
+    (h : ∀ x, x ∈ xs → f x = g x) : mean (xs.map f) = mean (xs.map g) := by
+  rw [mean_eq, mean_eq, listSum_congr h, List.length_map, List.length_map]
+
+/-- The mean distributes over pointwise addition (nonempty list). -/
+theorem mean_add_map {xs : List Real} (_hne : xs ≠ []) (f g : Real → Real) :
+    mean (xs.map fun x => f x + g x) = mean (xs.map f) + mean (xs.map g) := by
+  rw [mean_eq, mean_eq, mean_eq, listSum_add_map, List.length_map, List.length_map,
+    List.length_map, Ring.right_distrib]
+
+/-- The mean of pointwise negation is the negated mean. -/
+theorem mean_neg_map {xs : List Real} (_hne : xs ≠ []) (f : Real → Real) :
+    mean (xs.map fun x => -(f x)) = -(mean (xs.map f)) := by
+  have h1 : listSum (xs.map fun x => -(f x))
+      = listSum (xs.map fun x => -(1 * f x)) :=
+    listSum_congr fun x _ => by rw [Ring.one_mul]
+  rw [mean_eq, mean_eq, h1, listSum_map_mul_neg_left xs 1 f, List.length_map, List.length_map,
+    Ring.one_mul, ← Ring.neg_mul]
+
+/-- Sum of squared deviations: `Σ (x − c)² = Σ x² − 2c·Σ x + n·c²`. -/
+theorem listSum_sq_sub (xs : List Real) (c : Real) :
+    listSum (xs.map fun x => Ring.sq (x - c))
+      = listSum (xs.map fun x => Ring.sq x) - (1 + 1) * c * listSum xs
+        + natCast xs.length * (c * c) := by
+  induction xs with
+  | nil =>
+    rw [List.map_nil, List.map_nil, listSum_nil, length_nil, natCast_zero]
+    ring
+  | cons x xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons, listSum_cons, ih, length_cons,
+      natCast_succ, sq_eq, sq_eq]
+    ring
+
+/-- **The computing formula for the variance**: `variance xs = mean (map sq xs) − (mean xs)²`
+    (that is, `E[X²] − E[X]²`). -/
+theorem variance_eq (xs : List Real) (hne : xs ≠ []) :
+    variance xs
+      = mean (xs.map fun x => Ring.sq x) - Ring.sq (mean xs) := by
+  have hn := natCast_length_ne hne
+  have hS : listSum xs = mean xs * natCast xs.length := by
+    rw [mean_eq, Ring.mul_assoc, inv_mul_cancel _ hn, Ring.mul_one]
+  rw [variance_def, mean_eq (xs.map fun x => Ring.sq (x - mean xs)), listSum_sq_sub, hS,
+    List.length_map, mean_eq (xs.map fun x => Ring.sq x), List.length_map, sq_eq (mean xs)]
+  have e : (listSum (xs.map fun x => Ring.sq x)
+        - (1 + 1) * mean xs * (mean xs * natCast xs.length)
+        + natCast xs.length * (mean xs * mean xs)) * inv (natCast xs.length)
+      = listSum (xs.map fun x => Ring.sq x) * inv (natCast xs.length)
+        - mean xs * mean xs * (natCast xs.length * inv (natCast xs.length)) := by ring
+  rw [e, mul_inv_cancel _ hn, Ring.mul_one]
+
+end Stats
+
+end Leemath

@@ -1,0 +1,14 @@
+/-! # Leemath.ProbStat
+
+The **umbrella module** for probability and statistics (kept for compatibility with
+lean-minilib's `import Minilib.ProbStat`).
+
+| Module | Contents | Axioms |
+|---|---|---|
+| `Leemath.Prob` | the probability axioms (`ProbSpace`), Bayes, independence | class fields |
+| `Leemath.Stats` | finite statistics: sum, mean, variance | none beyond `Real` |
+| `Leemath.DiscreteProb` | uniform model, n-ary total probability, expectation, Markov, Chebyshev, binomial distribution, weak law of large numbers | none beyond `Real` |
+-/
+import Leemath.Prob
+import Leemath.Stats
+import Leemath.DiscreteProb

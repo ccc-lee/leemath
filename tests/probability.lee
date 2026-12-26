@@ -1,0 +1,66 @@
+-- Probability and statistics: the ProbSpace axioms, Bayes, independence, finite statistics,
+-- the uniform model, Markov, Chebyshev, the binomial distribution and the weak law.
+import Leemath.ProbStat
+open Leemath Leemath.Real Leemath.Stats Leemath.ProbSpace Leemath.Binomial
+
+-- Axiomatic probability
+example {Ω : Type} [ProbSpace Ω] (s : Set Ω) : P (Set.compl s) = 1 - P s := p_compl s
+example {Ω : Type} [ProbSpace Ω] (s t : Set Ω) : P (s ∪ t) = P s + P t - P (s ∩ t) :=
+  p_union s t
+example {Ω : Type} [ProbSpace Ω] (s t : Set Ω) : P (s ∪ t) ≤ P s + P t := p_union_le s t
+example {Ω : Type} [ProbSpace Ω] (s : Set Ω) : P s ≤ 1 := p_le_one s
+example {Ω : Type} [ProbSpace Ω] (s t : Set Ω) (hs : P s ≠ 0) (ht : P t ≠ 0) :
+    p_cond s t ht = p_cond t s hs * P s / P t := bayes s t hs ht
+example {Ω : Type} [ProbSpace Ω] (s t₁ t₂ : Set Ω) (hcov : t₁ ∪ t₂ = Set.univ)
+    (hd : Set.Disjoint t₁ t₂) : P s = P (s ∩ t₁) + P (s ∩ t₂) := p_total s t₁ t₂ hcov hd
+example {Ω : Type} [ProbSpace Ω] (s t : Set Ω) (h : Independent s t) :
+    Independent (Set.compl s) t := independent_compl_left h
+example {Ω : Type} [ProbSpace Ω] (s t : Set Ω) (ht : P t ≠ 0) :
+    Independent s t ↔ p_cond s t ht = P s := independent_iff_cond s t ht
+example {Ω : Type} [ProbSpace Ω] (s : Set Ω) (ts : List (Set Ω)) (hd : PairwiseDisjoint ts)
+    (hcov : ts.foldr (· ∪ ·) Set.empty = Set.univ) :
+    P s = listSum (ts.map fun t => P (s ∩ t)) := p_total_list_univ s ts hd hcov
+
+-- Finite statistics
+example (xs : List Real) : 0 ≤ variance xs := variance_nonneg xs
+example (xs : List Real) (hne : xs ≠ []) :
+    variance xs = mean (xs.map fun x => Leemath.Ring.sq x) - Leemath.Ring.sq (mean xs) :=
+  variance_eq xs hne
+example (xs : List Real) (hne : xs ≠ []) (c : Real) :
+    mean (xs.map fun x => x + c) = mean xs + c := mean_add_const hne c
+example (xs : List Real) (hne : xs ≠ []) (c : Real) :
+    variance (xs.map fun x => x + c) = variance xs := variance_add_const hne c
+example (xs : List Real) (c : Real) :
+    variance (xs.map fun x => c * x) = c * c * variance xs := variance_const_mul xs c
+
+-- The uniform model satisfies the axioms
+example {α : Type} (xs : List α) (hne : xs ≠ []) : ProbSpace α := uniformProbSpace xs hne
+example {α : Type} (xs : List α) (hne : xs ≠ []) :
+    @ProbSpace.P α (uniformProbSpace xs hne) Set.univ = 1 := by
+  rw [uniformProbSpace_P]
+  exact uniform_full xs hne
+example (b : Bool) : uniform [b] Set.univ = 1 := uniform_full [b] (cons_ne_nil b [])
+
+-- Expectation, Markov, Chebyshev
+example {α : Type} (xs : List α) (f g : α → Real) :
+    expectation xs (fun x => f x + g x) = expectation xs f + expectation xs g :=
+  expectation_add xs f g
+example {α : Type} (xs : List α) (hne : xs ≠ []) (f : α → Real) (hf : ∀ x, x ∈ xs → 0 ≤ f x)
+    (c : Real) (hc : 0 < c) : uniform xs (fun x => c ≤ f x) ≤ expectation xs f / c :=
+  markov xs hne f hf c hc
+example (xs : List Real) (hne : xs ≠ []) (c : Real) (hc : 0 < c) :
+    uniform xs (fun x => c ≤ Leemath.Ring.sq (x - mean xs)) ≤ variance xs / c :=
+  chebyshev xs hne c hc
+
+-- The binomial distribution
+example (n : Nat) (p : Real) : sumRange (binomPmf n p) (n + 1) = 1 := binomPmf_sum n p
+example (n : Nat) (p : Real) :
+    sumRange (fun k => natCast k * binomPmf n p k) (n + 1) = natCast n * p := binom_mean n p
+example (n : Nat) (p : Real) :
+    sumRange (fun k => (natCast k - natCast n * p) * (natCast k - natCast n * p)
+      * binomPmf n p k) (n + 1) = natCast n * p * (1 - p) := binom_var n p
+example (p ε : Real) (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (hε : 0 < ε) (n : Nat) :
+    natCast (n + 1) * (ε * ε) * devProb (n + 1) p ε ≤ p * (1 - p) := weak_lln hp0 hp1 hε n
+example (p ε : Real) (hp0 : 0 ≤ p) (hp1 : p ≤ 1) (hε : 0 < ε) :
+    ∀ η, 0 < η → ∃ N : Nat, ∀ n, N ≤ n → Leemath.LinearOrderedField.abs (devProb (n + 1) p ε - 0) < η :=
+  weak_lln_tendsTo hp0 hp1 hε

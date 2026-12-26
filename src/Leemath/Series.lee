@@ -1,0 +1,807 @@
+/-! # Leemath.Series
+
+Real **series** and the exponential function `exp`. Ported from lean-minilib's
+`Minilib/Series.lean`.
+
+- Partial sums `partialSum`, sums `HasSum u S` (the partial sums tend to `S`); the **arithmetic
+  series** `gauss_sum`, sums of odd numbers and of squares.
+- Convergence tests: nonnegative with bounded partial sums ⇒ convergent; the **comparison test**;
+  **absolute convergence ⇒ convergence** (split into positive and negative parts); the **ratio
+  test (version 1/2)**: from some index on `2·uₙ₊₁ ≤ uₙ` (the invariant `Sₙ + 2uₙ` decreases, no
+  geometric series needed); the general ratio `r < 1` version `hasSum_of_ratio_le` (invariant
+  `(1 − r)Sₙ + uₙ`) and the **limit form** `ratio_test`, `ratio_test_abs`.
+- The **geometric series** `Σ rⁿ = 1/(1 − r)` (`|r| < 1`, `hasSum_geom`), the **divergence of
+  the harmonic series** (`harmonic_diverges`), the **alternating series test**
+  (`alternating_series`), the **n-dimensional Cauchy–Schwarz inequality**
+  (`cauchy_schwarz_sum`).
+- **`exp x = Σ xⁿ/n!`**: convergence, `exp 0 = 1`, `exp x ≥ 1 + x` for `x ≥ 0`.
+
+Everything rests on the monotone convergence theorem of `Leemath.Sequence`. Deliberately left
+out (as in the original): `exp (x + y) = exp x · exp y` (needs products of series) and
+`exp' = exp` (needs termwise differentiation).
+
+Lee differences:
+- Definitions are opaque: `partialSum`, `expTerm`, `harm`, `exp` and `HasSum` get equation lemmas
+  (`partialSum_zero_eq`, `partialSum_succ`, `expTerm_zero`, `expTerm_succ`, `harm_eq`) and proofs
+  `unfold HasSum`/`SeqTendsTo`. The original's `show`/`rfl` steps through `partialSum` are
+  `rw` with these lemmas.
+- `grind` steps are `ring` or `linarith` (which normalises polynomials, so `(c + 1) * x` is read
+  as `c * x + x`); `generalize` is not needed.
+- `npow_zero` leaves `One.one`, which `ring`/`linarith` do not read as `1` (lee-requests #34),
+  so this file uses `npow_zero_one : npow x 0 = 1`.
+- No `let` in tactic blocks: `alternating_series` names its even partial sums with
+  `obtain ⟨E, hE⟩ : ∃ E, ∀ n, E n = … := ⟨_, fun _ => rfl⟩`.
+- No statement changes.
+-/
+import Leemath.Sequence
+
+namespace Leemath
+
+namespace Series
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Classical
+
+/-! ## Two order properties of sequences -/
+
+/-- Every term `≤ T` and `uₙ → S` ⇒ `S ≤ T`. -/
+theorem lim_le_of_le {u : Nat → Real} {S T : Real} (h : ∀ n, u n ≤ T)
+    (hu : SeqTendsTo u S) : S ≤ T := by
+  unfold SeqTendsTo at hu
+  apply le_of_not_lt
+  intro hlt
+  obtain ⟨N, hN⟩ := hu (S - T) (sub_pos hlt)
+  have a := abs_lt_mp (hN N (_root_.Nat.le_refl N))
+  have := h N
+  linarith
+
+/-- An increasing sequence with limit `L` ⇒ every term `≤ L`. -/
+theorem le_lim_of_mono {u : Nat → Real} {L : Real} (hmono : ∀ n, u n ≤ u (n + 1))
+    (hu : SeqTendsTo u L) (n : Nat) : u n ≤ L := by
+  unfold SeqTendsTo at hu
+  apply le_of_not_lt
+  intro hlt
+  obtain ⟨N, hN⟩ := hu (u n - L) (sub_pos hlt)
+  have a := abs_lt_mp (hN (N + n) (by omega))
+  have h2 : u n ≤ u (N + n) := mono_le hmono (by omega)
+  linarith
+
+/-! ## Partial sums and sums -/
+
+/-- The sum of the first `n` terms, `u₀ + ⋯ + uₙ₋₁`. -/
+noncomputable def partialSum (u : Nat → Real) : Nat → Real
+  | 0 => 0
+  | n + 1 => partialSum u n + u n
+
+theorem partialSum_zero_eq (u : Nat → Real) : partialSum u 0 = 0 unfolding partialSum := rfl
+
+theorem partialSum_succ (u : Nat → Real) (n : Nat) :
+    partialSum u (n + 1) = partialSum u n + u n unfolding partialSum := rfl
+
+/-- The series `Σ uₙ` has sum `S`: the partial sums tend to `S`. -/
+def HasSum (u : Nat → Real) (S : Real) : Prop := SeqTendsTo (partialSum u) S
+
+/-- Sums are unique. -/
+theorem hasSum_unique {u : Nat → Real} {S T : Real} (hS : HasSum u S) (hT : HasSum u T) :
+    S = T unfolding HasSum := seq_unique hS hT
+
+/-- Nonnegative terms ⇒ increasing partial sums. -/
+theorem partialSum_mono {u : Nat → Real} (h : ∀ n, 0 ≤ u n) (n : Nat) :
+    partialSum u n ≤ partialSum u (n + 1) := by
+  rw [partialSum_succ]
+  exact le_add_of_nonneg_right (h n)
+
+/-- Equal terms ⇒ equal partial sums. -/
+theorem partialSum_congr {u v : Nat → Real} (h : ∀ n, u n = v n) (n : Nat) :
+    partialSum u n = partialSum v n := by
+  induction n with
+  | zero => rw [partialSum_zero_eq, partialSum_zero_eq]
+  | succ n ih => rw [partialSum_succ, partialSum_succ, ih, h n]
+
+/-- Partial sums are linear for subtraction. -/
+theorem partialSum_sub (u v : Nat → Real) (n : Nat) :
+    partialSum (fun k => u k - v k) n = partialSum u n - partialSum v n := by
+  induction n with
+  | zero =>
+    rw [partialSum_zero_eq, partialSum_zero_eq, partialSum_zero_eq]
+    ring
+  | succ n ih =>
+    rw [partialSum_succ, partialSum_succ, partialSum_succ, ih]
+    ring
+
+/-- **Nonnegative with bounded partial sums ⇒ convergent** (monotone convergence). -/
+theorem hasSum_of_nonneg_bdd {u : Nat → Real} (h0 : ∀ n, 0 ≤ u n)
+    (hB : ∃ B, ∀ n, partialSum u n ≤ B) : ∃ S, HasSum u S ∧ ∀ n, partialSum u n ≤ S
+    unfolding HasSum :=
+  monotone_convergence (partialSum_mono h0) hB
+
+/-- **Comparison test**: `0 ≤ uₙ ≤ vₙ` and `Σ vₙ = T` ⇒ `Σ uₙ` converges, with sum `≤ T`. -/
+theorem hasSum_of_le {u v : Nat → Real} {T : Real} (h0 : ∀ n, 0 ≤ u n)
+    (hle : ∀ n, u n ≤ v n) (hv : HasSum v T) : ∃ S, HasSum u S ∧ S ≤ T := by
+  have hv0 : ∀ n, 0 ≤ v n := fun n => le_trans _ _ _ (h0 n) (hle n)
+  have hpart : ∀ n, partialSum u n ≤ partialSum v n := by
+    intro n
+    induction n with
+    | zero =>
+      rw [partialSum_zero_eq, partialSum_zero_eq]
+      exact le_refl _
+    | succ n ih =>
+      rw [partialSum_succ, partialSum_succ]
+      exact add_le_add ih (hle n)
+  unfold HasSum at hv
+  have hvT := le_lim_of_mono (partialSum_mono hv0) hv
+  obtain ⟨S, hS, _⟩ := hasSum_of_nonneg_bdd h0 ⟨T, fun n => le_trans _ _ _ (hpart n) (hvT n)⟩
+  refine ⟨S, hS, ?_⟩
+  unfold HasSum at hS
+  exact lim_le_of_le (fun n => le_trans _ _ _ (hpart n) (hvT n)) hS
+
+/-- `max x 0 − max (−x) 0 = x`. -/
+theorem max_sub_max_neg (x : Real) : max x 0 - max (-x) 0 = x := by
+  cases le_total x 0 with
+  | inl h =>
+    have h' : 0 ≤ -x := by linarith
+    rw [max_eq_right h, max_eq_left h']
+    ring
+  | inr h =>
+    have h' : -x ≤ 0 := by linarith
+    rw [max_eq_left h, max_eq_right h']
+    ring
+
+/-- **Absolute convergence ⇒ convergence**: `Σ |uₙ|` converges ⇒ `Σ uₙ` converges.
+    Split into the positive part `max uₙ 0` and the negative part `max (−uₙ) 0`, both bounded
+    by `|uₙ|`. -/
+theorem hasSum_of_abs {u : Nat → Real} {T : Real}
+    (habs : HasSum (fun n => abs (u n)) T) : ∃ S, HasSum u S := by
+  have hpos0 : ∀ n, 0 ≤ max (u n) 0 := fun n => le_max_right _ _
+  have hneg0 : ∀ n, 0 ≤ max (-u n) 0 := fun n => le_max_right _ _
+  have hposle : ∀ n, max (u n) 0 ≤ abs (u n) :=
+    fun n => max_le (le_abs_self _) (abs_nonneg _)
+  have hnegle : ∀ n, max (-u n) 0 ≤ abs (u n) :=
+    fun n => max_le (neg_le_abs_self _) (abs_nonneg _)
+  obtain ⟨P, hP, _⟩ := hasSum_of_le hpos0 hposle habs
+  obtain ⟨Q, hQ, _⟩ := hasSum_of_le hneg0 hnegle habs
+  refine ⟨P - Q, ?_⟩
+  unfold HasSum at hP
+  unfold HasSum at hQ
+  unfold HasSum
+  have h := seq_add hP (seq_neg hQ)
+  unfold SeqTendsTo at h
+  unfold SeqTendsTo
+  intro ε hε
+  obtain ⟨N, hN⟩ := h ε hε
+  refine ⟨N, fun n hn => ?_⟩
+  have e : partialSum u n = partialSum (fun k => max (u k) 0) n
+      - partialSum (fun k => max (-u k) 0) n := by
+    rw [← partialSum_sub]
+    exact (partialSum_congr (fun k => max_sub_max_neg (u k)) n).symm
+  have h1 : abs (partialSum (fun k => max (u k) 0) n + -partialSum (fun k => max (-u k) 0) n
+      - (P + -Q)) < ε := hN n hn
+  rw [e]
+  have e2 : partialSum (fun k => max (u k) 0) n - partialSum (fun k => max (-u k) 0) n - (P - Q)
+      = partialSum (fun k => max (u k) 0) n + -partialSum (fun k => max (-u k) 0) n
+        - (P + -Q) := by ring
+  rw [e2]
+  exact h1
+
+/-- **Ratio test (version 1/2)**: nonnegative terms and `2·uₙ₊₁ ≤ uₙ` from index `N` on ⇒
+    convergent. Invariant: `Sₙ + 2uₙ` decreases from `N` on, so the partial sums are bounded
+    by `S_N + 2u_N`. -/
+theorem hasSum_of_ratio_half {u : Nat → Real} (h0 : ∀ n, 0 ≤ u n) (N : Nat)
+    (hr : ∀ n, N ≤ n → u (n + 1) + u (n + 1) ≤ u n) :
+    ∃ S, HasSum u S ∧ ∀ n, partialSum u n ≤ S := by
+  have hinv : ∀ k, partialSum u (N + k) + (u (N + k) + u (N + k))
+      ≤ partialSum u N + (u N + u N) := by
+    intro k
+    induction k with
+    | zero => exact le_refl _
+    | succ k ih =>
+      have h1 := hr (N + k) (by omega)
+      have e : N + (k + 1) = N + k + 1 := by omega
+      rw [e, partialSum_succ]
+      linarith
+  refine hasSum_of_nonneg_bdd h0 ⟨partialSum u N + (u N + u N), fun n => ?_⟩
+  have hB0 : partialSum u N ≤ partialSum u N + (u N + u N) :=
+    le_add_of_nonneg_right (add_nonneg (h0 N) (h0 N))
+  cases _root_.Nat.le_total n N with
+  | inl hn => exact le_trans _ _ _ (mono_le (partialSum_mono h0) hn) hB0
+  | inr hn =>
+    obtain ⟨k, hk⟩ : ∃ k, n = N + k := ⟨n - N, by omega⟩
+    rw [hk]
+    have := hinv k
+    have := h0 (N + k)
+    linarith
+
+/-- **Ratio test** (general ratio `r < 1`): nonnegative terms and `uₙ₊₁ ≤ r·uₙ` from index
+    `N` on ⇒ convergent. With `c = 1 − r > 0`, the invariant `c·Sₙ + uₙ` decreases from `N`
+    on, so the partial sums are bounded. -/
+theorem hasSum_of_ratio_le {u : Nat → Real} {r : Real} (h0 : ∀ n, 0 ≤ u n) (hr1 : r < 1)
+    (N : Nat) (hr : ∀ n, N ≤ n → u (n + 1) ≤ r * u n) :
+    ∃ S, HasSum u S ∧ ∀ n, partialSum u n ≤ S := by
+  have hc : 0 < 1 - r := sub_pos hr1
+  have hinv : ∀ k, (1 - r) * partialSum u (N + k) + u (N + k)
+      ≤ (1 - r) * partialSum u N + u N := by
+    intro k
+    induction k with
+    | zero => exact le_refl _
+    | succ k ih =>
+      have h1 := hr (N + k) (by omega)
+      have e : N + (k + 1) = N + k + 1 := by omega
+      rw [e, partialSum_succ]
+      linarith
+  -- `c·Sₙ ≤ B` ⇒ `Sₙ ≤ c⁻¹·B`
+  have hdiv : ∀ x B : Real, (1 - r) * x ≤ B → x ≤ Field.inv (1 - r) * B := by
+    intro x B h
+    have h2 := mul_le_mul_left h (Field.inv (1 - r)) (le_of_lt (inv_pos hc))
+    have e : Field.inv (1 - r) * ((1 - r) * x) = Field.inv (1 - r) * (1 - r) * x := by ring
+    rwa [e, Field.inv_mul_cancel _ (Ne.symm hc.right), Ring.one_mul] at h2
+  refine hasSum_of_nonneg_bdd h0
+    ⟨Field.inv (1 - r) * ((1 - r) * partialSum u N + u N), fun n => hdiv _ _ ?_⟩
+  have hSN : (1 - r) * partialSum u N ≤ (1 - r) * partialSum u N + u N :=
+    le_add_of_nonneg_right (h0 N)
+  cases _root_.Nat.le_total n N with
+  | inl hn =>
+    exact le_trans _ _ _
+      (mul_le_mul_left (mono_le (partialSum_mono h0) hn) _ (le_of_lt hc)) hSN
+  | inr hn =>
+    obtain ⟨k, hk⟩ : ∃ k, n = N + k := ⟨n - N, by omega⟩
+    rw [hk]
+    exact le_trans _ _ _ (le_add_of_nonneg_right (h0 _)) (hinv k)
+
+/-- **Ratio test (limit form)**: positive terms and `uₙ₊₁/uₙ → L < 1` ⇒ `Σ uₙ` converges.
+    Take `r = L + (1 − L)/2`; from some index on the ratio is `< r`; use
+    `hasSum_of_ratio_le`. -/
+theorem ratio_test {u : Nat → Real} {L : Real} (h0 : ∀ n, 0 < u n)
+    (hL : SeqTendsTo (fun n => u (n + 1) * Field.inv (u n)) L) (hL1 : L < 1) :
+    ∃ S, HasSum u S := by
+  unfold SeqTendsTo at hL
+  have hε : 0 < half (1 - L) := half_pos (sub_pos hL1)
+  obtain ⟨N, hN⟩ := hL _ hε
+  have hr1 : L + half (1 - L) < 1 := by
+    have := half_lt_self (sub_pos hL1)
+    linarith
+  obtain ⟨S, hS, _⟩ := hasSum_of_ratio_le (fun n => le_of_lt (h0 n)) hr1 N (fun n hn => by
+    have hq : abs (u (n + 1) * Field.inv (u n) - L) < half (1 - L) := hN n hn
+    have hlt := lt_of_abs_sub_lt_hi hq
+    have h2 := mul_le_mul_right (le_of_lt hlt) (le_of_lt (h0 n))
+    have e : u (n + 1) * Field.inv (u n) * u n = u (n + 1) := by
+      rw [Ring.mul_assoc, Field.inv_mul_cancel _ (Ne.symm (h0 n).right), Ring.mul_one]
+    rw [e] at h2
+    exact h2)
+  exact ⟨S, hS⟩
+
+/-- **Ratio test (absolute values, limit form)**: `aₙ ≠ 0` and `|aₙ₊₁|/|aₙ| → L < 1` ⇒
+    `Σ aₙ` converges (absolutely). -/
+theorem ratio_test_abs {a : Nat → Real} {L : Real} (h0 : ∀ n, a n ≠ 0)
+    (hL : SeqTendsTo (fun n => abs (a (n + 1)) * Field.inv (abs (a n))) L) (hL1 : L < 1) :
+    ∃ S, HasSum a S := by
+  obtain ⟨T, hT⟩ := ratio_test (u := fun n => abs (a n)) (fun n => abs_pos_of_ne (h0 n)) hL hL1
+  exact hasSum_of_abs hT
+
+/-! ## Finite sums -/
+
+/-- **The arithmetic series (Gauss)**: `2·(0 + 1 + ⋯ + n) = n(n + 1)`. -/
+theorem gauss_sum (n : Nat) :
+    2 * partialSum (fun k => natCast k) (n + 1) = natCast n * (natCast n + 1) := by
+  induction n with
+  | zero =>
+    rw [partialSum_succ, partialSum_zero_eq, natCast_zero]
+    ring
+  | succ n ih =>
+    rw [partialSum_succ, natCast_succ n]
+    linarith
+
+/-- **Sum of odd numbers**: `1 + 3 + ⋯ + (2n − 1) = n²`. -/
+theorem sum_odd (n : Nat) : partialSum (fun k => 2 * natCast k + 1) n = natCast n * natCast n := by
+  induction n with
+  | zero =>
+    rw [partialSum_zero_eq, natCast_zero]
+    ring
+  | succ n ih =>
+    rw [partialSum_succ, ih, natCast_succ]
+    ring
+
+/-- `6 = 1 + 1 + 1 + 1 + 1 + 1`. -/
+theorem six_eq : (6 : Real) = 1 + 1 + 1 + 1 + 1 + 1 := by ring
+
+/-- The induction step of the sum of squares: `(x + 2)(2(x + 1) + 1) = x(2x + 1) + 6(x + 1)`. -/
+theorem sum_sq_step (x : Real) :
+    (x + 1 + 1) * (2 * (x + 1) + 1) = x * (2 * x + 1) + 6 * (x + 1) := by ring
+
+/-- **Sum of squares**: `6·(0² + 1² + ⋯ + n²) = n(n + 1)(2n + 1)`. -/
+theorem sum_sq (n : Nat) :
+    6 * partialSum (fun k => natCast k * natCast k) (n + 1)
+      = natCast n * (natCast n + 1) * (2 * natCast n + 1) := by
+  induction n with
+  | zero =>
+    rw [partialSum_succ, partialSum_zero_eq, natCast_zero]
+    ring
+  | succ n ih =>
+    rw [partialSum_succ, natCast_succ n]
+    linarith
+
+/-! ## The n-dimensional Cauchy–Schwarz inequality -/
+
+theorem partialSum_add (u v : Nat → Real) (n : Nat) :
+    partialSum (fun k => u k + v k) n = partialSum u n + partialSum v n := by
+  induction n with
+  | zero =>
+    rw [partialSum_zero_eq, partialSum_zero_eq, partialSum_zero_eq]
+    ring
+  | succ n ih =>
+    rw [partialSum_succ, partialSum_succ, partialSum_succ, ih]
+    ring
+
+theorem partialSum_const_mul (c : Real) (u : Nat → Real) (n : Nat) :
+    partialSum (fun k => c * u k) n = c * partialSum u n := by
+  induction n with
+  | zero =>
+    rw [partialSum_zero_eq, partialSum_zero_eq]
+    ring
+  | succ n ih =>
+    rw [partialSum_succ, partialSum_succ, ih]
+    ring
+
+theorem partialSum_nonneg {u : Nat → Real} (h : ∀ k, 0 ≤ u k) (n : Nat) :
+    0 ≤ partialSum u n := by
+  induction n with
+  | zero =>
+    rw [partialSum_zero_eq]
+    exact le_refl 0
+  | succ n ih =>
+    rw [partialSum_succ]
+    exact add_nonneg ih (h n)
+
+theorem partialSum_zero (n : Nat) : partialSum (fun _ => (0 : Real)) n = 0 := by
+  induction n with
+  | zero => rw [partialSum_zero_eq]
+  | succ n ih =>
+    rw [partialSum_succ, ih]
+    ring
+
+/-- A sum of nonnegative terms that is zero ⇒ each of the first `n` terms is zero. -/
+theorem eq_zero_of_partialSum_eq_zero {u : Nat → Real} (h : ∀ k, 0 ≤ u k) {n : Nat}
+    (hs : partialSum u n = 0) : ∀ k, k < n → u k = 0 := by
+  induction n with
+  | zero =>
+    intro k hk
+    omega
+  | succ n ih =>
+    rw [partialSum_succ] at hs
+    have h2 := add_eq_zero_of_nonneg (partialSum_nonneg h n) (h n) hs
+    intro k hk
+    cases _root_.Nat.lt_or_ge k n with
+    | inl hlt => exact ih h2.left k hlt
+    | inr hge =>
+      have hkn : k = n := by omega
+      rw [hkn]
+      exact h2.right
+
+/-- Equality of the first `n` terms suffices for equal partial sums. -/
+theorem partialSum_congr_lt {u v : Nat → Real} {n : Nat} (h : ∀ k, k < n → u k = v k) :
+    partialSum u n = partialSum v n := by
+  induction n with
+  | zero => rw [partialSum_zero_eq, partialSum_zero_eq]
+  | succ n ih =>
+    rw [partialSum_succ, partialSum_succ, ih (fun k hk => h k (by omega)), h n (by omega)]
+
+/-- **n-dimensional Cauchy–Schwarz**: `(Σ aᵢbᵢ)² ≤ (Σ aᵢ²)(Σ bᵢ²)`.
+    The discriminant: `Σ(aᵢt + bᵢ)² = At² + 2Bt + C ≥ 0`; take `t = −B/A`. -/
+theorem cauchy_schwarz_sum (a b : Nat → Real) (n : Nat) :
+    partialSum (fun k => a k * b k) n * partialSum (fun k => a k * b k) n
+      ≤ partialSum (fun k => a k * a k) n * partialSum (fun k => b k * b k) n := by
+  obtain ⟨A, hA⟩ : ∃ A, partialSum (fun k => a k * a k) n = A := ⟨_, rfl⟩
+  obtain ⟨B, hB⟩ : ∃ B, partialSum (fun k => a k * b k) n = B := ⟨_, rfl⟩
+  obtain ⟨C, hC⟩ : ∃ C, partialSum (fun k => b k * b k) n = C := ⟨_, rfl⟩
+  rw [hA, hB, hC]
+  have hA0 : 0 ≤ A := by
+    rw [← hA]
+    exact partialSum_nonneg (fun k => sq_nonneg (a k)) n
+  -- for every `t`: `A t² + (t B + t B) + C ≥ 0`
+  have hquad : ∀ t, 0 ≤ A * (t * t) + (t * B + t * B) + C := fun t => by
+    have e : partialSum (fun k => (a k * t + b k) * (a k * t + b k)) n
+        = A * (t * t) + (t * B + t * B) + C := by
+      have hpt : ∀ k, (a k * t + b k) * (a k * t + b k)
+          = (t * t) * (a k * a k) + ((t * (a k * b k) + t * (a k * b k)) + b k * b k) :=
+        fun k => by ring
+      rw [← hA, ← hB, ← hC, partialSum_congr (fun k => hpt k), partialSum_add,
+        partialSum_const_mul, partialSum_add, partialSum_add, partialSum_const_mul]
+      ring
+    rw [← e]
+    exact partialSum_nonneg (fun k => sq_nonneg _) n
+  by_cases hA00 : A = 0
+  · -- `A = 0` ⇒ every `aₖ = 0` ⇒ `B = 0`
+    have ha : ∀ k, k < n → a k = 0 := fun k hk =>
+      Field.sq_eq_zero (by
+        rw [sq_eq]
+        exact eq_zero_of_partialSum_eq_zero (fun j => sq_nonneg (a j))
+          (by rw [hA]; exact hA00) k hk)
+    have hB0 : B = 0 := by
+      rw [← hB, partialSum_congr_lt (v := fun _ => 0) (fun k hk => by rw [ha k hk, Ring.zero_mul])]
+      exact partialSum_zero n
+    rw [hB0, hA00]
+    have := le_refl (0 : Real)
+    linarith
+  · -- take `t = −B/A`: `0 ≤ A·(A t² + 2tB + C) = AC − B²`
+    have h := mul_nonneg hA0 (hquad (-(B * Field.inv A)))
+    have hk := Field.mul_inv_cancel A hA00
+    have e : A * (A * (-(B * Field.inv A) * -(B * Field.inv A))
+        + (-(B * Field.inv A) * B + -(B * Field.inv A) * B) + C)
+        = (A * Field.inv A) * (A * Field.inv A) * (B * B) - (A * Field.inv A) * (B * B)
+          - (A * Field.inv A) * (B * B) + A * C := by ring
+    rw [e, hk] at h
+    linarith
+
+/-! ## The alternating series test -/
+
+/-- `npow x 0 = 1` (in the `1` that `ring` and `linarith` read). -/
+theorem npow_zero_one (x : Real) : npow x 0 = 1 := npow_zero x
+
+/-- `(−1)²ⁿ = 1`. -/
+theorem npow_neg_one_even (n : Nat) : npow (-1 : Real) (2 * n) = 1 := by
+  induction n with
+  | zero =>
+    have e : 2 * 0 = 0 := by omega
+    rw [e, npow_zero_one]
+  | succ n ih =>
+    have e : 2 * (n + 1) = 2 * n + 1 + 1 := by omega
+    rw [e, npow_succ, npow_succ, ih]
+    ring
+
+/-- `(−1)²ⁿ⁺¹ = −1`. -/
+theorem npow_neg_one_odd (n : Nat) : npow (-1 : Real) (2 * n + 1) = -1 := by
+  rw [npow_succ, npow_neg_one_even]
+  ring
+
+/-- **The alternating series test (Leibniz)**: `aₙ ≥ 0` decreasing with `aₙ → 0` ⇒
+    `Σ (−1)ⁿ aₙ` converges. The even partial sums increase, the odd ones decrease and stay above
+    them, and both tend to the same limit. -/
+theorem alternating_series {a : Nat → Real} (h0 : ∀ n, 0 ≤ a n) (hdec : ∀ n, a (n + 1) ≤ a n)
+    (hlim : SeqTendsTo a 0) : ∃ S, HasSum (fun k => npow (-1) k * a k) S := by
+  obtain ⟨E, hEdef⟩ : ∃ E : Nat → Real,
+      ∀ n, E n = partialSum (fun k => npow (-1 : Real) k * a k) (2 * n) := ⟨_, fun _ => rfl⟩
+  -- `S(2n + 1) = E n + a(2n)` and `E (n + 1) = E n + a(2n) − a(2n + 1)`
+  have hO : ∀ n, partialSum (fun k => npow (-1 : Real) k * a k) (2 * n + 1) = E n + a (2 * n) := by
+    intro n
+    rw [partialSum_succ, hEdef, npow_neg_one_even]
+    ring
+  have hE : ∀ n, E (n + 1) = E n + a (2 * n) - a (2 * n + 1) := by
+    intro n
+    have e : 2 * (n + 1) = 2 * n + 1 + 1 := by omega
+    rw [hEdef, e, partialSum_succ, hO, npow_neg_one_odd]
+    ring
+  have hEmono : ∀ n, E n ≤ E (n + 1) := fun n => by
+    rw [hE]
+    have := hdec (2 * n)
+    linarith
+  -- an upper bound: `E n ≤ E n + a(2n) = S(2n + 1) ≤ S(1) = a 0`
+  have hObound : ∀ n, E n + a (2 * n) ≤ a 0 := by
+    intro n
+    induction n with
+    | zero =>
+      have e : 2 * 0 = 0 := by omega
+      rw [hEdef, e, partialSum_zero_eq]
+      have := le_refl (a 0)
+      linarith
+    | succ n ih =>
+      have e : 2 * (n + 1) = 2 * n + 1 + 1 := by omega
+      rw [hE, e]
+      have := hdec (2 * n + 1)
+      linarith
+  obtain ⟨L, hL, _⟩ := monotone_convergence hEmono
+    ⟨a 0, fun n => le_trans _ _ _ (le_add_of_nonneg_right (h0 (2 * n))) (hObound n)⟩
+  unfold SeqTendsTo at hL
+  unfold SeqTendsTo at hlim
+  refine ⟨L, ?_⟩
+  unfold HasSum SeqTendsTo
+  intro ε hε
+  obtain ⟨N1, h1⟩ := hL (half ε) (half_pos hε)
+  obtain ⟨N2, h2⟩ := hlim (half ε) (half_pos hε)
+  have := half_add ε
+  refine ⟨2 * (N1 + N2), fun m hm => ?_⟩
+  by_cases hpar : m % 2 = 0
+  · obtain ⟨q, hq⟩ : ∃ q, m = 2 * q := ⟨m / 2, by omega⟩
+    rw [hq, ← hEdef q]
+    exact lt_trans (h1 q (by omega)) (half_lt_self hε)
+  · obtain ⟨q, hq⟩ : ∃ q, m = 2 * q + 1 := ⟨m / 2, by omega⟩
+    rw [hq, hO]
+    have a1 := abs_lt_mp (h1 q (by omega))
+    have a2 : abs (a (2 * q) - 0) < half ε := h2 (2 * q) (by omega)
+    have a3 := abs_lt_mp a2
+    exact abs_lt_mpr (by linarith) (by linarith)
+
+/-! ## The exponential function `exp` -/
+
+/-- The `n`-th term `xⁿ/n!` of `exp` (recursively: `t₀ = 1`, `tₙ₊₁ = tₙ · x/(n+1)`). -/
+noncomputable def expTerm (x : Real) : Nat → Real
+  | 0 => 1
+  | n + 1 => expTerm x n * x * Field.inv (natCast n + 1)
+
+theorem expTerm_zero (x : Real) : expTerm x 0 = 1 unfolding expTerm := rfl
+
+theorem expTerm_succ (x : Real) (n : Nat) :
+    expTerm x (n + 1) = expTerm x n * x * Field.inv (natCast n + 1) unfolding expTerm := rfl
+
+theorem natCast_succ_pos (n : Nat) : (0 : Real) < natCast n + 1 := by
+  have := natCast_nonneg n
+  linarith
+
+/-- `x ≥ 0` ⇒ every term is nonnegative. -/
+theorem expTerm_nonneg {x : Real} (hx : 0 ≤ x) (n : Nat) : 0 ≤ expTerm x n := by
+  induction n with
+  | zero =>
+    rw [expTerm_zero]
+    exact zero_le_one
+  | succ n ih =>
+    rw [expTerm_succ]
+    exact mul_nonneg (mul_nonneg ih hx) (le_of_lt (inv_pos (natCast_succ_pos n)))
+
+/-- `|xⁿ/n!| = |x|ⁿ/n!`. -/
+theorem abs_expTerm (x : Real) (n : Nat) : abs (expTerm x n) = expTerm (abs x) n := by
+  induction n with
+  | zero =>
+    rw [expTerm_zero, expTerm_zero]
+    exact abs_of_nonneg zero_le_one
+  | succ n ih =>
+    rw [expTerm_succ, expTerm_succ, abs_mul, abs_mul, ih,
+      abs_of_nonneg (le_of_lt (inv_pos (natCast_succ_pos n)))]
+
+/-- The ratio condition: for `y ≥ 0`, `2·tₙ₊₁ ≤ tₙ` from some index on. -/
+theorem expTerm_ratio {y : Real} (hy : 0 ≤ y) :
+    ∃ N, ∀ n, N ≤ n → expTerm y (n + 1) + expTerm y (n + 1) ≤ expTerm y n := by
+  obtain ⟨N, hN⟩ := archimedean (y + y)
+  refine ⟨N, fun n hn => ?_⟩
+  have hpos := natCast_succ_pos n
+  have hle : y + y ≤ natCast n + 1 :=
+    le_of_lt (lt_trans (lt_of_lt_of_le hN (natCast_le_natCast hn)) (lt_add_one _))
+  have hq : (y + y) * Field.inv (natCast n + 1) ≤ 1 := by
+    have h := mul_le_mul_right hle (le_of_lt (inv_pos hpos))
+    rwa [Field.mul_inv_cancel _ (Ne.symm hpos.right)] at h
+  have e : expTerm y (n + 1) + expTerm y (n + 1)
+      = expTerm y n * ((y + y) * Field.inv (natCast n + 1)) := by
+    rw [expTerm_succ]
+    ring
+  rw [e]
+  have h := mul_le_mul_left hq (expTerm y n) (expTerm_nonneg hy n)
+  rwa [Ring.mul_one] at h
+
+/-- **The exponential series converges** (for every real `x`): the ratio test plus absolute
+    convergence. -/
+theorem exp_summable (x : Real) : ∃ S, HasSum (expTerm x) S := by
+  have hy := abs_nonneg x
+  obtain ⟨N, hN⟩ := expTerm_ratio hy
+  obtain ⟨T, hT, _⟩ := hasSum_of_ratio_half (expTerm_nonneg hy) N hN
+  have habs : HasSum (fun n => abs (expTerm x n)) T := by
+    have e : (fun n => abs (expTerm x n)) = expTerm (abs x) := funext (abs_expTerm x)
+    rw [e]
+    exact hT
+  exact hasSum_of_abs habs
+
+/-- **The exponential function** `exp x = Σ xⁿ/n!`. -/
+noncomputable def exp (x : Real) : Real := Classical.choose (exp_summable x)
+
+theorem hasSum_exp (x : Real) : HasSum (expTerm x) (exp x) unfolding exp :=
+  Classical.choose_spec (exp_summable x)
+
+/-- **`exp 0 = 1`**: every term but the first is `0`. -/
+theorem exp_zero : exp 0 = 1 := by
+  have hps : ∀ n, partialSum (expTerm 0) (n + 1) = 1 := by
+    intro n
+    induction n with
+    | zero =>
+      rw [partialSum_succ, partialSum_zero_eq, expTerm_zero]
+      ring
+    | succ n ih =>
+      rw [partialSum_succ, ih, expTerm_succ]
+      ring
+  have h1 : HasSum (expTerm 0) 1 := by
+    unfold HasSum SeqTendsTo
+    intro ε hε
+    refine ⟨1, fun n hn => ?_⟩
+    obtain ⟨k, hk⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+    rw [hk, hps k]
+    exact abs_sub_self_lt hε
+  exact hasSum_unique (hasSum_exp 0) h1
+
+/-- `inv (0 + 1) = 1`. -/
+theorem inv_zero_add_one : Field.inv ((0 : Real) + 1) = 1 :=
+  Field.inv_eq_of_mul_eq_one (by ring)
+
+/-- The first two terms: `1 + x`. -/
+theorem partialSum_expTerm_two (x : Real) : partialSum (expTerm x) 2 = 1 + x := by
+  have e : (2 : Nat) = 0 + 1 + 1 := rfl
+  rw [e, partialSum_succ, partialSum_succ, partialSum_zero_eq, expTerm_succ, expTerm_zero,
+    natCast_zero, inv_zero_add_one]
+  ring
+
+/-- **`x ≥ 0` ⇒ `1 + x ≤ exp x`**. -/
+theorem one_add_le_exp {x : Real} (hx : 0 ≤ x) : 1 + x ≤ exp x := by
+  rw [← partialSum_expTerm_two]
+  have h := hasSum_exp x
+  unfold HasSum at h
+  exact le_lim_of_mono (partialSum_mono (expTerm_nonneg hx)) h 2
+
+/-- `x ≥ 0` ⇒ `exp x ≥ 1 > 0`. -/
+theorem one_le_exp {x : Real} (hx : 0 ≤ x) : 1 ≤ exp x :=
+  le_trans _ _ _ (le_add_of_nonneg_right hx) (one_add_le_exp hx)
+
+/-! ## Geometric and harmonic series -/
+
+/-- `|xⁿ| = |x|ⁿ`. -/
+theorem abs_npow (x : Real) (n : Nat) : abs (npow x n) = npow (abs x) n := by
+  induction n with
+  | zero =>
+    rw [npow_zero_one, npow_zero_one]
+    exact abs_of_nonneg zero_le_one
+  | succ n ih => rw [npow_succ, npow_succ, abs_mul, ih]
+
+/-- `0 ≤ s < 1` ⇒ `sⁿ → 0`: decreasing and bounded, so it tends to some `L`, and `L = s·L`,
+    so `L = 0`. -/
+theorem npow_tendsto_zero {s : Real} (h0 : 0 ≤ s) (h1 : s < 1) :
+    SeqTendsTo (fun n => npow s n) 0 := by
+  have hanti : ∀ n, npow s (n + 1) ≤ npow s n := fun n => by
+    rw [npow_succ]
+    have := mul_le_mul_left (le_of_lt h1) (npow s n) (npow_nonneg h0 n)
+    rwa [Ring.mul_one] at this
+  obtain ⟨L, hL, _⟩ := antitone_convergence hanti ⟨0, npow_nonneg h0⟩
+  have h3 : SeqTendsTo (fun n => s * npow s n) L := by
+    have h2 := seq_shift hL
+    unfold SeqTendsTo at h2
+    unfold SeqTendsTo
+    intro ε hε
+    obtain ⟨N, hN⟩ := h2 ε hε
+    refine ⟨N, fun n hn => ?_⟩
+    have h : abs (npow s (n + 1) - L) < ε := hN n hn
+    rw [npow_succ, CommRing.mul_comm] at h
+    exact h
+  have hLs : L = s * L := seq_unique h3 (seq_const_mul s hL)
+  have hprod : L * (1 - s) = 0 := by linarith
+  cases Field.mul_eq_zero _ _ hprod with
+  | inl h =>
+    rw [h] at hL
+    exact hL
+  | inr h => exact absurd (Ring.sub_eq_zero h) (Ne.symm h1.right)
+
+/-- The finite geometric sum: `(Σ_{k<n} rᵏ)·(1 − r) = 1 − rⁿ`. -/
+theorem partialSum_geom (r : Real) (n : Nat) :
+    partialSum (fun k => npow r k) n * (1 - r) = 1 - npow r n := by
+  induction n with
+  | zero =>
+    rw [partialSum_zero_eq, npow_zero_one]
+    ring
+  | succ n ih =>
+    rw [partialSum_succ, npow_succ]
+    linarith
+
+/-- **The geometric series**: `|r| < 1` ⇒ `Σ rⁿ = 1/(1 − r)`. -/
+theorem hasSum_geom {r : Real} (hr : abs r < 1) :
+    HasSum (fun k => npow r k) (Field.inv (1 - r)) := by
+  have hr1 : r < 1 := lt_of_le_of_lt (le_abs_self r) hr
+  have hne : 1 - r ≠ 0 := Ne.symm (sub_pos hr1).right
+  -- `rⁿ → 0`
+  have hz : SeqTendsTo (fun n => npow r n) 0 := by
+    have hz0 := npow_tendsto_zero (abs_nonneg r) hr
+    unfold SeqTendsTo at hz0
+    unfold SeqTendsTo
+    intro ε hε
+    obtain ⟨N, hN⟩ := hz0 ε hε
+    refine ⟨N, fun n hn => ?_⟩
+    have h : abs (npow (abs r) n - 0) < ε := hN n hn
+    show abs (npow r n - 0) < ε
+    rw [Ring.sub_zero, abs_npow]
+    rwa [Ring.sub_zero, abs_of_nonneg (npow_nonneg (abs_nonneg r) n)] at h
+  have hlim := seq_const_mul (Field.inv (1 - r)) (seq_add (seq_const 1) (seq_neg hz))
+  unfold SeqTendsTo at hlim
+  unfold HasSum SeqTendsTo
+  intro ε hε
+  obtain ⟨N, hN⟩ := hlim ε hε
+  refine ⟨N, fun n hn => ?_⟩
+  have h : abs (Field.inv (1 - r) * (1 + -npow r n) - Field.inv (1 - r) * (1 + -0)) < ε :=
+    hN n hn
+  have hS : partialSum (fun k => npow r k) n = Field.inv (1 - r) * (1 + -npow r n) := by
+    have e : partialSum (fun k => npow r k) n
+        = partialSum (fun k => npow r k) n * (1 - r) * Field.inv (1 - r) := by
+      rw [Ring.mul_assoc, Field.mul_inv_cancel _ hne, Ring.mul_one]
+    rw [e, partialSum_geom]
+    ring
+  have e2 : Field.inv (1 - r) * (1 + -0) = Field.inv (1 - r) := by ring
+  rw [e2] at h
+  rw [hS]
+  exact h
+
+/-- Splitting a partial sum: `S(n + m) = S(n) + Σ_{i<m} u(n + i)`. -/
+theorem partialSum_split (u : Nat → Real) (n m : Nat) :
+    partialSum u (n + m) = partialSum u n + partialSum (fun i => u (n + i)) m := by
+  induction m with
+  | zero =>
+    have e : n + 0 = n := by omega
+    rw [e, partialSum_zero_eq]
+    ring
+  | succ m ih =>
+    have e : n + (m + 1) = n + m + 1 := by omega
+    rw [e, partialSum_succ, partialSum_succ, ih]
+    ring
+
+/-- Every term `≥ c` ⇒ the first `m` terms sum to `≥ m·c`. -/
+theorem le_partialSum {u : Nat → Real} {c : Real} {m : Nat} (h : ∀ i, i < m → c ≤ u i) :
+    natCast m * c ≤ partialSum u m := by
+  induction m with
+  | zero =>
+    rw [natCast_zero, partialSum_zero_eq]
+    have := le_refl (0 : Real)
+    linarith
+  | succ m ih =>
+    rw [natCast_succ, partialSum_succ]
+    have h1 := ih (fun i hi => h i (by omega))
+    have h2 := h m (by omega)
+    linarith
+
+/-- The terms `1/(k + 1)` of the harmonic series. -/
+noncomputable def harm (k : Nat) : Real := Field.inv (natCast k + 1)
+
+theorem harm_eq (k : Nat) : harm k = Field.inv (natCast k + 1) unfolding harm := rfl
+
+/-- `H(2n) ≥ H(n) + 1/2` (`n ≥ 1`): the `n` terms of the second half are all `≥ 1/(2n)`. -/
+theorem harm_double {n : Nat} (hn : 1 ≤ n) :
+    partialSum harm n + Field.inv (1 + 1) ≤ partialSum harm (n + n) := by
+  rw [partialSum_split]
+  refine add_le_add_left ?_ _
+  have hpos : (0 : Real) < natCast n := natCast_pos n hn
+  have h2n : (0 : Real) < natCast n + natCast n := add_pos hpos hpos
+  have hlow : ∀ i, i < n → Field.inv (natCast n + natCast n) ≤ harm (n + i) := by
+    intro i hi
+    rw [harm_eq]
+    have hle := natCast_le_natCast (show n + i + 1 ≤ n + n by omega)
+    rw [natCast_add n n, natCast_succ] at hle
+    exact inv_le_inv (natCast_succ_pos (n + i)) hle
+  have e : Field.inv (1 + 1) = natCast n * Field.inv (natCast n + natCast n) := by
+    apply Field.inv_eq_of_mul_eq_one
+    have e2 : (1 + 1) * (natCast n * Field.inv (natCast n + natCast n))
+        = (natCast n + natCast n) * Field.inv (natCast n + natCast n) := by ring
+    rw [e2, Field.mul_inv_cancel _ (Ne.symm h2n.right)]
+  rw [e]
+  exact le_partialSum hlow
+
+/-- `H(2ᵏ) ≥ 1 + k/2`. -/
+theorem harm_pow_two (k : Nat) :
+    1 + natCast k * Field.inv (1 + 1) ≤ partialSum harm (2 ^ k) := by
+  induction k with
+  | zero =>
+    have e : 2 ^ 0 = 0 + 1 := by rw [_root_.Nat.pow_zero]; rfl
+    show 1 + natCast 0 * Field.inv (1 + 1) ≤ partialSum harm (2 ^ 0)
+    have h1 : harm 0 = 1 := by rw [harm_eq, natCast_zero, inv_zero_add_one]
+    rw [e, partialSum_succ, partialSum_zero_eq, h1, natCast_zero]
+    have := le_refl (1 : Real)
+    linarith
+  | succ k ih =>
+    have h2 : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by
+      rw [_root_.Nat.pow_succ]
+      omega
+    rw [h2]
+    refine le_trans _ _ _ ?_ (harm_double (_root_.Nat.pos_pow (by omega) k))
+    rw [natCast_succ]
+    linarith
+
+/-- **The harmonic series diverges**: `Σ 1/(k + 1)` has no sum. -/
+theorem harmonic_diverges : ¬ ∃ S, HasSum harm S := by
+  intro hS
+  obtain ⟨S, hS⟩ := hS
+  unfold HasSum at hS
+  have h0 : ∀ k, 0 ≤ harm k := fun k => by
+    rw [harm_eq]
+    exact le_of_lt (inv_pos (natCast_succ_pos k))
+  have hbd := le_lim_of_mono (partialSum_mono h0) hS
+  obtain ⟨k, hk⟩ := archimedean (S + S)
+  have hc : (0 : Real) < Field.inv (1 + 1) := inv_pos one_add_one_pos
+  have h1 : S < natCast k * Field.inv (1 + 1) := by
+    have h := mul_lt_mul_right hk hc
+    have e : (S + S) * Field.inv (1 + 1) = S := by
+      have e1 : (S + S) * Field.inv (1 + 1) = S * ((1 + 1) * Field.inv (1 + 1)) := by ring
+      rw [e1, Field.mul_inv_cancel _ (Ne.symm one_add_one_pos.right), Ring.mul_one]
+    rwa [e] at h
+  have h2 := harm_pow_two k
+  have h3 := hbd (2 ^ k)
+  linarith
+
+end Series
+
+end Leemath

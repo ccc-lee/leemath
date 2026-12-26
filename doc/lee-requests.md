@@ -588,3 +588,135 @@ binding, as Lean does.
 - (b) `rw [zero_mul, add_zero]; exact le_refl _`, or `show … 1 …`.
 
 **Status.** requested 2026-12-26 (found porting Real).
+
+## 35. An instance field given a theorem with an instance-implicit argument fails
+
+**Request.** In an instance, a proof field given as a bare theorem whose implicit type and
+instance arguments must come from the field's expected type is refused. The error is
+"failed to synthesize instance `C (?m …)`". The instance argument is synthesized before the
+implicit type is unified with the expected type. Lean unifies with the expected type first.
+
+This is a variant of lee-requests #5b. There the error is a type mismatch. Here the
+instance-implicit argument fails.
+
+**Reproducer.** `doc/repro/r35_field_implicit_inst.lee` (fails with lee 2.4.0):
+
+```lean
+theorem w_ne {α : Type} [C α] : (0 : W α) ≠ ⟨true⟩ := …
+instance {α : Type} [C α] : P (W α) where
+  zero := 0
+  one := ⟨true⟩
+  zero_ne_one := w_ne      -- failed to synthesize instance `C (?m3 α _inst)`
+```
+
+In leemath it showed up as `zero_ne_one := matZero_ne_one` in `Matrix.matRing`
+(`CayleyHamilton.lee`).
+
+**Workaround.** Eta-expand the field: `zero_ne_one := fun h => matZero_ne_one h`. This is the
+same workaround as #5.
+
+**Status.** requested 2026-12-26 (found porting CayleyHamilton; fails on 2.4.0).
+
+## 36. Goals in `| m + 1 =>` arms show `Nat.succ m`
+
+**Request.** In a match/induction arm `| m + 1 => …`, show the goal with `m + 1` (as Lean does), not `Nat.succ m`. Lemmas stated with `m + 1` do not `rw` until a `show` restates the goal.
+
+**Workaround.** `show … (m + 1) …` first.
+
+**Status.** improvement idea 2026-12-26 (CayleyHamilton port).
+
+## 37. `unfold f at h1 h2`: allow several locations
+
+**Request.** `unfold P at h1 h2` is refused with "this tactic takes one location". Lean
+accepts several locations (and `⊢`), as `rw … at h1 h2` does. The error is also reported at
+the *next* tactic's position, not at the `unfold` line, which makes it hard to find.
+
+**Reproducer.** `doc/repro/r37_unfold_locations.lee` (fails on 2.4.0).
+
+**Workaround.** One `unfold … at h` line per hypothesis (`RealAnalysis.rolle`,
+`cauchy_mvt`, and most `SeqTendsTo` proofs in `Sequence`/`Series`).
+
+**Status.** requested 2026-12-26 (fails on 2.4.0).
+
+## 38. `rw` does not match an inherited accessor against the parent's accessor
+
+**Request.** In a class `D extends C`, inside `namespace D` the name `inv` resolves to the
+inherited accessor `D.inv`. A lemma stated there (for example `Order.lee`'s `inv_le_inv`, which
+shows `LinearOrderedField.inv`) cannot then be rewritten with a lemma about `C.inv`
+(`Field.inv_inv`): `rw` reports "did not find an instance of the pattern `C.inv (C.inv ?x)`",
+although `D.inv x` unfolds to `C.inv x` and `exact`/`show` accept the two as equal. `rw`
+should match up to these accessor unfoldings (they are reducible projections).
+
+**Reproducer.** `doc/repro/r38_accessor_rw.lee` (fails on 2.4.0).
+
+**Workaround.** Restate the hypothesis with a type ascription in the parent's terms before
+rewriting: `have h : Field.inv (natCast n + 1) ≤ Field.inv (Field.inv ε) := inv_le_inv …`
+(`Sequence.seq_inv_nat`).
+
+**Status.** requested 2026-12-26 (fails on 2.4.0).
+
+## 39. Small core lemmas missing: `Or.resolve_left`, `List.cons_ne_nil`
+
+**Request.** Add `Or.resolve_left` / `Or.resolve_right` to the prelude and `List.cons_ne_nil`
+to `Std.List` (Lean has both; ported code uses them often).
+
+**Reproducer.** `doc/repro/r39_core_list_or.lee` ("no field or function").
+
+**Workaround.** `(h).elim (fun h' => absurd h' hnm) id`; a local
+`Stats.cons_ne_nil a l : a :: l ≠ [] := fun h => by cases h` (`Leemath.ListBasic` has its own
+copy under another namespace).
+
+**Status.** requested 2026-12-26 (fails on 2.4.0).
+
+## 40. `lee check` stops at the first failing declaration
+
+**Request.** Report every failing declaration in a file (as Lean does), not only the first.
+A failing theorem could be added as if proved (marked failed) so that later declarations still
+elaborate.
+
+**Reproducer.** `doc/repro/r40_first_error_only.lee`: two independent false `rfl`
+theorems; `lee check` prints one error.
+
+**Workaround.** Fix one error per run. Porting `DiscreteProb.lee` (about 40 theorems) took 8
+check runs of 10–35 s each, and every run surfaced exactly one independent error.
+
+**Status.** requested 2026-12-26 (also sent as an improvement idea; lee plans `--all-errors`).
+
+## 41. Improvement ideas from the analysis and probability ports
+
+- **`show T unfolding f from rfl` inside a proof.** Each opaque `def` needs a separate top-level
+  equation lemma (`expectation_def`, `p_cond_eq`, `uniform_eq`, …) before a proof can see its
+  body. An inline `unfolding` on `show`/`have` would remove most of these. (Same gap as the
+  `have … unfolding` note in `doc/porting.md`.)
+- **Opaque `List.map` / `List.length` / `List.foldr`.** Lean's `show f x + listSum (xs.map f) = …`
+  steps become `rw [List.map_cons, listSum_cons, length_cons]` chains, and `length_nil`,
+  `length_cons` and `foldr_cons` must be restated (with `unfolding`) in each library that
+  needs them. Shipping `List.length_nil/cons` and `List.foldr_nil/cons` in `Std.List` would help.
+- **`rw` with an uninstantiated lemma picks the first occurrence in pre-order, as Lean does**, so
+  `rw [mean_eq, mean_eq]` on `mean (map (fun x => … mean xs …) xs) = …` rewrites the inner
+  `mean xs` the second time. This is correct behaviour, but a hint in the "did not find an
+  instance" error naming the instance the previous rewrite chose would have saved a round trip.
+
+2. **Two terms that print the same, but `rw` treats as different.** In the `zero` case of
+   `Series.harm_pow_two`, after `rw [e, partialSum_succ, partialSum_zero_eq, harm_eq,
+   natCast_zero]` (with `e : 2 ^ 0 = 0 + 1`) the goal prints as
+   `1 + 0 * inv (1 + 1) ≤ 0 + inv (natCast 0 + 1)`: `natCast_zero` rewrote the `natCast 0`
+   that came from the induction variable but not the one inside `harm`, and a second
+   `rw [natCast_zero]` finds no instance. A smaller example built the same way (a def unfolded at
+   a literal `0`, next to the induction variable) does *not* show it, so the cause is unclear;
+   the scratch file is `/private/tmp/claude-502/s/872751992311/scratchpad/ra/harm_zero_rw.lee`
+   (imports `Leemath.Series`). The goals print identically, so the difference cannot be seen.
+   A `set_option pp.all`-style display (implicit arguments, instances, `Nat.zero` vs `0`)
+   would make such mismatches quick to diagnose. Workaround: prove the inner fact as a
+   separate `have` (`harm 0 = 1`) and `show` the goal first.
+3. **`linarith` over `Real` with numerals and `inv`.** lee-requests #34 already covers `x / 2`.
+   A related, common pattern: `Field.inv (1 + 1)` (Order's `half`) and `Field.inv (0 + 1)` are
+   atoms, so facts like `inv (0 + 1) = 1` need a helper lemma (`Series.inv_zero_add_one`).
+   Normalising `inv` of a numeral sum to a rational coefficient would make `half`-heavy proofs
+   (IVT, Darboux, Heine–Cantor) shorter.
+4. **The `grind [abs]` idiom.** Every `grind [abs]` of the original became `abs_lt_mp` /
+   `abs_lt_mpr` / `abs_sub_lt_of_lt` plus `linarith`. A `linarith` preprocessing option that
+   splits `abs t < e` hypotheses (and `abs t < e` goals) into the two linear facts would turn most
+   of these into one-liners.
+
+**Status.** improvement ideas, 2026-12-26.

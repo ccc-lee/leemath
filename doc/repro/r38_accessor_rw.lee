@@ -1,0 +1,21 @@
+-- An inherited field accessor of an `extends` class (`D.inv`, from `C.inv`) is not seen as the
+-- same term as the parent's accessor by `rw`: the lemma below is stated with `D.inv` (the name
+-- `inv` resolves there inside `namespace D`), and `rw [C.inv_inv]` then finds no instance of
+-- `C.inv (C.inv x)` in its type. `exact`/`show` accept the two as equal.
+-- Expected: `rw` matches `D.inv x` against `C.inv x` (they unfold to the same projection).
+class C (α : Type) where
+  inv : α → α
+  inv_inv : ∀ x : α, inv (inv x) = x
+
+class D (α : Type) extends C α where
+  le : α → α → Prop
+
+namespace D
+variable {α : Type} [D α]
+theorem keep (x : α) : inv (inv x) = inv (inv x) := rfl
+end D
+
+theorem t {α : Type} [D α] (x : α) : C.inv (C.inv x) = x := by
+  have h := D.keep x
+  rw [C.inv_inv] at h
+  exact C.inv_inv x

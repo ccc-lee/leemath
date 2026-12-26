@@ -1,0 +1,21 @@
+-- draft_ch: an instance field given a theorem with implicit and instance-implicit arguments
+-- fails with "failed to synthesize instance `C (?m …)`": the instance argument is synthesized
+-- before the implicit type is unified with the field's expected type. `fun h => t h` works.
+class C (α : Type) where
+  z : α
+  o : α
+
+class P (β : Type) extends Zero β, One β where
+  zero_ne_one : (0 : β) ≠ 1
+
+structure W (α : Type) where
+  v : Bool
+
+instance {α : Type} [C α] : Zero (W α) := ⟨⟨false⟩⟩
+
+theorem w_ne {α : Type} [C α] : (0 : W α) ≠ ⟨true⟩ := fun h => Bool.false_ne_true (congrArg W.v h)
+
+instance {α : Type} [C α] : P (W α) where
+  zero := 0
+  one := ⟨true⟩
+  zero_ne_one := w_ne
