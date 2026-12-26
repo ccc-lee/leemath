@@ -734,7 +734,7 @@ with the hypothesis written with `fun i` passes).
 **Workaround.** Use the order lemma directly (`le_add_of_nonneg_right`), or state the
 hypothesis with a type ascription that uses the goal's binder names.
 
-**Status.** requested 2026-12-26 (fails on 2.4.0).
+**Status.** fixed in lee 2.9.0 (per lee; leemath still on 2.8, not yet verified here).
 
 ## 43. `linarith` atoms: an inherited accessor and the parent's accessor differ
 
@@ -750,7 +750,7 @@ compared after unfolding such accessors (or normalised to the parent's accessor)
 
 (Also reported by the calculus port. The linarith side of #38.)
 
-**Status.** requested 2026-12-26 (fails on 2.4.0).
+**Status.** fixed in lee 2.9.0 (per lee; leemath still on 2.8, not yet verified here).
 
 ## 44. Goals keep β-redexes `(fun t => e) a`; `ring` and `rw` do not see through them
 
@@ -771,7 +771,7 @@ in `instantiateMVars`) and `ring`/`rw` work on the reduced form. Either β-reduc
 higher-order unification (`taylor2`'s `f''`), state the derivative fact with the redex and
 prove it with `refine deriv_eq_of … ?_; show …; ring`.
 
-**Status.** requested 2026-12-26 (fails on 2.4.0).
+**Status.** fixed in lee 2.9.0 (per lee; leemath still on 2.8, not yet verified here).
 
 ## 45. Library gaps
 
@@ -853,7 +853,7 @@ expected type is known.
 **Workaround.** Ascribe the argument: `(by linarith : (0 : Real) < 2 - L * L)`
 (`Real.sqrt2_not_lt`).
 
-**Status.** requested 2026-12-26.
+**Status.** fixed in lee 2.9.0 (per lee; leemath still on 2.8, not yet verified here).
 
 ## 48. Transparency change in 2.6 (structure eta, #15) breaks proofs
 
@@ -894,5 +894,65 @@ notes (as agreed for #6 in the improvement list).
 - **`subst` left an unfolded `Add.rec … Ring.toAdd …` term** in `Geometry.quad_mul_mem` on
   2.4.0, which `ring` could not read. Workaround: `rw [hy]`. No small reproducer fails, and the
   candidate passes on 2.7.0, so this is only a note.
+
+**Status.** improvement ideas, 2026-12-26.
+
+## 50. `rw` cannot instantiate a rule whose left side has a lambda `fun x => g (f x)`
+
+**Request.** `rw [pre_comp]`, where `pre_comp f g V : pre (fun x => g (f x)) V = pre f (pre g V)`,
+fails with "could not infer every argument of the rule". Every argument occurs in the goal's
+subterm, and the pattern `fun x => ?g (?f x)` can be solved by first-order matching under the
+binder, as Lean does. The error also prints a confusing type that mixes the rule's binders
+with the goal's hypotheses.
+
+**Reproducer.** `doc/repro/r50_rw_lambda_pattern.lee` (fails on 2.8.0).
+
+**Workaround.** Give the arguments: `rw [pre_comp f g V]` (`GenTopology.continuous_comp`).
+
+**Status.** fixed in lee 2.10.0 (per lee; leemath still on 2.8, not yet verified here).
+
+## 51. `rw [if_pos h]` misses an `if` whose condition has its own `Decidable` instance
+
+**Request.** An equation lemma for `def ind (A : Set Ω) x := if x ∈ A then 1 else 0` was
+elaborated under `open Classical`, so instantiating it at `A := fun y => n < f y` leaves
+`propDecidable (…)` in the goal. `if_pos hm` then synthesizes `Nat.decLt` instead, and `rw`
+reports "did not find an instance". `rw` should match `ite` up to its `Decidable` argument,
+since any two instances of one `Prop` are equal, or leave that argument as a metavariable.
+
+**Reproducer.** `doc/repro/r51_if_pos_decidable.lee` (`ok` checks, `bad` fails on 2.8.0).
+
+**Workaround.** Prove `indicator_of_mem`/`indicator_of_not_mem` once over a variable set
+(`OptStop.lee`).
+
+**Status.** fixed in lee 2.10.0 (per lee; leemath still on 2.8, not yet verified here).
+
+## 52. Misleading error for a dotted name whose declaration failed
+
+**Request.** With `--all-errors`, using `Q.g` after the declaration `Q.g` failed reports
+"no field or function `g` for `Q`", reading the name as field access. It should say that
+`Q.g` failed to check.
+
+**Reproducer.** `doc/repro/r52_failed_dotted.lee` (the second error is the misleading one).
+
+**Status.** fixed in lee 2.10.0 (per lee; leemath still on 2.8, not yet verified here).
+
+## 53. Improvement ideas from the trig, functional-analysis and complex ports
+
+- `fun e => h e.symm` passed to `if_neg` inside `rw [...]`: the binder type is still a
+  metavariable when `.symm` is resolved (InnerProduct.bessel). Postponing it until the rule
+  is unified would fix this.
+- Missing from core/Std: `List.attach`, `List.mem_filter`, `mem_attach`
+  (GenTopology's finite subcovers had to be rewritten as inductions).
+- No `generalize`, no tactic `let`/`set` (Trig energy method, TaylorN, JensenN).
+- `simp only [← lemma] at h` under a binder.
+- No `trace_state` to print the goal mid-proof.
+- `Std.Nat` cannot be imported next to `Leemath.NatBasic` because its names are already
+  declared. This is a leemath cleanup on our side: drop NatBasic's duplicates.
+- A bare `min` on `Nat` inside `namespace Leemath` resolves to `LinearOrderedField.min`
+  (perhaps fixed by v2.9's resolution by type).
+- `ring`/`linarith` after a goal that `rw` already closed could warn instead of erroring
+  ("no goals left"). That would make `rw …; ring` robust across versions.
+- A `field_simp`-like step: the originals' `grind` hides many `x * inv y * y = x`
+  identities.
 
 **Status.** improvement ideas, 2026-12-26.

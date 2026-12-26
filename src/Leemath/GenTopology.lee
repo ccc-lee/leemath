@@ -1,0 +1,369 @@
+/-! # Leemath.GenTopology
+
+**General topological spaces** (an introduction). No axioms at this level beyond `propext` and
+`Classical.choice` (classical case splits). Ported from lean-minilib's
+`Minilib/GenTopology.lean`; builds on `Topology`.
+
+- `TopSpace α`: a family of open sets containing the whole space, closed under finite
+  intersections and arbitrary unions (so the empty set is open as well).
+- `Continuous`: preimages of open sets are open; a composition of continuous maps is continuous.
+- `IsCompact`: every open cover has a finite (list) subcover; **the continuous image of a
+  compact set is compact**; **a closed subset of a compact set is compact**.
+- `IsHausdorff`; **in a Hausdorff space a compact set is closed**.
+- **The metric topology**: any space with a distance (`Topology.IsOpen`) is a topological space.
+
+Lee differences:
+- Lee has no `∅` notation for sets: the empty set is `Set.empty`.
+- `sUnion`, `lUnion`, `lInter`, `IsClosed`, `IsCompact`, `IsHausdorff`, `Continuous` are opaque
+  and come with equation lemmas (`mem_sUnion`, `lUnion_cons`, …) or are unfolded in proofs.
+- Lee's lists have no `attach` or `filter` lemmas, so the finite subcovers in `compact_image`,
+  `compact_of_closed_subset` and `closed_of_compact` are built by induction on the list
+  (`image_subcover`, `closed_subcover`, `hausdorff_sep_list`) instead of by
+  `L.attach.map (… Classical.choose …)` / `L.filter`. In `closed_of_compact` the cover is by the
+  separating open sets themselves, so `Classical.axiomOfChoice` is not needed.
+- No statement changes.
+-/
+import Leemath.Topology
+
+namespace Leemath
+
+namespace TopSp
+
+open Leemath.Set Classical
+
+/-- The union of a family of sets `⋃₀ S`. -/
+def sUnion {α : Type} (S : Set (Set α)) : Set α := fun a => ∃ s, s ∈ S ∧ a ∈ s
+
+theorem mem_sUnion {α : Type} {S : Set (Set α)} {a : α} :
+    a ∈ sUnion S ↔ ∃ s, s ∈ S ∧ a ∈ s unfolding sUnion := Iff.rfl
+
+/-- A **topological space**. -/
+structure TopSpace (α : Type) where
+  IsOpen : Set α → Prop
+  open_univ : IsOpen univ
+  open_inter : ∀ s t, IsOpen s → IsOpen t → IsOpen (s ∩ t)
+  open_sUnion : ∀ S : Set (Set α), (∀ s, s ∈ S → IsOpen s) → IsOpen (sUnion S)
+
+variable {α β γ : Type}
+
+namespace TopSpace
+
+theorem open_empty (T : TopSpace α) : T.IsOpen Set.empty := by
+  have h := T.open_sUnion (fun _ => False) (fun _ h => absurd h id)
+  have e : sUnion (fun (_ : Set α) => False) = (Set.empty : Set α) :=
+    Set.ext fun a => ⟨fun h => by
+      obtain ⟨_, hs, _⟩ := mem_sUnion.mp h
+      exact absurd hs id, fun h => absurd h (not_mem_empty a)⟩
+  rw [e] at h
+  exact h
+
+theorem open_union (T : TopSpace α) {s t : Set α} (hs : T.IsOpen s) (ht : T.IsOpen t) :
+    T.IsOpen (s ∪ t) := by
+  have h := T.open_sUnion (fun u => u = s ∨ u = t)
+    (fun u hu => (hu : u = s ∨ u = t).elim (fun e => by rw [e]; exact hs)
+      (fun e => by rw [e]; exact ht))
+  have e : sUnion (fun u => u = s ∨ u = t) = s ∪ t := Set.ext fun a => by
+    constructor
+    · intro ha
+      obtain ⟨u, hu, hau⟩ := mem_sUnion.mp ha
+      rcases (hu : u = s ∨ u = t) with e | e
+      · rw [e] at hau
+        exact mem_union.mpr (Or.inl hau)
+      · rw [e] at hau
+        exact mem_union.mpr (Or.inr hau)
+    · intro ha
+      rcases mem_union.mp ha with h | h
+      · exact mem_sUnion.mpr ⟨s, Or.inl rfl, h⟩
+      · exact mem_sUnion.mpr ⟨t, Or.inr rfl, h⟩
+  rw [e] at h
+  exact h
+
+/-- Closed: the complement is open. -/
+def IsClosed (T : TopSpace α) (s : Set α) : Prop := T.IsOpen (compl s)
+
+theorem isClosed_iff (T : TopSpace α) (s : Set α) : T.IsClosed s ↔ T.IsOpen (compl s)
+    unfolding IsClosed := Iff.rfl
+
+/-- The union of the finitely many sets of a list. -/
+def lUnion : List (Set α) → Set α
+  | [] => Set.empty
+  | s :: l => s ∪ lUnion l
+
+theorem lUnion_nil : lUnion ([] : List (Set α)) = Set.empty unfolding lUnion := rfl
+
+theorem lUnion_cons (s : Set α) (l : List (Set α)) : lUnion (s :: l) = s ∪ lUnion l
+    unfolding lUnion := rfl
+
+/-- **Compact**: every open cover has a finite subcover. -/
+def IsCompact (T : TopSpace α) (K : Set α) : Prop :=
+  ∀ S : Set (Set α), (∀ s, s ∈ S → T.IsOpen s) → K ⊆ sUnion S →
+    ∃ L : List (Set α), (∀ s, s ∈ L → S s) ∧ K ⊆ lUnion L
+
+theorem isCompact_iff (T : TopSpace α) (K : Set α) : T.IsCompact K ↔
+    ∀ S : Set (Set α), (∀ s, s ∈ S → T.IsOpen s) → K ⊆ sUnion S →
+      ∃ L : List (Set α), (∀ s, s ∈ L → S s) ∧ K ⊆ lUnion L unfolding IsCompact := Iff.rfl
+
+/-- **Hausdorff**: two distinct points have disjoint open neighbourhoods. -/
+def IsHausdorff (T : TopSpace α) : Prop :=
+  ∀ x y : α, x ≠ y → ∃ U V, T.IsOpen U ∧ T.IsOpen V ∧ x ∈ U ∧ y ∈ V ∧
+    ∀ z, z ∈ U → z ∈ V → False
+
+theorem isHausdorff_iff (T : TopSpace α) : T.IsHausdorff ↔
+    ∀ x y : α, x ≠ y → ∃ U V, T.IsOpen U ∧ T.IsOpen V ∧ x ∈ U ∧ y ∈ V ∧
+      ∀ z, z ∈ U → z ∈ V → False unfolding IsHausdorff := Iff.rfl
+
+end TopSpace
+
+/-- **Continuous**: preimages of open sets are open. -/
+def Continuous (T : TopSpace α) (T' : TopSpace β) (f : α → β) : Prop :=
+  ∀ V, T'.IsOpen V → T.IsOpen (preimage f V)
+
+theorem continuous_iff (T : TopSpace α) (T' : TopSpace β) (f : α → β) :
+    Continuous T T' f ↔ ∀ V, T'.IsOpen V → T.IsOpen (preimage f V) unfolding Continuous :=
+  Iff.rfl
+
+theorem preimage_comp' (f : α → β) (g : β → γ) (V : Set γ) :
+    preimage (fun x => g (f x)) V = preimage f (preimage g V) unfolding preimage := rfl
+
+theorem continuous_comp {T : TopSpace α} {T' : TopSpace β} {T'' : TopSpace γ} {f : α → β}
+    {g : β → γ} (hf : Continuous T T' f) (hg : Continuous T' T'' g) :
+    Continuous T T'' (fun x => g (f x)) := by
+  apply (continuous_iff _ _ _).mpr
+  intro V hV
+  rw [preimage_comp' f g V]
+  exact (continuous_iff _ _ _).mp hf _ ((continuous_iff _ _ _).mp hg V hV)
+
+theorem preimage_id' (V : Set α) : preimage (fun x => x) V = V unfolding preimage := rfl
+
+theorem continuous_id (T : TopSpace α) : Continuous T T (fun x => x) := by
+  apply (continuous_iff _ _ _).mpr
+  intro V h
+  rw [preimage_id']
+  exact h
+
+theorem mem_lUnion {L : List (Set α)} {a : α} :
+    a ∈ TopSpace.lUnion L ↔ ∃ s, s ∈ L ∧ a ∈ s := by
+  induction L with
+  | nil =>
+    rw [TopSpace.lUnion_nil]
+    exact ⟨fun h => absurd h (not_mem_empty a), fun ⟨s, h, _⟩ => absurd h (List.not_mem_nil s)⟩
+  | cons s l ih =>
+    rw [TopSpace.lUnion_cons]
+    constructor
+    · intro h
+      rcases mem_union.mp h with h | h
+      · exact ⟨s, List.mem_cons_self s l, h⟩
+      · obtain ⟨t, ht, ha⟩ := ih.mp h
+        exact ⟨t, List.mem_cons_of_mem _ ht, ha⟩
+    · intro h
+      obtain ⟨t, ht, ha⟩ := h
+      rcases List.mem_cons.mp ht with e | ht'
+      · rw [e] at ha
+        exact mem_union.mpr (Or.inl ha)
+      · exact mem_union.mpr (Or.inr (ih.mpr ⟨t, ht', ha⟩))
+
+/-- The finite subcover for `compact_image`: a list of preimages `f⁻¹(V)` with `V ∈ S` gives a
+    list of members of `S` covering the image. -/
+theorem image_subcover {f : α → β} {S : Set (Set β)} (L : List (Set α))
+    (h : ∀ U, U ∈ L → ∃ V, S V ∧ U = preimage f V) :
+    ∃ L' : List (Set β), (∀ V, V ∈ L' → S V) ∧
+      ∀ a, a ∈ TopSpace.lUnion L → f a ∈ TopSpace.lUnion L' := by
+  induction L with
+  | nil =>
+    refine ⟨[], fun V hV => absurd hV (List.not_mem_nil V), fun a ha => ?_⟩
+    rw [TopSpace.lUnion_nil] at ha
+    exact absurd ha (not_mem_empty a)
+  | cons U l ih =>
+    obtain ⟨V, hV, hUV⟩ := h U (List.mem_cons_self U l)
+    obtain ⟨L', hL', hcov⟩ := ih (fun U' hU' => h U' (List.mem_cons_of_mem _ hU'))
+    refine ⟨V :: L', fun V' hV' => ?_, fun a ha => ?_⟩
+    · rcases List.mem_cons.mp hV' with e | hV'
+      · rw [e]
+        exact hV
+      · exact hL' V' hV'
+    · rw [TopSpace.lUnion_cons] at ha
+      rw [TopSpace.lUnion_cons]
+      rcases mem_union.mp ha with ha | ha
+      · rw [hUV] at ha
+        exact mem_union.mpr (Or.inl (mem_preimage.mp ha))
+      · exact mem_union.mpr (Or.inr (hcov a ha))
+
+/-- **The continuous image of a compact set is compact**. -/
+theorem compact_image {T : TopSpace α} {T' : TopSpace β} {f : α → β} (hf : Continuous T T' f)
+    {K : Set α} (hK : T.IsCompact K) : T'.IsCompact (image f K) := by
+  apply (TopSpace.isCompact_iff _ _).mpr
+  intro S hS hcov
+  -- the preimages cover `K`
+  obtain ⟨L, hL, hKL⟩ := (TopSpace.isCompact_iff _ _).mp hK
+    (fun U => ∃ V, S V ∧ U = preimage f V)
+    (fun U hU => by
+      obtain ⟨V, hV, e⟩ := (hU : ∃ V, S V ∧ U = preimage f V)
+      rw [e]
+      exact (continuous_iff _ _ _).mp hf V (hS V hV))
+    (fun a ha => by
+      obtain ⟨V, hV, hfa⟩ := mem_sUnion.mp (hcov (f a) (mem_image.mpr ⟨a, ha, rfl⟩))
+      exact mem_sUnion.mpr ⟨preimage f V, ⟨V, hV, rfl⟩, mem_preimage.mpr hfa⟩)
+  obtain ⟨L', hL', hcov'⟩ := image_subcover (f := f) (S := S) L hL
+  refine ⟨L', hL', fun b hb => ?_⟩
+  obtain ⟨a, ha, hab⟩ := mem_image.mp hb
+  rw [← hab]
+  exact hcov' a (hKL a ha)
+
+/-- The finite subcover for `compact_of_closed_subset`: drop the complement of `C`. -/
+theorem closed_subcover {S : Set (Set α)} {C : Set α} (L : List (Set α))
+    (h : ∀ s, s ∈ L → S s ∨ s = compl C) :
+    ∃ L' : List (Set α), (∀ s, s ∈ L' → S s) ∧
+      ∀ a, a ∈ C → a ∈ TopSpace.lUnion L → a ∈ TopSpace.lUnion L' := by
+  induction L with
+  | nil =>
+    refine ⟨[], fun s hs => absurd hs (List.not_mem_nil s), fun a _ ha => ?_⟩
+    rw [TopSpace.lUnion_nil] at ha
+    exact absurd ha (not_mem_empty a)
+  | cons s l ih =>
+    obtain ⟨L', hL', hcov⟩ := ih (fun t ht => h t (List.mem_cons_of_mem _ ht))
+    rcases h s (List.mem_cons_self s l) with hs | hs
+    · refine ⟨s :: L', fun t ht => ?_, fun a haC ha => ?_⟩
+      · rcases List.mem_cons.mp ht with e | ht
+        · rw [e]
+          exact hs
+        · exact hL' t ht
+      · rw [TopSpace.lUnion_cons] at ha
+        rw [TopSpace.lUnion_cons]
+        rcases mem_union.mp ha with ha | ha
+        · exact mem_union.mpr (Or.inl ha)
+        · exact mem_union.mpr (Or.inr (hcov a haC ha))
+    · refine ⟨L', hL', fun a haC ha => ?_⟩
+      rw [TopSpace.lUnion_cons] at ha
+      rcases mem_union.mp ha with ha | ha
+      · rw [hs] at ha
+        exact absurd haC (mem_compl.mp ha)
+      · exact hcov a haC ha
+
+/-- **A closed subset of a compact set is compact**. -/
+theorem compact_of_closed_subset {T : TopSpace α} {K C : Set α} (hK : T.IsCompact K)
+    (hC : T.IsClosed C) (hCK : C ⊆ K) : T.IsCompact C := by
+  apply (TopSpace.isCompact_iff _ _).mpr
+  intro S hS hcov
+  obtain ⟨L, hL, hKL⟩ := (TopSpace.isCompact_iff _ _).mp hK (fun s => S s ∨ s = compl C)
+    (fun s hs => (hs : S s ∨ s = compl C).elim (hS s)
+      (fun e => by rw [e]; exact (TopSpace.isClosed_iff _ _).mp hC))
+    (fun a _ => by
+      by_cases haC : a ∈ C
+      · obtain ⟨s, hs, has⟩ := mem_sUnion.mp (hcov a haC)
+        exact mem_sUnion.mpr ⟨s, Or.inl hs, has⟩
+      · exact mem_sUnion.mpr ⟨compl C, Or.inr rfl, mem_compl.mpr haC⟩)
+  obtain ⟨L', hL', hcov'⟩ := closed_subcover (S := S) (C := C) L hL
+  exact ⟨L', hL', fun a ha => hcov' a ha (hKL a (hCK a ha))⟩
+
+/-- The intersection of the sets of a list (the whole space for the empty list). -/
+def lInter : List (Set α) → Set α
+  | [] => univ
+  | s :: l => s ∩ lInter l
+
+theorem lInter_nil : lInter ([] : List (Set α)) = univ unfolding lInter := rfl
+
+theorem lInter_cons (s : Set α) (l : List (Set α)) : lInter (s :: l) = s ∩ lInter l
+    unfolding lInter := rfl
+
+theorem open_lInter {T : TopSpace α} (L : List (Set α)) (h : ∀ s, s ∈ L → T.IsOpen s) :
+    T.IsOpen (lInter L) := by
+  induction L with
+  | nil =>
+    rw [lInter_nil]
+    exact T.open_univ
+  | cons s l ih =>
+    rw [lInter_cons]
+    exact T.open_inter _ _ (h s (List.mem_cons_self s l))
+      (ih (fun t ht => h t (List.mem_cons_of_mem _ ht)))
+
+theorem mem_lInter {L : List (Set α)} {a : α} : a ∈ lInter L ↔ ∀ s, s ∈ L → a ∈ s := by
+  induction L with
+  | nil =>
+    rw [lInter_nil]
+    exact ⟨fun _ s h => absurd h (List.not_mem_nil s), fun _ => mem_univ a⟩
+  | cons s l ih =>
+    rw [lInter_cons]
+    constructor
+    · intro h t ht
+      obtain ⟨h1, h2⟩ := mem_inter.mp h
+      rcases List.mem_cons.mp ht with e | ht'
+      · rw [e]
+        exact h1
+      · exact ih.mp h2 t ht'
+    · intro h
+      exact mem_inter.mpr ⟨h s (List.mem_cons_self s l),
+        ih.mpr fun t ht => h t (List.mem_cons_of_mem _ ht)⟩
+
+/-- Separating `x` from finitely many sets `U`, each with an open `V ∋ x` disjoint from it:
+    the intersection of the `V`s is an open neighbourhood of `x` disjoint from their union. -/
+theorem hausdorff_sep_list {T : TopSpace α} {x : α} (L : List (Set α))
+    (h : ∀ U, U ∈ L → ∃ V, T.IsOpen V ∧ x ∈ V ∧ ∀ z, z ∈ U → z ∈ V → False) :
+    ∃ W, T.IsOpen W ∧ x ∈ W ∧ ∀ z, z ∈ W → z ∈ TopSpace.lUnion L → False := by
+  induction L with
+  | nil =>
+    refine ⟨univ, T.open_univ, mem_univ x, fun z _ hz => ?_⟩
+    rw [TopSpace.lUnion_nil] at hz
+    exact not_mem_empty z hz
+  | cons U l ih =>
+    obtain ⟨V, hV, hxV, hdisj⟩ := h U (List.mem_cons_self U l)
+    obtain ⟨W, hW, hxW, hW'⟩ := ih (fun U' hU' => h U' (List.mem_cons_of_mem _ hU'))
+    refine ⟨V ∩ W, T.open_inter _ _ hV hW, mem_inter.mpr ⟨hxV, hxW⟩, fun z hz hzU => ?_⟩
+    obtain ⟨hzV, hzW⟩ := mem_inter.mp hz
+    rw [TopSpace.lUnion_cons] at hzU
+    rcases mem_union.mp hzU with hzU | hzU
+    · exact hdisj z hzU hzV
+    · exact hW' z hzW hzU
+
+/-- **In a Hausdorff space a compact set is closed**. -/
+theorem closed_of_compact {T : TopSpace α} (hT : T.IsHausdorff) {K : Set α}
+    (hK : T.IsCompact K) : T.IsClosed K := by
+  -- every `x ∉ K` has an open neighbourhood disjoint from `K`
+  have key : ∀ x, ¬ x ∈ K → ∃ V, T.IsOpen V ∧ x ∈ V ∧ ∀ z, z ∈ V → ¬ z ∈ K := by
+    intro x hx
+    obtain ⟨L, hL, hKL⟩ := (TopSpace.isCompact_iff _ _).mp hK
+      (fun U => T.IsOpen U ∧ ∃ V, T.IsOpen V ∧ x ∈ V ∧ ∀ z, z ∈ U → z ∈ V → False)
+      (fun U hU => (hU : T.IsOpen U ∧ _).left)
+      (fun y hy => by
+        have hne : y ≠ x := fun e => by
+          rw [e] at hy
+          exact hx hy
+        obtain ⟨U, V, h1, h2, h3, h4, h5⟩ := (TopSpace.isHausdorff_iff T).mp hT y x hne
+        exact mem_sUnion.mpr ⟨U, ⟨h1, V, h2, h4, h5⟩, h3⟩)
+    obtain ⟨W, hW, hxW, hWK⟩ := hausdorff_sep_list (T := T) (x := x) L
+      (fun U hU => (hL U hU).right)
+    exact ⟨W, hW, hxW, fun z hz hzK => hWK z hz (hKL z hzK)⟩
+  -- `Kᶜ` is the union of these open sets
+  have h := T.open_sUnion (fun V => T.IsOpen V ∧ ∀ z, z ∈ V → ¬ z ∈ K)
+    (fun V hV => (hV : T.IsOpen V ∧ _).left)
+  have e : sUnion (fun V => T.IsOpen V ∧ ∀ z, z ∈ V → ¬ z ∈ K) = compl K := Set.ext fun a => by
+    constructor
+    · intro ha
+      obtain ⟨V, hV, haV⟩ := mem_sUnion.mp ha
+      exact mem_compl.mpr ((hV : T.IsOpen V ∧ ∀ z, z ∈ V → ¬ z ∈ K).right a haV)
+    · intro ha
+      obtain ⟨V, h1, h2, h3⟩ := key a (mem_compl.mp ha)
+      exact mem_sUnion.mpr ⟨V, ⟨h1, h3⟩, h2⟩
+  rw [e] at h
+  exact (TopSpace.isClosed_iff _ _).mpr h
+
+/-- **The metric topology**: a space with a distance (`Topology.IsOpen`) is a topological
+    space. -/
+def metricTop (F : Type) [LinearOrderedField F] (X : Type) [DistSpace X F] : TopSpace X where
+  IsOpen := Topology.IsOpen (F := F)
+  open_univ := by
+    unfold Topology.IsOpen
+    intro x _
+    exact ⟨1, LinearOrderedField.zero_lt_one, fun y _ => mem_univ y⟩
+  open_inter := fun _ _ hs ht => Topology.isOpen_inter hs ht
+  open_sUnion := fun S hS => by
+    unfold Topology.IsOpen
+    intro x hx
+    obtain ⟨s, hs, hxs⟩ := mem_sUnion.mp hx
+    have h1 := hS s hs
+    unfold Topology.IsOpen at h1
+    obtain ⟨δ, hδ, hb⟩ := h1 x hxs
+    exact ⟨δ, hδ, fun y hy => mem_sUnion.mpr ⟨s, hs, hb y hy⟩⟩
+
+end TopSp
+
+end Leemath

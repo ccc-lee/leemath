@@ -1,0 +1,315 @@
+/-! # Leemath.LatticeRiemann
+
+**Riemann sums over a lattice**: with `yᵢ = c + (k₀ + i)h`, the first lattice point in
+`(a, a + h]` and the last in `(b − h, b]`, `Σᵢ h f(yᵢ) → ∫ₐᵇ f` as `h → 0` (uniformly in the
+offset `c`). No axioms beyond those of `Leemath.Real` (it uses completeness). Ported from
+lean-minilib's `Minilib/LatticeRiemann.lean`.
+
+- `telescope_integral`: `∫_{y₀}^{y_m} f = Σ_{i<m} ∫_{yᵢ}^{yᵢ₊₁} f`.
+- Each piece has `|h f(yᵢ) − ∫_{yᵢ}^{yᵢ₊₁} f| ≤ hη` (uniform continuity); the two ends
+  `∫ₐ^{y₀}`, `∫_b^{y_{m+1}}` are at most `h(|f| + η)`.
+- **`lattice_riemann`**.
+
+Lee differences:
+- `lat` is opaque (equation lemma `lat_eq`); theorems by arms are inductions.
+- `integral f y y = 0` is `IntegralTest`'s `integral_self` (the original proves it inline), so
+  this module also imports `Leemath.IntegralTest`.
+- `exists_small` takes `min x (min y z)` instead of a case split; the step `δ/2` is `half δ`.
+- `grind` steps are `ring`/`linarith`. No statement changes.
+-/
+import Leemath.Integral
+import Leemath.IntegralTest
+
+namespace Leemath
+
+namespace Integral
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Leemath.Series Classical
+
+variable {f : Real → Real}
+
+theorem continuousOn_of_all (hf : ∀ x, ContinuousAt f x) (a b : Real) : ContinuousOn f a b := by
+  unfold ContinuousOn
+  intro x _ _
+  exact hf x
+
+/-- The lattice points `c + (k₀ + i)h`. -/
+noncomputable def lat (c h : Real) (k0 i : Nat) : Real := c + natCast (k0 + i) * h
+
+theorem lat_eq (c h : Real) (k0 i : Nat) : lat c h k0 i = c + natCast (k0 + i) * h
+    unfolding lat := rfl
+
+theorem lat_succ (c h : Real) (k0 i : Nat) : lat c h k0 (i + 1) = lat c h k0 i + h := by
+  rw [lat_eq, lat_eq]
+  have e : k0 + (i + 1) = (k0 + i) + 1 := by omega
+  rw [e, natCast_succ]
+  ring
+
+theorem lat_mono {c h : Real} (hh : 0 ≤ h) (k0 : Nat) {i j : Nat} (hij : i ≤ j) :
+    lat c h k0 i ≤ lat c h k0 j := by
+  revert hij
+  induction j with
+  | zero =>
+    intro hij
+    have e : i = 0 := by omega
+    rw [e]
+    exact le_refl _
+  | succ j ih =>
+    intro hij
+    cases _root_.Nat.lt_or_ge i (j + 1) with
+    | inl h' =>
+      rw [lat_succ]
+      have := ih (by omega)
+      linarith
+    | inr h' =>
+      have e : i = j + 1 := by omega
+      rw [e]
+      exact le_refl _
+
+/-- **Telescoping**: `∫_{y₀}^{y_m} f = Σ_{i<m} ∫_{yᵢ}^{yᵢ₊₁} f`. -/
+theorem telescope_integral (hf : ∀ x, ContinuousAt f x) {c h : Real} (hh : 0 ≤ h) (k0 : Nat)
+    (m : Nat) :
+    integral f (lat c h k0 0) (lat c h k0 m)
+      = partialSum (fun i => integral f (lat c h k0 i) (lat c h k0 (i + 1))) m := by
+  induction m with
+  | zero =>
+    rw [partialSum_zero_eq]
+    exact integral_self f _ (continuousOn_of_all hf _ _)
+  | succ m ih =>
+    have p : partialSum (fun i => integral f (lat c h k0 i) (lat c h k0 (i + 1))) (m + 1)
+        = partialSum (fun i => integral f (lat c h k0 i) (lat c h k0 (i + 1))) m
+          + integral f (lat c h k0 m) (lat c h k0 (m + 1)) :=
+      partialSum_succ (fun i => integral f (lat c h k0 i) (lat c h k0 (i + 1))) m
+    rw [p, ← ih]
+    exact integral_add_interval (lat_mono hh k0 (Nat.zero_le m)) (lat_mono hh k0 (Nat.le_succ m))
+      (continuousOn_of_all hf _ _)
+
+/-- `|f − f(y)| < η` on `[y, y + ℓ]` ⇒ `|∫_y^{y+ℓ} f − ℓ f(y)| ≤ ℓη`. -/
+theorem integral_near_const (hf : ∀ x, ContinuousAt f x) {y ℓ η : Real} (hℓ : 0 ≤ ℓ)
+    (h : ∀ x, y ≤ x → x ≤ y + ℓ → abs (f x - f y) < η) :
+    -(ℓ * η) ≤ integral f y (y + ℓ) - ℓ * f y ∧ integral f y (y + ℓ) - ℓ * f y ≤ ℓ * η := by
+  have hb := integral_bounds (f := f) (m := f y - η) (M := f y + η) (show y ≤ y + ℓ by linarith)
+    (continuousOn_of_all hf _ _)
+    (fun x h1 h2 => by
+      have := abs_lt_mp (h x h1 h2)
+      linarith)
+    (fun x h1 h2 => by
+      have := abs_lt_mp (h x h1 h2)
+      linarith)
+  have k : y + ℓ - y = ℓ := by ring
+  rw [k] at hb
+  have k1 : (f y - η) * ℓ = ℓ * f y - ℓ * η := by ring
+  have k2 : (f y + η) * ℓ = ℓ * f y + ℓ * η := by ring
+  have b1 := hb.left
+  have b2 := hb.right
+  constructor
+  · linarith
+  · linarith
+
+/-- Every `|tᵢ| ≤ B` ⇒ `|Σ_{i<n} tᵢ| ≤ nB` (two-sided form). -/
+theorem partialSum_two_sided {t : Nat → Real} {B : Real} (n : Nat) :
+    (∀ i, i < n → -B ≤ t i ∧ t i ≤ B) →
+    -(natCast n * B) ≤ partialSum t n ∧ partialSum t n ≤ natCast n * B := by
+  induction n with
+  | zero =>
+    intro _
+    rw [partialSum_zero_eq, natCast_zero]
+    have k : (0 : Real) * B = 0 := by ring
+    rw [k]
+    constructor
+    · linarith
+    · linarith
+  | succ n ih =>
+    intro h
+    have ih' := ih (fun i hi => h i (by omega))
+    have hn := h n (by omega)
+    rw [partialSum_succ, natCast_succ]
+    have k : (natCast n + 1) * B = natCast n * B + B := by ring
+    rw [k]
+    have i1 := ih'.left
+    have i2 := ih'.right
+    have n1 := hn.left
+    have n2 := hn.right
+    constructor
+    · linarith
+    · linarith
+
+theorem exists_small {x y z : Real} (hx : 0 < x) (hy : 0 < y) (hz : 0 < z) :
+    ∃ t, 0 < t ∧ t ≤ x ∧ t ≤ y ∧ t ≤ z :=
+  ⟨min x (min y z), lt_min hx (lt_min hy hz), min_le_left _ _,
+    le_trans _ _ _ (min_le_right _ _) (min_le_left _ _),
+    le_trans _ _ _ (min_le_right _ _) (min_le_right _ _)⟩
+
+theorem key_alg (S P1 P2 P3 : Real) : S - (P1 + P2) = (S - (P2 + P3)) - P1 + P3 := by ring
+
+theorem abs_two_sided {x B C : Real} (h1 : -B ≤ x) (h2 : x ≤ C) (hBC : B ≤ C) : abs x ≤ C :=
+  abs_le.mpr ⟨by linarith, h2⟩
+
+/-- The bound on an end piece. -/
+theorem bound_end {I ℓ y η h : Real}
+    (hb : -(ℓ * η) ≤ I - ℓ * y ∧ I - ℓ * y ≤ ℓ * η)
+    (hg : abs (ℓ * y) ≤ ℓ * abs y)
+    (h1 : ℓ * abs y ≤ h * abs y) (h2 : ℓ * η ≤ h * η) :
+    abs I ≤ h * abs y + h * η := by
+  have a1 := le_abs_self (ℓ * y)
+  have a2 := neg_le_abs_self (ℓ * y)
+  have b1 := hb.left
+  have b2 := hb.right
+  exact abs_le.mpr ⟨by linarith, by linarith⟩
+
+theorem final_combine {X Y Z A η ε h F fa fb : Real}
+    (T1 : abs X ≤ A * η)
+    (T2 : abs Y ≤ h * abs fa + h * η)
+    (T3 : abs Z ≤ h * abs fb + h * η)
+    (hAη : A * η + A * η = ε) (hFh : h * F + h * F ≤ ε)
+    (hF : F = abs fa + abs fb + η + η + 1) (hh : 0 ≤ h) :
+    abs (X - Y + Z) ≤ ε := by
+  have t1 := abs_triangle (X + -Y) Z
+  have t2 := abs_triangle X (-Y)
+  have t3 : abs (-Y) = abs Y := abs_neg Y
+  have hF' : h * F = h * abs fa + h * abs fb + h * η + h * η + h := by
+    rw [hF]
+    ring
+  show abs (X + -Y + Z) ≤ ε
+  linarith
+
+/-- **Lattice Riemann sums converge to the integral** (uniformly in the offset). -/
+theorem lattice_riemann (hf : ∀ x, ContinuousAt f x) {a b : Real} (hab : a < b) {ε : Real}
+    (hε : 0 < ε) :
+    ∃ h0, 0 < h0 ∧ ∀ (h c : Real) (k0 m : Nat), 0 < h → h ≤ h0 →
+      a < lat c h k0 0 → lat c h k0 0 ≤ a + h → lat c h k0 m ≤ b → b < lat c h k0 (m + 1) →
+      abs (partialSum (fun i => h * f (lat c h k0 i)) (m + 1) - integral f a b) ≤ ε := by
+  obtain ⟨A, hA⟩ : ∃ A, A = b - a + 1 := ⟨_, rfl⟩
+  have hA0 : 0 < A := by
+    rw [hA]
+    linarith
+  have hAA : 0 < A + A := by linarith
+  obtain ⟨η, hη⟩ : ∃ η, η = ε * inv (A + A) := ⟨_, rfl⟩
+  have hη0 : 0 < η := by
+    rw [hη]
+    exact mul_pos hε (inv_pos hAA)
+  have hAη : A * η + A * η = ε := by
+    rw [hη]
+    have k : A * (ε * inv (A + A)) + A * (ε * inv (A + A)) = ε * ((A + A) * inv (A + A)) := by ring
+    rw [Field.mul_inv_cancel _ (Ne.symm hAA.right)] at k
+    linarith
+  have hu := heine_cantor (show a - 1 ≤ b + 1 by linarith) (continuousOn_of_all hf _ _)
+  unfold UniformContinuousOn at hu
+  obtain ⟨δ, hδ0, hδ⟩ := hu η hη0
+  obtain ⟨F, hF⟩ : ∃ F, F = abs (f a) + abs (f b) + η + η + 1 := ⟨_, rfl⟩
+  have hF0 : 0 < F := by
+    rw [hF]
+    have := abs_nonneg (f a)
+    have := abs_nonneg (f b)
+    linarith
+  have hFF : 0 < F + F := by linarith
+  obtain ⟨h0, h00, h01, h02, h03⟩ := exists_small zero_lt_one (half_pos hδ0)
+    (mul_pos hε (inv_pos hFF))
+  refine ⟨h0, h00, fun h c k0 m hh hh0 ha1 ha2 hb1 hb2 => ?_⟩
+  -- sizes
+  have hδh : h < δ := lt_of_le_of_lt (le_trans _ _ _ hh0 h02) (half_lt_self hδ0)
+  have hFh : h * F + h * F ≤ ε := by
+    have h1 : h * F ≤ ε * Field.inv (F + F) * F :=
+      mul_le_mul_right (le_trans _ _ _ hh0 h03) (le_of_lt hF0)
+    have k : ε * inv (F + F) * F + ε * inv (F + F) * F = ε * ((F + F) * inv (F + F)) := by ring
+    rw [Field.mul_inv_cancel _ (Ne.symm hFF.right)] at k
+    linarith
+  have ls := lat_succ c h k0 m
+  have l0m := lat_mono (c := c) (le_of_lt hh) k0 (Nat.zero_le m)
+  -- every point lies in `[a − 1, b + 1]`
+  have hin : ∀ i, i ≤ m + 1 → a - 1 ≤ lat c h k0 i ∧ lat c h k0 i ≤ b + 1 := by
+    intro i hi
+    have l0 := lat_mono (c := c) (le_of_lt hh) k0 (Nat.zero_le i)
+    have l1 := lat_mono (c := c) (le_of_lt hh) k0 hi
+    constructor
+    · linarith
+    · linarith
+  have close : ∀ y x, a - 1 ≤ y → y ≤ b + 1 → a - 1 ≤ x → x ≤ b + 1 → y ≤ x → x ≤ y + h →
+      abs (f x - f y) < η := by
+    intro y x h1 h2 h3 h4 h5 h6
+    refine hδ x y h3 h4 h1 h2 ?_
+    rw [abs_of_nonneg (sub_nonneg h5)]
+    linarith
+  -- the middle: each piece
+  have hterm : ∀ i, i < m + 1 →
+      -(h * η) ≤ h * f (lat c h k0 i) - integral f (lat c h k0 i) (lat c h k0 (i + 1))
+      ∧ h * f (lat c h k0 i) - integral f (lat c h k0 i) (lat c h k0 (i + 1)) ≤ h * η := by
+    intro i hi
+    have hi1 := hin i (by omega)
+    have hi2 := hin (i + 1) (by omega)
+    rw [lat_succ] at hi2
+    rw [lat_succ]
+    have hn := integral_near_const hf (y := lat c h k0 i) (ℓ := h) (η := η) (le_of_lt hh)
+      (fun x h1 h3 => close _ x hi1.left hi1.right (by linarith) (by linarith) h1 h3)
+    have n1 := hn.left
+    have n2 := hn.right
+    constructor
+    · linarith
+    · linarith
+  have hsum := partialSum_two_sided
+    (t := fun i => h * f (lat c h k0 i) - integral f (lat c h k0 i) (lat c h k0 (i + 1)))
+    (B := h * η) (m + 1) hterm
+  have ps : partialSum (fun i => h * f (lat c h k0 i)
+        - integral f (lat c h k0 i) (lat c h k0 (i + 1))) (m + 1)
+      = partialSum (fun i => h * f (lat c h k0 i)) (m + 1)
+        - partialSum (fun i => integral f (lat c h k0 i) (lat c h k0 (i + 1))) (m + 1) :=
+    partialSum_sub (fun i => h * f (lat c h k0 i))
+      (fun i => integral f (lat c h k0 i) (lat c h k0 (i + 1))) (m + 1)
+  have tel := telescope_integral hf (c := c) (le_of_lt hh) k0 (m + 1)
+  rw [ps, ← tel] at hsum
+  -- `(m+1)h = y_{m+1} − y₀ ≤ A`
+  have hlen : natCast (m + 1) * h = lat c h k0 (m + 1) - lat c h k0 0 := by
+    rw [lat_eq, lat_eq, _root_.Nat.add_zero, natCast_add k0 (m + 1)]
+    ring
+  have hlenA : natCast (m + 1) * h ≤ A := by
+    rw [hlen, hA]
+    linarith
+  have hmη := mul_le_mul_right hlenA (le_of_lt hη0)
+  -- the two ends
+  have hl0b : lat c h k0 0 ≤ b := le_trans _ _ _ l0m hb1
+  have e1 := integral_add_interval (f := f) (le_of_lt ha1) hl0b (continuousOn_of_all hf _ _)
+  have e2 := integral_add_interval (f := f) hl0b (le_of_lt hb2) (continuousOn_of_all hf _ _)
+  have bA := integral_near_const hf (y := a) (ℓ := lat c h k0 0 - a) (η := η) (by linarith)
+    (fun x h1 h3 => close a x (by linarith) (by linarith) (by linarith) (by linarith) h1
+      (by linarith))
+  have bB := integral_near_const hf (y := b) (ℓ := lat c h k0 (m + 1) - b) (η := η)
+    (by linarith)
+    (fun x h1 h3 => close b x (by linarith) (by linarith) (by linarith) (by linarith) h1
+      (by linarith))
+  have ka : a + (lat c h k0 0 - a) = lat c h k0 0 := by ring
+  have kb : b + (lat c h k0 (m + 1) - b) = lat c h k0 (m + 1) := by ring
+  rw [ka] at bA
+  rw [kb] at bB
+  -- `|ℓ f(a)| ≤ h|f(a)|` etc.
+  have la : lat c h k0 0 - a ≤ h := by linarith
+  have lb : lat c h k0 (m + 1) - b ≤ h := by linarith
+  have fa1 := mul_le_mul_right la (abs_nonneg (f a))
+  have fb1 := mul_le_mul_right lb (abs_nonneg (f b))
+  have fa2 := mul_le_mul_right la (le_of_lt hη0)
+  have fb2 := mul_le_mul_right lb (le_of_lt hη0)
+  have ga : abs ((lat c h k0 0 - a) * f a) ≤ (lat c h k0 0 - a) * abs (f a) := by
+    rw [abs_mul, abs_of_nonneg (show 0 ≤ lat c h k0 0 - a by linarith)]
+    exact le_refl _
+  have gb : abs ((lat c h k0 (m + 1) - b) * f b) ≤ (lat c h k0 (m + 1) - b) * abs (f b) := by
+    rw [abs_mul, abs_of_nonneg (show 0 ≤ lat c h k0 (m + 1) - b by linarith)]
+    exact le_refl _
+  have key : partialSum (fun i => h * f (lat c h k0 i)) (m + 1) - integral f a b
+      = (partialSum (fun i => h * f (lat c h k0 i)) (m + 1)
+          - integral f (lat c h k0 0) (lat c h k0 (m + 1)))
+        - integral f a (lat c h k0 0) + integral f b (lat c h k0 (m + 1)) := by
+    rw [e2, e1]
+    exact key_alg _ _ _ _
+  rw [key]
+  have hmη' : natCast (m + 1) * (h * η) ≤ A * η := by
+    have k : natCast (m + 1) * (h * η) = natCast (m + 1) * h * η := by ring
+    rw [k]
+    exact hmη
+  have T1 := abs_two_sided hsum.left (le_trans _ _ _ hsum.right hmη') hmη'
+  have T2 := bound_end bA ga fa1 fa2
+  have T3 := bound_end bB gb fb1 fb2
+  exact final_combine T1 T2 T3 hAη hFh hF (le_of_lt hh)
+
+end Integral
+
+end Leemath

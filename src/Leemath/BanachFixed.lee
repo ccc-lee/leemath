@@ -1,0 +1,176 @@
+/-! # Leemath.BanachFixed
+
+**The contraction mapping theorem in a Banach space.** No axioms at this level beyond those of
+`Leemath.Real` (completeness of `V` is a hypothesis). Ported from lean-minilib's
+`Minilib/BanachFixed.lean`; builds on `NormedSpace` and `Contraction`.
+
+`V` is a Banach space and `T : V → V` satisfies `‖Tu − Tv‖ ≤ k‖u − v‖` with `0 ≤ k < 1`.
+- The iteration `xₙ = Tⁿx₀` has `‖xₙ₊₁ − xₙ‖ ≤ kⁿ d` and `‖xₙ₊ⱼ − xₙ‖ ≤ kⁿ d/(1 − k)`
+  (`d = ‖x₁ − x₀‖`), so it is a Cauchy sequence.
+- **`banach_fixed_point`**: there is a unique fixed point `Tx = x`, and the iteration converges
+  to it.
+
+Lee differences: `iter` and `Complete` are opaque and comes with equation lemmas; the `where` helper
+`mul_le_mul_left'` is `Order`'s `mul_le_mul_left`; `grind` steps are `linarith`. No statement
+changes.
+-/
+import Leemath.NormedSpace
+import Leemath.Contraction
+
+namespace Leemath
+
+namespace Functional
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Leemath.Series Classical
+
+namespace NormedVS
+
+variable {V : Type} [NormedVS V]
+
+/-- The iteration `Tⁿ x₀`. -/
+def iter (T : V → V) (x0 : V) : Nat → V
+  | 0 => x0
+  | n + 1 => T (iter T x0 n)
+
+theorem iter_zero (T : V → V) (x0 : V) : iter T x0 0 = x0 unfolding iter := rfl
+
+theorem iter_succ (T : V → V) (x0 : V) (n : Nat) : iter T x0 (n + 1) = T (iter T x0 n)
+    unfolding iter := rfl
+
+/-- `‖0‖ = 0`. -/
+theorem norm_zero' : norm (zero : V) = 0 := by
+  have h := norm_smul (0 : Real) (zero : V)
+  rw [smul_zero_eq, abs_of_nonneg (le_refl 0), Ring.zero_mul] at h
+  exact h
+
+variable {T : V → V} {k : Real}
+
+/-- Consecutive differences: `‖xₙ₊₁ − xₙ‖ ≤ kⁿ ‖x₁ − x₀‖`. -/
+theorem dist_step (hT : ∀ u v, norm (sub (T u) (T v)) ≤ k * norm (sub u v)) (hk0 : 0 ≤ k)
+    (x0 : V) (n : Nat) :
+    norm (sub (iter T x0 (n + 1)) (iter T x0 n)) ≤ npow k n * norm (sub (iter T x0 1) x0) := by
+  induction n with
+  | zero =>
+    rw [npow_zero_one, Ring.one_mul, iter_zero]
+    exact le_refl _
+  | succ n ih =>
+    have h1 := hT (iter T x0 (n + 1)) (iter T x0 n)
+    rw [← iter_succ T x0 (n + 1), ← iter_succ T x0 n] at h1
+    have h2 := mul_le_mul_left ih k hk0
+    rw [npow_succ]
+    linarith
+
+/-- `‖xₙ₊ⱼ − xₙ‖ ≤ kⁿ (‖x₁ − x₀‖ (1 + k + ⋯ + kʲ⁻¹))`. -/
+theorem dist_far (hT : ∀ u v, norm (sub (T u) (T v)) ≤ k * norm (sub u v)) (hk0 : 0 ≤ k)
+    (hk1 : k < 1) (x0 : V) (n : Nat) (j : Nat) :
+    norm (sub (iter T x0 (n + j)) (iter T x0 n))
+      ≤ npow k n * (norm (sub (iter T x0 1) x0) * partialSum (fun i => npow k i) j) := by
+  induction j with
+  | zero =>
+    show norm (sub (iter T x0 n) (iter T x0 n))
+      ≤ npow k n * (norm (sub (iter T x0 1) x0) * partialSum (fun i => npow k i) 0)
+    rw [sub_self', norm_zero', partialSum_zero_eq, Ring.mul_zero, Ring.mul_zero]
+    exact le_refl 0
+  | succ j ih =>
+    have hs := dist_step hT hk0 x0 (n + j)
+    have t := norm_sub_le (iter T x0 (n + j + 1)) (iter T x0 (n + j)) (iter T x0 n)
+    have e : npow k (n + j) = npow k n * npow k j := Contraction.npow_add k n j
+    rw [e] at hs
+    show norm (sub (iter T x0 (n + j + 1)) (iter T x0 n))
+      ≤ npow k n * (norm (sub (iter T x0 1) x0) * partialSum (fun i => npow k i) (j + 1))
+    rw [partialSum_succ]
+    show norm (sub (iter T x0 (n + j + 1)) (iter T x0 n))
+      ≤ npow k n * (norm (sub (iter T x0 1) x0) * (partialSum (fun i => npow k i) j + npow k j))
+    have r : npow k n * (norm (sub (iter T x0 1) x0) * (partialSum (fun i => npow k i) j + npow k j))
+        = npow k n * (norm (sub (iter T x0 1) x0) * partialSum (fun i => npow k i) j)
+          + npow k n * npow k j * norm (sub (iter T x0 1) x0) := by ring
+    rw [r]
+    linarith
+
+/-- **Banach's fixed point theorem**: a contraction of a complete space has a unique fixed
+    point, and the iteration converges to it. -/
+theorem banach_fixed_point (hC : Complete V)
+    (hT : ∀ u v, norm (sub (T u) (T v)) ≤ k * norm (sub u v))
+    (hk0 : 0 ≤ k) (hk1 : k < 1) (x0 : V) :
+    ∃ x, T x = x ∧ (∀ y, T y = y → y = x) ∧ Tendsto (iter T x0) x := by
+  obtain ⟨D, hD⟩ : ∃ D, D = norm (sub (iter T x0 1) x0) * Field.inv (1 - k) := ⟨_, rfl⟩
+  have hk1' : 0 < 1 - k := sub_pos hk1
+  have hD0 : 0 ≤ D := by
+    rw [hD]
+    exact mul_nonneg (norm_nonneg _) (le_of_lt (inv_pos hk1'))
+  -- `‖x_{n+j} − xₙ‖ ≤ kⁿ D`
+  have hfar : ∀ n j, norm (sub (iter T x0 (n + j)) (iter T x0 n)) ≤ npow k n * D := by
+    intro n j
+    have h1 := dist_far hT hk0 hk1 x0 n j
+    have h2 : partialSum (fun i => npow k i) j ≤ Field.inv (1 - k) :=
+      Contraction.partialSum_geom_le hk0 hk1 j
+    have h3 := mul_le_mul_left h2 (norm (sub (iter T x0 1) x0)) (norm_nonneg _)
+    have h4 := mul_le_mul_left h3 (npow k n) (npow_nonneg hk0 n)
+    rw [hD]
+    linarith
+  have hcauchy : Cauchy (iter T x0) := by
+    unfold Cauchy
+    intro ε hε
+    have hD1 : 0 < D + 1 := by linarith
+    have hz := npow_tendsto_zero hk0 hk1
+    unfold SeqTendsTo at hz
+    obtain ⟨N, hN⟩ := hz (ε * Field.inv (D + 1)) (mul_pos hε (inv_pos hD1))
+    refine ⟨N, fun m n hm hn => ?_⟩
+    have bound : ∀ a j, N ≤ a → norm (sub (iter T x0 (a + j)) (iter T x0 a)) < ε := by
+      intro a j ha
+      have h1 := hfar a j
+      have h2 : abs (npow k a - 0) < ε * Field.inv (D + 1) := hN a ha
+      have h2' := abs_lt_mp h2
+      have h3 := mul_le_mul_right (le_of_lt (lt_of_le_of_lt (le_refl (npow k a))
+        (show npow k a < ε * Field.inv (D + 1) by linarith))) hD0
+      have hi := Field.mul_inv_cancel (D + 1) (Ne.symm hD1.right)
+      have e : ε * Field.inv (D + 1) * D + ε * Field.inv (D + 1) = ε := by
+        have r : ε * Field.inv (D + 1) * D + ε * Field.inv (D + 1)
+            = ε * ((D + 1) * Field.inv (D + 1)) := by ring
+        rw [r, hi, Ring.mul_one]
+      have hp := mul_pos hε (inv_pos hD1)
+      linarith
+    rcases _root_.Nat.le_total n m with h | h
+    · obtain ⟨j, hj⟩ : ∃ j, m = n + j := ⟨m - n, by omega⟩
+      rw [hj]
+      exact bound n j hn
+    · obtain ⟨j, hj⟩ : ∃ j, n = m + j := ⟨n - m, by omega⟩
+      rw [hj, norm_sub_comm]
+      exact bound m j hm
+  have hC' := hC
+  unfold Complete at hC'
+  obtain ⟨L, hL⟩ := hC' _ hcauchy
+  -- `T L = L`
+  have hfix : T L = L := by
+    apply eq_of_norm_sub_zero
+    refine le_antisymm _ _ (Classical.byContradiction fun h => ?_) (norm_nonneg _)
+    have hp : 0 < norm (sub (T L) L) := lt_of_not_ge h
+    have hL' := hL
+    unfold Tendsto at hL'
+    obtain ⟨N, hN⟩ := hL' _ (half_pos hp)
+    have a1 := hN N (_root_.Nat.le_refl N)
+    have a2 := hN (N + 1) (by omega)
+    have t := norm_sub_le (T L) (T (iter T x0 N)) L
+    have l := hT L (iter T x0 N)
+    rw [norm_sub_comm L (iter T x0 N)] at l
+    have hkl := mul_le_mul_right (le_of_lt hk1) (norm_nonneg (sub (iter T x0 N) L))
+    rw [← iter_succ T x0 N] at t l
+    have e := half_add (norm (sub (T L) L))
+    linarith
+  refine ⟨L, hfix, fun y hy => ?_, hL⟩
+  -- uniqueness
+  apply eq_of_norm_sub_zero
+  have h := hT y L
+  rw [hy, hfix] at h
+  have h0 := norm_nonneg (sub y L)
+  refine le_antisymm _ _ (Classical.byContradiction fun hc => ?_) h0
+  have hp : 0 < norm (sub y L) := lt_of_not_ge hc
+  have := mul_lt_mul_right hk1 hp
+  linarith
+
+end NormedVS
+
+end Functional
+
+end Leemath

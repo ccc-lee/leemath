@@ -1,0 +1,394 @@
+/-! # Leemath.VectorCalculus
+
+The **differential part of vector calculus in the plane**. No axioms beyond those of
+`Leemath.Real`. Ported from lean-minilib's `Minilib/VectorCalculus.lean`.
+
+- **Plane curves** `γ : Real → Point`: componentwise derivatives (`HasCurveDeriv`), reusing the
+  one-dimensional `HasDerivAt`; lines, sums, scaling, the product rule for the dot product;
+  **the tangent of a circle is perpendicular to the radius** (`tangent_perp_radius`).
+- **Partial derivatives** of `f : Point → Real`: fixing one coordinate gives a one-dimensional
+  derivative (`HasPartialX`, `HasPartialY`); gradient `HasGrad`, divergence `HasDiv`, and the
+  two-dimensional (scalar) curl `HasCurl`.
+- **The box distance** `boxDist`: `Point` carries a distance (`DistSpace Point Real`), so the
+  generic `ContinuousAt` of `Limits` applies to `Point → Real`.
+- **Schwarz's theorem** (`schwarz`): if the mixed partials exist near a point and are
+  continuous there, then `f_xy = f_yx`; corollary: the curl of a gradient field is zero
+  (`curl_grad`).
+
+Deliberate scope: only the fixed dimension `ℝ²` and only differentiation; total derivatives
+and the multivariable chain rule need another theory of limits on `Point → Real`, and the
+integral theorems (Green, Stokes) need integration.
+
+Lee differences:
+- `HasCurveDeriv`, `HasPartialX`, `HasPartialY`, `HasGrad`, `HasDiv`, `HasCurl`, `boxDist`,
+  `secondDiff` are opaque: proofs `unfold` them, and `partialX_at`/`partialY_at` read a partial
+  derivative at a pair `(x, y)` as a one-dimensional derivative.
+- A function whose values are written with opaque `Geometry` operations (`dot`, `scale`) is
+  first rewritten into coordinates with `funext` and the equation lemmas.
+- No `let` in tactic blocks: `schwarz` names the step `h` with `obtain ⟨h, hh⟩ : ∃ h, h = …`.
+- The original's `grind` steps are `ring` and `linarith`.
+- No statement changes.
+-/
+import Leemath.Geometry
+import Leemath.RealAnalysis
+
+namespace Leemath
+
+namespace Point
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField Leemath.Real Classical
+
+/-! ## Plane curves -/
+
+/-- The curve `γ` has velocity `v` at `t`: both components are differentiable. -/
+def HasCurveDeriv (γ : Real → Point) (t : Real) (v : Point) : Prop :=
+  HasDerivAt (fun s => (γ s).1) t v.1 ∧ HasDerivAt (fun s => (γ s).2) t v.2
+
+theorem HasCurveDeriv.fst {γ : Real → Point} {t : Real} {v : Point} (h : HasCurveDeriv γ t v) :
+    HasDerivAt (fun s => (γ s).1) t v.1 unfolding HasCurveDeriv := h.left
+
+theorem HasCurveDeriv.snd {γ : Real → Point} {t : Real} {v : Point} (h : HasCurveDeriv γ t v) :
+    HasDerivAt (fun s => (γ s).2) t v.2 unfolding HasCurveDeriv := h.right
+
+/-- A constant curve has velocity zero. -/
+theorem curve_const (p : Point) (t : Real) : HasCurveDeriv (fun _ => p) t zero := by
+  unfold HasCurveDeriv
+  rw [zero_fst, zero_snd]
+  exact ⟨deriv_const p.1 t, deriv_const p.2 t⟩
+
+/-- The line `s ↦ p + s·v` has velocity `v`. -/
+theorem curve_line (p v : Point) (t : Real) :
+    HasCurveDeriv (fun s => p + scale s v) t v := by
+  unfold HasCurveDeriv
+  have e1 : (fun s => (p + scale s v).1) = fun s => p.1 + s * v.1 :=
+    funext fun s => by rw [add_fst, scale_fst]
+  have e2 : (fun s => (p + scale s v).2) = fun s => p.2 + s * v.2 :=
+    funext fun s => by rw [add_snd, scale_snd]
+  rw [e1, e2]
+  refine ⟨?_, ?_⟩
+  · exact deriv_eq_of (deriv_add (deriv_const p.1 t) (deriv_mul (deriv_id t) (deriv_const v.1 t)))
+      (by show (0 : Real) + (1 * v.1 + t * 0) = v.1; ring)
+  · exact deriv_eq_of (deriv_add (deriv_const p.2 t) (deriv_mul (deriv_id t) (deriv_const v.2 t)))
+      (by show (0 : Real) + (1 * v.2 + t * 0) = v.2; ring)
+
+/-- Velocity is additive. -/
+theorem curve_add {γ η : Real → Point} {t : Real} {v w : Point}
+    (hγ : HasCurveDeriv γ t v) (hη : HasCurveDeriv η t w) :
+    HasCurveDeriv (fun s => γ s + η s) t (v + w) := by
+  unfold HasCurveDeriv
+  exact ⟨deriv_add hγ.fst hη.fst, deriv_add hγ.snd hη.snd⟩
+
+/-- Velocity commutes with scaling by a constant. -/
+theorem curve_scale (c : Real) {γ : Real → Point} {t : Real} {v : Point}
+    (hγ : HasCurveDeriv γ t v) : HasCurveDeriv (fun s => scale c (γ s)) t (scale c v) := by
+  unfold HasCurveDeriv
+  have e1 : (fun s => (scale c (γ s)).1) = fun s => c * (γ s).1 :=
+    funext fun s => by rw [scale_fst]
+  have e2 : (fun s => (scale c (γ s)).2) = fun s => c * (γ s).2 :=
+    funext fun s => by rw [scale_snd]
+  rw [e1, e2, scale_fst, scale_snd]
+  exact ⟨deriv_const_mul c hγ.fst, deriv_const_mul c hγ.snd⟩
+
+/-- **The product rule for the dot product**: `(γ·η)' = γ'·η + γ·η'`. -/
+theorem curve_dot {γ η : Real → Point} {t : Real} {v w : Point}
+    (hγ : HasCurveDeriv γ t v) (hη : HasCurveDeriv η t w) :
+    HasDerivAt (fun s => dot (γ s) (η s)) t (dot v (η t) + dot (γ t) w) := by
+  have e : (fun s => dot (γ s) (η s)) = fun s => (γ s).1 * (η s).1 + (γ s).2 * (η s).2 :=
+    funext fun s => by rw [dot_eq]
+  rw [e]
+  exact deriv_eq_of (deriv_add (deriv_mul hγ.fst hη.fst) (deriv_mul hγ.snd hη.snd))
+    (by
+      show v.1 * (η t).1 + (γ t).1 * w.1 + (v.2 * (η t).2 + (γ t).2 * w.2)
+        = dot v (η t) + dot (γ t) w
+      rw [dot_eq, dot_eq]
+      ring)
+
+/-- Derivatives are unique. -/
+theorem deriv_unique {f : Real → Real} {a d d' : Real} (h : HasDerivAt f a d)
+    (h' : HasDerivAt f a d') : d = d' := by
+  unfold HasDerivAt at h h'
+  exact lim_unique h h'
+
+/-- **The tangent of a circle is perpendicular to the radius**: if `|γ(s)|²` is constant, then
+    `γ(t) · γ'(t) = 0`. -/
+theorem tangent_perp_radius {γ : Real → Point} {t R : Real} {v : Point}
+    (hR : ∀ s, dot (γ s) (γ s) = R) (hγ : HasCurveDeriv γ t v) : dot (γ t) v = 0 := by
+  have hconst : (fun s => dot (γ s) (γ s)) = fun _ => R := funext hR
+  have h1 := curve_dot hγ hγ
+  rw [hconst] at h1
+  have h2 := deriv_unique (deriv_const R t) h1
+  rw [dot_comm v (γ t)] at h2
+  exact eq_zero_of_add_self h2.symm
+
+/-! ## Partial derivatives, gradient, divergence, curl -/
+
+/-- The partial derivative in `x`: fix `y = p.2`. -/
+def HasPartialX (f : Point → Real) (p : Point) (d : Real) : Prop :=
+  HasDerivAt (fun x => f (x, p.2)) p.1 d
+
+/-- The partial derivative in `y`: fix `x = p.1`. -/
+def HasPartialY (f : Point → Real) (p : Point) (d : Real) : Prop :=
+  HasDerivAt (fun y => f (p.1, y)) p.2 d
+
+theorem partialX_at {f : Point → Real} {x y d : Real} (h : HasPartialX f (x, y) d) :
+    HasDerivAt (fun s => f (s, y)) x d unfolding HasPartialX := h
+
+theorem partialY_at {f : Point → Real} {x y d : Real} (h : HasPartialY f (x, y) d) :
+    HasDerivAt (fun s => f (x, s)) y d unfolding HasPartialY := h
+
+/-- The gradient `∇f(p) = (∂f/∂x, ∂f/∂y)`. -/
+def HasGrad (f : Point → Real) (p : Point) (g : Point) : Prop :=
+  HasPartialX f p g.1 ∧ HasPartialY f p g.2
+
+/-- The divergence `div F = ∂F₁/∂x + ∂F₂/∂y`. -/
+def HasDiv (F : Point → Point) (p : Point) (d : Real) : Prop :=
+  ∃ a b, HasPartialX (fun q => (F q).1) p a ∧ HasPartialY (fun q => (F q).2) p b ∧ d = a + b
+
+/-- The two-dimensional (scalar) curl `curl F = ∂F₂/∂x − ∂F₁/∂y`. -/
+def HasCurl (F : Point → Point) (p : Point) (c : Real) : Prop :=
+  ∃ a b, HasPartialX (fun q => (F q).2) p a ∧ HasPartialY (fun q => (F q).1) p b ∧ c = a - b
+
+/-- The coordinate function `x` has gradient `(1, 0)`. -/
+theorem grad_fst (p : Point) : HasGrad (fun q => q.1) p (1, 0) := by
+  unfold HasGrad HasPartialX HasPartialY
+  exact ⟨deriv_id p.1, deriv_const p.1 p.2⟩
+
+/-- The coordinate function `y` has gradient `(0, 1)`. -/
+theorem grad_snd (p : Point) : HasGrad (fun q => q.2) p (0, 1) := by
+  unfold HasGrad HasPartialX HasPartialY
+  exact ⟨deriv_const p.2 p.1, deriv_id p.2⟩
+
+/-- The gradient is additive. -/
+theorem grad_add {f g : Point → Real} {p a b : Point} (hf : HasGrad f p a) (hg : HasGrad g p b) :
+    HasGrad (fun q => f q + g q) p (a + b) := by
+  unfold HasGrad HasPartialX HasPartialY at hf hg
+  unfold HasGrad HasPartialX HasPartialY
+  exact ⟨deriv_add hf.left hg.left, deriv_add hf.right hg.right⟩
+
+/-- The product rule for gradients: `∇(fg) = g·∇f + f·∇g`. -/
+theorem grad_mul {f g : Point → Real} {p a b : Point} (hf : HasGrad f p a) (hg : HasGrad g p b) :
+    HasGrad (fun q => f q * g q) p (scale (g p) a + scale (f p) b) := by
+  unfold HasGrad HasPartialX HasPartialY at hf hg
+  unfold HasGrad HasPartialX HasPartialY
+  have hp : ((p.1, p.2) : Point) = p := rfl
+  refine ⟨deriv_eq_of (deriv_mul hf.left hg.left) ?_, deriv_eq_of (deriv_mul hf.right hg.right) ?_⟩
+  · show a.1 * g (p.1, p.2) + f (p.1, p.2) * b.1 = (scale (g p) a + scale (f p) b).1
+    rw [add_fst, scale_fst, scale_fst, hp]
+    ring
+  · show a.2 * g (p.1, p.2) + f (p.1, p.2) * b.2 = (scale (g p) a + scale (f p) b).2
+    rw [add_snd, scale_snd, scale_snd, hp]
+    ring
+
+/-- Example: `∇(xy) = (y, x)`. -/
+theorem grad_xy (p : Point) : HasGrad (fun q => q.1 * q.2) p (p.2, p.1) := by
+  have h := grad_mul (grad_fst p) (grad_snd p)
+  unfold HasGrad HasPartialX HasPartialY at h
+  unfold HasGrad HasPartialX HasPartialY
+  refine ⟨deriv_eq_of h.left ?_, deriv_eq_of h.right ?_⟩
+  · show (scale p.2 ((1, 0) : Point) + scale p.1 ((0, 1) : Point)).1 = p.2
+    rw [add_fst, scale_fst, scale_fst]
+    show p.2 * 1 + p.1 * 0 = p.2
+    ring
+  · show (scale p.2 ((1, 0) : Point) + scale p.1 ((0, 1) : Point)).2 = p.1
+    rw [add_snd, scale_snd, scale_snd]
+    show p.2 * 0 + p.1 * 1 = p.1
+    ring
+
+/-- Example: the identity field `F(q) = q` has divergence `2`. -/
+theorem div_id (p : Point) : HasDiv (fun q => q) p (1 + 1) := by
+  unfold HasDiv HasPartialX HasPartialY
+  exact ⟨1, 1, deriv_id p.1, deriv_id p.2, rfl⟩
+
+/-- Example: the rotation field `F(x, y) = (−y, x)` has curl `2`. -/
+theorem curl_rot (p : Point) : HasCurl (fun q => (-q.2, q.1)) p (1 + 1) := by
+  unfold HasCurl HasPartialX HasPartialY
+  exact ⟨1, -1, deriv_id p.1, deriv_neg (deriv_id p.2), by ring⟩
+
+/-! ## Schwarz's theorem (mixed partials commute) -/
+
+/-- The mean value theorem in product form: `g(b) − g(a) = g'(c)·(b − a)`. -/
+theorem mvt_mul {g g' : Real → Real} {a b : Real} (hab : a < b)
+    (hd : ∀ x, a ≤ x → x ≤ b → HasDerivAt g x (g' x)) :
+    ∃ c, a < c ∧ c < b ∧ g b - g a = g' c * (b - a) := by
+  have hcont : ContinuousOn g a b := by
+    unfold ContinuousOn
+    intro x h1 h2
+    exact continuousAt_of_deriv (hd x h1 h2)
+  obtain ⟨c, hac, hcb, hc⟩ := RealAnalysis.MVT hab hcont
+    (fun x h1 h2 => hd x (le_of_lt h1) (le_of_lt h2))
+  refine ⟨c, hac, hcb, ?_⟩
+  rw [hc, div_mul_cancel _ _ (Ne.symm (sub_pos hab).right)]
+
+/-- `c ≤ x ≤ c + h ⇒ |x − c| ≤ h`. -/
+theorem abs_sub_le_of_mem {x c h : Real} (h1 : c ≤ x) (h2 : x ≤ c + h) : abs (x - c) ≤ h := by
+  rw [abs_of_nonneg (sub_nonneg h1)]
+  linarith
+
+/-! ### The box distance: generic limits for `Point → Real` -/
+
+/-- The box distance `max(|Δx|, |Δy|)` (no square root; it defines the same neighbourhoods as
+    the Euclidean `dist`). -/
+noncomputable def boxDist (p q : Point) : Real := max (abs (p.1 - q.1)) (abs (p.2 - q.2))
+
+theorem boxDist_eq (p q : Point) : boxDist p q = max (abs (p.1 - q.1)) (abs (p.2 - q.2))
+  unfolding boxDist := rfl
+
+/-- Both coordinate differences `< δ` ⇒ box distance `< δ`. -/
+theorem boxDist_lt {p q : Point} {δ : Real} (h1 : abs (p.1 - q.1) < δ)
+    (h2 : abs (p.2 - q.2) < δ) : boxDist p q < δ := by
+  rw [boxDist_eq]
+  exact max_lt h1 h2
+
+/-- The plane with the box distance is a `DistSpace`, so the limits and continuity of `Limits`
+    apply directly to `Point → Real`. -/
+noncomputable instance instDistSpaceBox : DistSpace Point Real where
+  dist := boxDist
+
+/-- The second difference `Δ(h) = f(x+h, y+h) − f(x+h, y) − (f(x, y+h) − f(x, y))`. -/
+noncomputable def secondDiff (f : Point → Real) (p : Point) (h : Real) : Real :=
+  f (p.1 + h, p.2 + h) - f (p.1 + h, p.2) - (f (p.1, p.2 + h) - f (p.1, p.2))
+
+theorem secondDiff_eq (f : Point → Real) (p : Point) (h : Real) :
+    secondDiff f p h
+      = f (p.1 + h, p.2 + h) - f (p.1 + h, p.2) - (f (p.1, p.2 + h) - f (p.1, p.2))
+  unfolding secondDiff := rfl
+
+/-- Points of the box `[p.1, p.1 + h] × [p.2, p.2 + h]` are within `r` of `p` (`h < r`). -/
+theorem box_mem {p : Point} {r h x y : Real} (hhr : h < r) (h1 : p.1 ≤ x) (h2 : x ≤ p.1 + h)
+    (h3 : p.2 ≤ y) (h4 : y ≤ p.2 + h) : boxDist (x, y) p < r :=
+  boxDist_lt (lt_of_le_of_lt (abs_sub_le_of_mem h1 h2) hhr)
+    (lt_of_le_of_lt (abs_sub_le_of_mem h3 h4) hhr)
+
+/-- The mean value theorem twice, first in `x`, then in `y`: `Δ(h) = f_xy(ξ, η)·h·h`. -/
+theorem secondDiff_xy {f fx fxy : Point → Real} {p : Point} {r h : Real}
+    (hh : 0 < h) (hhr : h < r)
+    (hfx : ∀ q, boxDist q p < r → HasPartialX f q (fx q))
+    (hfxy : ∀ q, boxDist q p < r → HasPartialY fx q (fxy q)) :
+    ∃ ξ η, p.1 < ξ ∧ ξ < p.1 + h ∧ p.2 < η ∧ η < p.2 + h ∧
+      secondDiff f p h = fxy (ξ, η) * h * h := by
+  have hy0 : p.2 ≤ p.2 := le_refl _
+  have hyh : p.2 ≤ p.2 + h := le_of_lt (lt_add_of_pos hh)
+  -- φ(s) = f(s, y+h) − f(s, y)
+  obtain ⟨ξ, hξ1, hξ2, hφ⟩ := mvt_mul (g := fun s => f (s, p.2 + h) - f (s, p.2))
+    (g' := fun s => fx (s, p.2 + h) - fx (s, p.2)) (lt_add_of_pos hh)
+    (fun x h1 h2 => deriv_sub (partialX_at (hfx (x, p.2 + h) (box_mem hhr h1 h2 hyh (le_refl _))))
+      (partialX_at (hfx (x, p.2) (box_mem hhr h1 h2 hy0 hyh))))
+  -- ψ(t) = f_x(ξ, t)
+  have hξ1' := le_of_lt hξ1
+  have hξ2' := le_of_lt hξ2
+  obtain ⟨η, hη1, hη2, hψ⟩ := mvt_mul (g := fun t => fx (ξ, t)) (g' := fun t => fxy (ξ, t))
+    (lt_add_of_pos hh) (fun y h1 h2 => partialY_at (hfxy (ξ, y) (box_mem hhr hξ1' hξ2' h1 h2)))
+  refine ⟨ξ, η, hξ1, hξ2, hη1, hη2, ?_⟩
+  have e1 : p.1 + h - p.1 = h := by ring
+  have e2 : p.2 + h - p.2 = h := by ring
+  rw [e1] at hφ
+  rw [e2] at hψ
+  have hφ' : f (p.1 + h, p.2 + h) - f (p.1 + h, p.2) - (f (p.1, p.2 + h) - f (p.1, p.2))
+      = (fx (ξ, p.2 + h) - fx (ξ, p.2)) * h := hφ
+  have hψ' : fx (ξ, p.2 + h) - fx (ξ, p.2) = fxy (ξ, η) * h := hψ
+  rw [secondDiff_eq, hφ', hψ']
+
+/-- First in `y`, then in `x`: `Δ(h) = f_yx(ξ, η)·h·h`. -/
+theorem secondDiff_yx {f fy fyx : Point → Real} {p : Point} {r h : Real}
+    (hh : 0 < h) (hhr : h < r)
+    (hfy : ∀ q, boxDist q p < r → HasPartialY f q (fy q))
+    (hfyx : ∀ q, boxDist q p < r → HasPartialX fy q (fyx q)) :
+    ∃ ξ η, p.1 < ξ ∧ ξ < p.1 + h ∧ p.2 < η ∧ η < p.2 + h ∧
+      secondDiff f p h = fyx (ξ, η) * h * h := by
+  have hx0 : p.1 ≤ p.1 := le_refl _
+  have hxh : p.1 ≤ p.1 + h := le_of_lt (lt_add_of_pos hh)
+  -- φ(t) = f(x+h, t) − f(x, t)
+  obtain ⟨η, hη1, hη2, hφ⟩ := mvt_mul (g := fun t => f (p.1 + h, t) - f (p.1, t))
+    (g' := fun t => fy (p.1 + h, t) - fy (p.1, t)) (lt_add_of_pos hh)
+    (fun y h1 h2 => deriv_sub (partialY_at (hfy (p.1 + h, y) (box_mem hhr hxh (le_refl _) h1 h2)))
+      (partialY_at (hfy (p.1, y) (box_mem hhr hx0 hxh h1 h2))))
+  -- ψ(s) = f_y(s, η)
+  have hη1' := le_of_lt hη1
+  have hη2' := le_of_lt hη2
+  obtain ⟨ξ, hξ1, hξ2, hψ⟩ := mvt_mul (g := fun s => fy (s, η)) (g' := fun s => fyx (s, η))
+    (lt_add_of_pos hh) (fun x h1 h2 => partialX_at (hfyx (x, η) (box_mem hhr h1 h2 hη1' hη2')))
+  refine ⟨ξ, η, hξ1, hξ2, hη1, hη2, ?_⟩
+  have e1 : p.1 + h - p.1 = h := by ring
+  have e2 : p.2 + h - p.2 = h := by ring
+  rw [e2] at hφ
+  rw [e1] at hψ
+  have hφ' : f (p.1 + h, p.2 + h) - f (p.1, p.2 + h) - (f (p.1 + h, p.2) - f (p.1, p.2))
+      = (fy (p.1 + h, η) - fy (p.1, η)) * h := hφ
+  have hψ' : fy (p.1 + h, η) - fy (p.1, η) = fyx (ξ, η) * h := hψ
+  rw [hψ'] at hφ'
+  rw [secondDiff_eq]
+  linarith
+
+/-- Arbitrarily close numbers are equal: `∀ ε > 0, |a − b| < ε ⇒ a = b`. -/
+theorem eq_of_abs_sub_lt {a b : Real} (h : ∀ ε, 0 < ε → abs (a - b) < ε) : a = b := by
+  by_cases hab : a = b
+  · exact hab
+  · exfalso
+    have hpos : 0 < abs (a - b) := abs_pos_of_ne (fun e => hab (Ring.sub_eq_zero e))
+    exact lt_irrefl _ (h _ hpos)
+
+/-- **Schwarz's theorem**: if `f_x, f_y, f_xy, f_yx` exist on a box neighbourhood of `p` and
+    `f_xy`, `f_yx` are continuous at `p`, then `f_xy(p) = f_yx(p)`. -/
+theorem schwarz {f fx fy fxy fyx : Point → Real} {p : Point} {r : Real} (hr : 0 < r)
+    (hfx : ∀ q, boxDist q p < r → HasPartialX f q (fx q))
+    (hfy : ∀ q, boxDist q p < r → HasPartialY f q (fy q))
+    (hfxy : ∀ q, boxDist q p < r → HasPartialY fx q (fxy q))
+    (hfyx : ∀ q, boxDist q p < r → HasPartialX fy q (fyx q))
+    (hc1 : ContinuousAt fxy p) (hc2 : ContinuousAt fyx p) : fxy p = fyx p := by
+  unfold ContinuousAt TendsTo at hc1 hc2
+  apply eq_of_abs_sub_lt
+  intro ε hε
+  obtain ⟨δ1, hδ1, h1⟩ := hc1 (half ε) (half_pos hε)
+  obtain ⟨δ2, hδ2, h2⟩ := hc2 (half ε) (half_pos hε)
+  have hm : 0 < min (min δ1 δ2) r := lt_min (lt_min hδ1 hδ2) hr
+  obtain ⟨h, hdef⟩ : ∃ h, h = half (min (min δ1 δ2) r) := ⟨_, rfl⟩
+  have hh : 0 < h := by
+    rw [hdef]
+    exact half_pos hm
+  have hlt : h < min (min δ1 δ2) r := by
+    rw [hdef]
+    exact half_lt_self hm
+  have hhr : h < r := lt_of_lt_of_le hlt (min_le_right _ _)
+  have hh1 : h < δ1 := lt_of_lt_of_le hlt (le_trans _ _ _ (min_le_left _ _) (min_le_left _ _))
+  have hh2 : h < δ2 := lt_of_lt_of_le hlt (le_trans _ _ _ (min_le_left _ _) (min_le_right _ _))
+  obtain ⟨ξ, η, a1, a2, a3, a4, hA⟩ := secondDiff_xy hh hhr hfx hfxy
+  obtain ⟨ξ', η', b1, b2, b3, b4, hB⟩ := secondDiff_yx hh hhr hfy hfyx
+  have hne : h ≠ 0 := Ne.symm hh.right
+  have heq : fxy (ξ, η) = fyx (ξ', η') :=
+    mul_right_cancel hne (mul_right_cancel hne (hA.symm.trans hB))
+  have hd1 : boxDist (ξ, η) p < δ1 :=
+    box_mem hh1 (le_of_lt a1) (le_of_lt a2) (le_of_lt a3) (le_of_lt a4)
+  have hd2 : boxDist (ξ', η') p < δ2 :=
+    box_mem hh2 (le_of_lt b1) (le_of_lt b2) (le_of_lt b3) (le_of_lt b4)
+  have ne1 : ((ξ, η) : Point) ≠ p := fun e => a1.right (congrArg Prod.fst e).symm
+  have ne2 : ((ξ', η') : Point) ≠ p := fun e => b1.right (congrArg Prod.fst e).symm
+  have e1 := h1 (ξ, η) ne1 hd1
+  have e2 := h2 (ξ', η') ne2 hd2
+  have hsplit : fxy p - fyx p = -(fxy (ξ, η) - fxy p) + (fyx (ξ', η') - fyx p) := by
+    rw [heq]
+    ring
+  rw [hsplit]
+  have t1 := abs_triangle (-(fxy (ξ, η) - fxy p)) (fyx (ξ', η') - fyx p)
+  rw [abs_neg] at t1
+  have hs := half_add ε
+  linarith
+
+/-- **The curl of a gradient field is zero**: if `F = ∇f` and the mixed partials satisfy the
+    hypotheses of Schwarz's theorem, then `curl F = 0`. -/
+theorem curl_grad {f fx fy fxy fyx : Point → Real} {p : Point} {r : Real} (hr : 0 < r)
+    (hfx : ∀ q, boxDist q p < r → HasPartialX f q (fx q))
+    (hfy : ∀ q, boxDist q p < r → HasPartialY f q (fy q))
+    (hfxy : ∀ q, boxDist q p < r → HasPartialY fx q (fxy q))
+    (hfyx : ∀ q, boxDist q p < r → HasPartialX fy q (fyx q))
+    (hc1 : ContinuousAt fxy p) (hc2 : ContinuousAt fyx p) :
+    HasCurl (fun q => (fx q, fy q)) p 0 := by
+  have hp : boxDist p p < r := boxDist_lt (abs_sub_self_lt hr) (abs_sub_self_lt hr)
+  have hs := schwarz hr hfx hfy hfxy hfyx hc1 hc2
+  unfold HasCurl
+  refine ⟨fyx p, fxy p, hfyx p hp, hfxy p hp, ?_⟩
+  rw [hs]
+  ring
+
+end Point
+
+end Leemath

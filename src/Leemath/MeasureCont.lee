@@ -1,0 +1,289 @@
+/-! # Leemath.MeasureCont
+
+**Continuity of measures** and **countable subadditivity**. No axioms beyond those of
+`Leemath.Real` (completeness enters through series), `propext` and `Classical.choice`. Ported
+from lean-minilib's `Minilib/MeasureCont.lean`; it builds on `Leemath.Measure`.
+
+- `disjointed A`: `D₀ = A₀`, `Dₙ₊₁ = Aₙ₊₁ \ Aₙ`; for an increasing sequence these are pairwise
+  disjoint with the same union, and `Σ_{k≤n} μ(Dₖ) = μ(Aₙ)`.
+- **`tendsTo_mono`** (continuity from below): `Aₙ` increasing ⇒ `μ(Aₙ) → μ(⋃ Aₙ)`.
+- **`tendsTo_anti`** (continuity from above): `Aₙ` decreasing ⇒ `μ(Aₙ) → μ(⋂ Aₙ)` (through
+  complements).
+- **`iUnion_le`** (countable subadditivity): `Σ μ(Aₙ) = S` ⇒ `μ(⋃ Aₙ) ≤ S`.
+
+Lee differences:
+- `disjointed` and `accum` are opaque and come with equation lemmas (`disjointed_zero`,
+  `disjointed_succ`, `accum_zero`, `accum_succ`); `compl_mono` is a small helper.
+- `tendsTo_anti` works with `ε` directly instead of `seq_add`/`seq_neg` (avoiding β-redexes
+  in the limit's function).
+- As in `Measure`, `m : FiniteMeasure M` is an explicit argument of each theorem.
+- The original's `grind` steps are `ring` and `linarith`. No statement changes.
+-/
+import Leemath.Measure
+
+namespace Leemath
+
+namespace MeasureTheory
+
+open Leemath.Set Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field
+  Leemath.Real Leemath.Series Classical
+
+variable {α : Type}
+
+/-- Cut an increasing sequence into its pairwise disjoint "new parts". -/
+def disjointed (A : Nat → Set α) : Nat → Set α
+  | 0 => A 0
+  | n + 1 => A (n + 1) \ A n
+
+theorem disjointed_zero (A : Nat → Set α) : disjointed A 0 = A 0 unfolding disjointed := rfl
+
+theorem disjointed_succ (A : Nat → Set α) (n : Nat) :
+    disjointed A (n + 1) = A (n + 1) \ A n unfolding disjointed := rfl
+
+theorem mono_of_succ {A : Nat → Set α} (h : ∀ n, A n ⊆ A (n + 1)) {i j : Nat} (hij : i ≤ j) :
+    A i ⊆ A j := by
+  revert hij
+  induction j with
+  | zero =>
+    intro hij
+    have e : i = 0 := by omega
+    rw [e]
+    exact subset_refl _
+  | succ j ih =>
+    intro hij
+    by_cases h' : i ≤ j
+    · exact subset_trans (ih h') (h j)
+    · have e : i = j + 1 := by omega
+      rw [e]
+      exact subset_refl _
+
+theorem disjointed_subset (A : Nat → Set α) (n : Nat) : disjointed A n ⊆ A n := by
+  cases n with
+  | zero =>
+    rw [disjointed_zero]
+    exact subset_refl _
+  | succ n =>
+    rw [disjointed_succ]
+    exact diff_subset _ _
+
+theorem pairwise_disjointed {A : Nat → Set α} (h : ∀ n, A n ⊆ A (n + 1)) :
+    Pairwise (disjointed A) := by
+  have key : ∀ i j, i < j → ∀ a, a ∈ disjointed A i → a ∈ disjointed A j → False := by
+    intro i j hij a hi hj
+    obtain ⟨k, hk⟩ : ∃ k, j = k + 1 := ⟨j - 1, by omega⟩
+    subst hk
+    rw [disjointed_succ] at hj
+    exact (mem_diff.mp hj).right (mono_of_succ h (by omega : i ≤ k) a (disjointed_subset A i a hi))
+  unfold Pairwise
+  intro i j hij a hi hj
+  by_cases h' : i < j
+  · exact key i j h' a hi hj
+  · exact key j i (by omega) a hj hi
+
+theorem iUnion_disjointed {A : Nat → Set α} (_h : ∀ n, A n ⊆ A (n + 1)) :
+    iUnion (disjointed A) = iUnion A := by
+  apply Set.ext
+  intro a
+  rw [mem_iUnion, mem_iUnion]
+  constructor
+  · intro hn
+    obtain ⟨n, hn⟩ := hn
+    exact ⟨n, disjointed_subset A n a hn⟩
+  · intro hn
+    obtain ⟨n, hn⟩ := hn
+    -- take the least `k` with `a ∈ A k`
+    revert hn
+    induction n with
+    | zero =>
+      intro hn
+      refine ⟨0, ?_⟩
+      rw [disjointed_zero]
+      exact hn
+    | succ n ih =>
+      intro hn
+      by_cases h' : a ∈ A n
+      · exact ih h'
+      · refine ⟨n + 1, ?_⟩
+        rw [disjointed_succ]
+        exact mem_diff.mpr ⟨hn, h'⟩
+
+namespace FiniteMeasure
+
+theorem disjointed_meas {M : SigmaAlgebra α} {A : Nat → Set α} (hA : ∀ n, M.meas (A n))
+    (n : Nat) : M.meas (disjointed A n) := by
+  cases n with
+  | zero =>
+    rw [disjointed_zero]
+    exact hA 0
+  | succ n =>
+    rw [disjointed_succ]
+    exact SigmaAlgebra.diff_meas M (hA (n + 1)) (hA n)
+
+theorem partialSum_disjointed {M : SigmaAlgebra α} (m : FiniteMeasure M) {A : Nat → Set α}
+    (hA : ∀ n, M.meas (A n)) (h : ∀ n, A n ⊆ A (n + 1)) :
+    ∀ n, partialSum (fun k => m.μ (disjointed A k)) (n + 1) = m.μ (A n) := by
+  intro n
+  induction n with
+  | zero =>
+    rw [partialSum_succ, partialSum_zero_eq]
+    show (0 : Real) + m.μ (disjointed A 0) = m.μ (A 0)
+    rw [disjointed_zero]
+    ring
+  | succ n ih =>
+    rw [partialSum_succ, ih]
+    show m.μ (A n) + m.μ (disjointed A (n + 1)) = m.μ (A (n + 1))
+    rw [disjointed_succ, m.measure_diff (hA n) (hA (n + 1)) (h n)]
+    ring
+
+/-- **Continuity from below**: for an increasing sequence `μ(Aₙ) → μ(⋃ Aₙ)`. -/
+theorem tendsTo_mono {M : SigmaAlgebra α} (m : FiniteMeasure M) {A : Nat → Set α}
+    (hA : ∀ n, M.meas (A n)) (h : ∀ n, A n ⊆ A (n + 1)) :
+    SeqTendsTo (fun n => m.μ (A n)) (m.μ (iUnion A)) := by
+  have hs := m.countable_add _ (disjointed_meas hA) (pairwise_disjointed h)
+  rw [iUnion_disjointed h] at hs
+  unfold HasSum SeqTendsTo at hs
+  unfold SeqTendsTo
+  intro ε hε
+  obtain ⟨N, hN⟩ := hs ε hε
+  refine ⟨N, fun n hn => ?_⟩
+  have h1 := hN (n + 1) (by omega)
+  rw [m.partialSum_disjointed hA h n] at h1
+  exact h1
+
+theorem compl_iInter (A : Nat → Set α) : compl (iInter A) = iUnion (fun n => compl (A n)) := by
+  apply Set.ext
+  intro a
+  rw [mem_compl, mem_iInter, mem_iUnion]
+  constructor
+  · intro h
+    apply Classical.byContradiction
+    intro h'
+    apply h
+    intro n
+    apply Classical.byContradiction
+    intro hn
+    exact h' ⟨n, mem_compl.mpr hn⟩
+  · intro h h'
+    obtain ⟨n, hn⟩ := h
+    exact (mem_compl.mp hn) (h' n)
+
+theorem compl_mono {s t : Set α} (h : s ⊆ t) : compl t ⊆ compl s :=
+  fun a ha => mem_compl.mpr (fun ha' => mem_compl.mp ha (h a ha'))
+
+theorem measure_compl {M : SigmaAlgebra α} (m : FiniteMeasure M) {s : Set α} (hs : M.meas s) :
+    m.μ (compl s) = m.μ univ - m.μ s := by
+  have e : univ \ s = compl s := by
+    apply Set.ext
+    intro a
+    rw [mem_diff, mem_compl]
+    constructor
+    · intro h
+      exact h.right
+    · intro h
+      exact ⟨mem_univ a, h⟩
+  rw [← e, m.measure_diff hs M.univ_meas (fun a _ => mem_univ a)]
+
+/-- **Continuity from above**: for a decreasing sequence `μ(Aₙ) → μ(⋂ Aₙ)`. -/
+theorem tendsTo_anti {M : SigmaAlgebra α} (m : FiniteMeasure M) {A : Nat → Set α}
+    (hA : ∀ n, M.meas (A n)) (h : ∀ n, A (n + 1) ⊆ A n) :
+    SeqTendsTo (fun n => m.μ (A n)) (m.μ (iInter A)) := by
+  have hc : SeqTendsTo (fun n => m.μ (compl (A n))) (m.μ (iUnion fun n => compl (A n))) :=
+    m.tendsTo_mono (A := fun n => compl (A n)) (fun n => M.compl_meas _ (hA n))
+      (fun n => compl_mono (h n))
+  rw [← compl_iInter, m.measure_compl (SigmaAlgebra.iInter_meas M A hA)] at hc
+  unfold SeqTendsTo at hc
+  unfold SeqTendsTo
+  intro ε hε
+  obtain ⟨N, hN⟩ := hc ε hε
+  refine ⟨N, fun n hn => ?_⟩
+  have h3 : abs (m.μ (compl (A n)) - (m.μ univ - m.μ (iInter A))) < ε := hN n hn
+  rw [m.measure_compl (hA n)] at h3
+  have e : m.μ univ - m.μ (A n) - (m.μ univ - m.μ (iInter A))
+      = -(m.μ (A n) - m.μ (iInter A)) := by ring
+  rw [e, abs_neg] at h3
+  exact h3
+
+/-- The union of the first `n + 1` sets. -/
+def accum (A : Nat → Set α) : Nat → Set α
+  | 0 => A 0
+  | n + 1 => accum A n ∪ A (n + 1)
+
+theorem accum_zero (A : Nat → Set α) : accum A 0 = A 0 unfolding accum := rfl
+
+theorem accum_succ (A : Nat → Set α) (n : Nat) :
+    accum A (n + 1) = accum A n ∪ A (n + 1) unfolding accum := rfl
+
+/-- **Countable subadditivity**: `Σ μ(Aₙ) = S` ⇒ `μ(⋃ Aₙ) ≤ S`. -/
+theorem iUnion_le {M : SigmaAlgebra α} (m : FiniteMeasure M) {A : Nat → Set α}
+    (hA : ∀ n, M.meas (A n)) {S : Real}
+    (hS : HasSum (fun n => m.μ (A n)) S) : m.μ (iUnion A) ≤ S := by
+  have hB : ∀ n, M.meas (accum A n) := by
+    intro n
+    induction n with
+    | zero =>
+      rw [accum_zero]
+      exact hA 0
+    | succ n ih =>
+      rw [accum_succ]
+      exact SigmaAlgebra.union_meas M ih (hA (n + 1))
+  have hmono : ∀ n, accum A n ⊆ accum A (n + 1) := by
+    intro n
+    rw [accum_succ]
+    exact subset_union_left _ _
+  have hU : iUnion (accum A) = iUnion A := by
+    apply Set.ext
+    intro a
+    rw [mem_iUnion, mem_iUnion]
+    constructor
+    · intro hn
+      obtain ⟨n, hn⟩ := hn
+      revert hn
+      induction n with
+      | zero =>
+        intro hn
+        rw [accum_zero] at hn
+        exact ⟨0, hn⟩
+      | succ n ih =>
+        intro hn
+        rw [accum_succ, mem_union] at hn
+        cases hn with
+        | inl h => exact ih h
+        | inr h => exact ⟨n + 1, h⟩
+    · intro hn
+      obtain ⟨n, hn⟩ := hn
+      cases n with
+      | zero =>
+        refine ⟨0, ?_⟩
+        rw [accum_zero]
+        exact hn
+      | succ n =>
+        refine ⟨n + 1, ?_⟩
+        rw [accum_succ, mem_union]
+        exact Or.inr hn
+  have h0 : ∀ n, 0 ≤ m.μ (A n) := fun n => m.nonneg _ (hA n)
+  unfold HasSum at hS
+  have hle : ∀ n, m.μ (accum A n) ≤ S := by
+    intro n
+    have hb : m.μ (accum A n) ≤ partialSum (fun k => m.μ (A k)) (n + 1) := by
+      induction n with
+      | zero =>
+        rw [accum_zero, partialSum_succ, partialSum_zero_eq]
+        show m.μ (A 0) ≤ 0 + m.μ (A 0)
+        linarith
+      | succ n ih =>
+        have hu := m.union_le (hB n) (hA (n + 1))
+        rw [accum_succ, partialSum_succ]
+        show m.μ (accum A n ∪ A (n + 1))
+          ≤ partialSum (fun k => m.μ (A k)) (n + 1) + m.μ (A (n + 1))
+        linarith
+    exact le_trans _ _ _ hb
+      (le_lim_of_mono (partialSum_mono (u := fun k => m.μ (A k)) h0) hS (n + 1))
+  have hlim := lim_le_of_le hle (m.tendsTo_mono hB hmono)
+  rw [hU] at hlim
+  exact hlim
+
+end FiniteMeasure
+
+end MeasureTheory
+
+end Leemath

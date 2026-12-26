@@ -1,0 +1,374 @@
+/-! # Leemath.Trig
+
+**The trigonometric functions `sin` and `cos`.** No axioms beyond those of `Leemath.Real` (sums
+of series are picked with `Classical.choose`). Ported from lean-minilib's `Minilib/Trig.lean`.
+
+- **Exponential-type series with bounded coefficients** `Σ aₙ xⁿ/n!` (`|aₙ| ≤ 1`): absolutely
+  convergent (`summable_coef`) and differentiable term by term (`deriv_psum`). The proof is the
+  one of `Exp`: Taylor's estimate of order two for the partial sums, then a limit.
+- The coefficients are defined by the recursion `cs (n + 1) = ((cs n).2, −(cs n).1)`, so that
+  "shifting by one" holds by definition: `sin x = Σ (cs n).1 xⁿ/n!`, `cos x = Σ (cs n).2 xⁿ/n!`.
+- **`sin' = cos`**, **`cos' = −sin`**, `sin 0 = 0`, `cos 0 = 1`.
+- **`sin² + cos² = 1`** (zero derivative); the **addition formulas** (energy method: `F² + G²`
+  has zero derivative and vanishes at `0`).
+
+Lee differences:
+- `psum`, `cs`, `sin`, `cos` are opaque: they come with equation lemmas (`psum_eq_of_hasSum`,
+  `cs_zero`, `cs_succ_fst`, `cs_succ_snd`, `sin_eq`, `cos_eq`).
+- No `let` in tactic blocks: the energy argument of the addition formulas is the separate lemma
+  `energy` over function variables `F`, `G`; the sequences of `deriv_psum` are written out.
+- `grind` steps are `ring`/`linarith`. No statement changes.
+-/
+import Leemath.Exp
+
+namespace Leemath
+
+namespace Trig
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Leemath.Series Leemath.Exp Classical
+
+/-! ## Sums of series -/
+
+/-- The sum of a series (the limit when it converges, else `0`). -/
+noncomputable def psum (u : Nat → Real) : Real :=
+  if h : ∃ S, HasSum u S then Classical.choose h else 0
+
+theorem hasSum_psum {u : Nat → Real} (h : ∃ S, HasSum u S) : HasSum u (psum u) := by
+  unfold psum
+  rw [dif_pos h]
+  exact Classical.choose_spec h
+
+/-- A series with sum `S` has `psum` equal to `S`. -/
+theorem psum_eq_of_hasSum {u : Nat → Real} {S : Real} (h : HasSum u S) : psum u = S :=
+  hasSum_unique (hasSum_psum ⟨S, h⟩) h
+
+/-- `|aₙ| ≤ 1` ⇒ `Σ aₙ xⁿ/n!` converges (dominated by `Σ |x|ⁿ/n! = exp |x|`, absolutely). -/
+theorem summable_coef {a : Nat → Real} (ha : ∀ n, abs (a n) ≤ 1) (x : Real) :
+    ∃ S, HasSum (fun n => a n * expTerm x n) S := by
+  have hle : ∀ n, abs (a n * expTerm x n) ≤ expTerm (abs x) n := by
+    intro n
+    rw [abs_mul, abs_expTerm]
+    have := mul_le_mul_right (ha n) (expTerm_nonneg (abs_nonneg x) n)
+    linarith
+  obtain ⟨T, hT, _⟩ := hasSum_of_le (u := fun n => abs (a n * expTerm x n))
+    (fun n => abs_nonneg _) hle (hasSum_exp (abs x))
+  exact hasSum_of_abs (u := fun n => a n * expTerm x n) hT
+
+/-- The bound on partial sums with coefficients: `|aₙ| ≤ 1`, `|c| ≤ B` ⇒
+    `|Σ_{k<n} aₖ cᵏ/k!| ≤ exp B`. -/
+theorem abs_partialSum_coef_le {a : Nat → Real} (ha : ∀ n, abs (a n) ≤ 1) {c B : Real}
+    (hB : abs c ≤ B) (n : Nat) : abs (partialSum (fun k => a k * expTerm c k) n) ≤ exp B := by
+  have hB' : abs (abs c) ≤ B := by
+    rw [abs_of_nonneg (abs_nonneg c)]
+    exact hB
+  have h1 := abs_partialSum_le (fun k => a k * expTerm c k) n
+  have h2 : partialSum (fun k => abs (a k * expTerm c k)) n ≤ partialSum (expTerm (abs c)) n :=
+    partialSum_le (u := fun k => abs (a k * expTerm c k)) (v := expTerm (abs c)) (fun k => by
+      show abs (a k * expTerm c k) ≤ expTerm (abs c) k
+      rw [abs_mul, abs_expTerm]
+      have := mul_le_mul_right (ha k) (expTerm_nonneg (abs_nonneg c) k)
+      linarith) n
+  have h3 := le_abs_self (partialSum (expTerm (abs c)) n)
+  have h4 := abs_partialSum_expTerm_le hB' n
+  linarith
+
+/-- The derivative of the partial sums: `(Σ_{k<n+1} aₖ xᵏ/k!)' = Σ_{k<n} aₖ₊₁ xᵏ/k!`. -/
+theorem deriv_partialSum_coef (a : Nat → Real) (n : Nat) (c : Real) :
+    HasDerivAt (fun t => partialSum (fun k => a k * expTerm t k) (n + 1)) c
+      (partialSum (fun k => a (k + 1) * expTerm c k) n) := by
+  induction n with
+  | zero =>
+    have e : (fun t => partialSum (fun k => a k * expTerm t k) (0 + 1)) = (fun _ => a 0) := by
+      apply funext
+      intro t
+      rw [partialSum_succ, partialSum_zero_eq, expTerm_zero]
+      ring
+    rw [e, partialSum_zero_eq]
+    exact deriv_const (a 0) c
+  | succ n ih =>
+    have e : (fun t => partialSum (fun k => a k * expTerm t k) (n + 1 + 1))
+        = (fun t => partialSum (fun k => a k * expTerm t k) (n + 1) + a (n + 1) * expTerm t (n + 1)) :=
+      funext (fun t => partialSum_succ (fun k => a k * expTerm t k) (n + 1))
+    rw [e]
+    have e2 : partialSum (fun k => a (k + 1) * expTerm c k) (n + 1)
+        = partialSum (fun k => a (k + 1) * expTerm c k) n + a (n + 1) * expTerm c n :=
+      partialSum_succ (fun k => a (k + 1) * expTerm c k) n
+    rw [e2]
+    exact deriv_add ih (deriv_const_mul (a (n + 1)) (deriv_expTerm n c))
+
+/-! ## Term-by-term differentiation -/
+
+/-- Taylor's estimate with coefficients (`|h| ≤ 1`). -/
+theorem taylor_partialSum_coef {a : Nat → Real} (ha : ∀ n, abs (a n) ≤ 1)
+    (x h : Real) (hh : abs h ≤ 1) (N : Nat) :
+    abs (2 * (partialSum (fun k => a k * expTerm (x + h) k) (N + 2)
+      - partialSum (fun k => a k * expTerm x k) (N + 2)
+      - partialSum (fun k => a (k + 1) * expTerm x k) (N + 1) * h))
+      ≤ exp (abs x + 1) * (h * h) := by
+  have hQ : ∀ t, 0 ≤ t → t ≤ 1 →
+      HasDerivAt (fun t => partialSum (fun k => a k * expTerm (x + t * h) k) (N + 2)) t
+      ((fun t => partialSum (fun k => a (k + 1) * expTerm (x + t * h) k) (N + 1) * h) t) :=
+    fun t _ _ => deriv_comp (g := fun y => partialSum (fun k => a k * expTerm y k) (N + 2))
+      (deriv_line x h t) (deriv_partialSum_coef a (N + 1) _)
+  have hQ2 : ∀ t, 0 ≤ t → t ≤ 1 →
+      HasDerivAt (fun t => partialSum (fun k => a (k + 1) * expTerm (x + t * h) k) (N + 1) * h) t
+      ((fun t => partialSum (fun k => a (k + 1 + 1) * expTerm (x + t * h) k) N * h * h) t) := by
+    intro t _ _
+    have h1 := deriv_comp (g := fun y => partialSum (fun k => a (k + 1) * expTerm y k) (N + 1))
+      (deriv_line x h t) (deriv_partialSum_coef (fun k => a (k + 1)) N _)
+    refine deriv_eq_of (deriv_mul h1 (deriv_const h t)) ?_
+    show partialSum (fun k => a (k + 1 + 1) * expTerm (x + t * h) k) N * h * h
+        + partialSum (fun k => a (k + 1) * expTerm (x + t * h) k) (N + 1) * 0
+      = partialSum (fun k => a (k + 1 + 1) * expTerm (x + t * h) k) N * h * h
+    ring
+  obtain ⟨ξ, hξ0, hξ1, hT⟩ := taylor2 zero_lt_one hQ hQ2
+  have hT' : 2 * (partialSum (fun k => a k * expTerm (x + 1 * h) k) (N + 2)
+      - partialSum (fun k => a k * expTerm (x + 0 * h) k) (N + 2)
+      - partialSum (fun k => a (k + 1) * expTerm (x + 0 * h) k) (N + 1) * h * (1 - 0))
+      = partialSum (fun k => a (k + 1 + 1) * expTerm (x + ξ * h) k) N * h * h
+        * ((1 - 0) * (1 - 0)) := hT
+  rw [one_mul, zero_mul, add_zero] at hT'
+  have e : 2 * (partialSum (fun k => a k * expTerm (x + h) k) (N + 2)
+      - partialSum (fun k => a k * expTerm x k) (N + 2)
+      - partialSum (fun k => a (k + 1) * expTerm x k) (N + 1) * h)
+      = partialSum (fun k => a (k + 1 + 1) * expTerm (x + ξ * h) k) N * (h * h) := by
+    linarith
+  rw [e, abs_mul, abs_of_nonneg (sq_nonneg h)]
+  refine mul_le_mul_right (abs_partialSum_coef_le (a := fun k => a (k + 1 + 1))
+    (fun n => ha (n + 1 + 1)) ?_ N) (sq_nonneg h)
+  refine le_trans _ _ _ (abs_triangle _ _) (add_le_add (le_refl _) ?_)
+  rw [abs_mul, abs_of_nonneg (le_of_lt hξ0)]
+  have := mul_le_mul_right (le_of_lt hξ1) (abs_nonneg h)
+  linarith
+
+/-- **Term-by-term differentiation**: `|aₙ| ≤ 1` ⇒ `(Σ aₙ xⁿ/n!)' = Σ aₙ₊₁ xⁿ/n!`. -/
+theorem deriv_psum {a : Nat → Real} (ha : ∀ n, abs (a n) ≤ 1) (x : Real) :
+    HasDerivAt (fun x => psum (fun n => a n * expTerm x n)) x
+      (psum (fun n => a (n + 1) * expTerm x n)) := by
+  refine deriv_of_quadratic_bound (le_of_lt (exp_pos (abs x + 1))) (fun h hh => ?_)
+  show abs (psum (fun n => a n * expTerm (x + h) n) - psum (fun n => a n * expTerm x n)
+      - psum (fun n => a (n + 1) * expTerm x n) * h) ≤ exp (abs x + 1) * (h * h)
+  have hf1 := hasSum_psum (summable_coef ha (x + h))
+  have hf2 := hasSum_psum (summable_coef ha x)
+  have hL := hasSum_psum (summable_coef (a := fun n => a (n + 1)) (fun n => ha (n + 1)) x)
+  unfold HasSum at hf1 hf2 hL
+  have hA : SeqTendsTo (fun N => partialSum (fun k => a k * expTerm (x + h) k) (N + 2))
+      (psum (fun n => a n * expTerm (x + h) n)) := seq_shift (seq_shift hf1)
+  have hB : SeqTendsTo (fun N => partialSum (fun k => a k * expTerm x k) (N + 2))
+      (psum (fun n => a n * expTerm x n)) := seq_shift (seq_shift hf2)
+  have hC : SeqTendsTo (fun N => partialSum (fun k => a (k + 1) * expTerm x k) (N + 1))
+      (psum (fun n => a (n + 1) * expTerm x n)) := seq_shift hL
+  have hv : SeqTendsTo (fun N => 2 * (partialSum (fun k => a k * expTerm (x + h) k) (N + 2)
+      + -partialSum (fun k => a k * expTerm x k) (N + 2)
+      + -(h * partialSum (fun k => a (k + 1) * expTerm x k) (N + 1))))
+      (2 * (psum (fun n => a n * expTerm (x + h) n) + -psum (fun n => a n * expTerm x n)
+      + -(h * psum (fun n => a (n + 1) * expTerm x n)))) :=
+    seq_const_mul 2 (seq_add (seq_add hA (seq_neg hB)) (seq_neg (seq_const_mul h hC)))
+  have hle := lim_le_of_le (T := exp (abs x + 1) * (h * h)) (fun N => by
+    have t1 := taylor_partialSum_coef ha x h hh N
+    have t2 := le_abs_self (2 * (partialSum (fun k => a k * expTerm (x + h) k) (N + 2)
+      - partialSum (fun k => a k * expTerm x k) (N + 2)
+      - partialSum (fun k => a (k + 1) * expTerm x k) (N + 1) * h))
+    show 2 * (partialSum (fun k => a k * expTerm (x + h) k) (N + 2)
+      + -partialSum (fun k => a k * expTerm x k) (N + 2)
+      + -(h * partialSum (fun k => a (k + 1) * expTerm x k) (N + 1))) ≤ exp (abs x + 1) * (h * h)
+    linarith) hv
+  have hge := lim_le_of_le (T := exp (abs x + 1) * (h * h)) (fun N => by
+    have t1 := taylor_partialSum_coef ha x h hh N
+    have t2 := neg_le_abs_self (2 * (partialSum (fun k => a k * expTerm (x + h) k) (N + 2)
+      - partialSum (fun k => a k * expTerm x k) (N + 2)
+      - partialSum (fun k => a (k + 1) * expTerm x k) (N + 1) * h))
+    show -(2 * (partialSum (fun k => a k * expTerm (x + h) k) (N + 2)
+      + -partialSum (fun k => a k * expTerm x k) (N + 2)
+      + -(h * partialSum (fun k => a (k + 1) * expTerm x k) (N + 1)))) ≤ exp (abs x + 1) * (h * h)
+    linarith) (seq_neg hv)
+  have hK : 0 ≤ exp (abs x + 1) * (h * h) :=
+    mul_nonneg (le_of_lt (exp_pos _)) (sq_nonneg h)
+  cases le_total 0 (psum (fun n => a n * expTerm (x + h) n) - psum (fun n => a n * expTerm x n)
+      - psum (fun n => a (n + 1) * expTerm x n) * h) with
+  | inl hR =>
+    rw [abs_of_nonneg hR]
+    linarith
+  | inr hR =>
+    rw [abs_of_nonpos hR]
+    linarith
+
+/-- The value at `0`: `Σ aₙ 0ⁿ/n! = a₀`. -/
+theorem psum_zero (a : Nat → Real) : psum (fun n => a n * expTerm 0 n) = a 0 := by
+  have hps : ∀ n, partialSum (fun k => a k * expTerm 0 k) (n + 1) = a 0 := by
+    intro n
+    induction n with
+    | zero =>
+      rw [partialSum_succ, partialSum_zero_eq, expTerm_zero]
+      ring
+    | succ n ih =>
+      rw [partialSum_succ, ih, expTerm_succ]
+      ring
+  apply psum_eq_of_hasSum
+  unfold HasSum SeqTendsTo
+  intro ε hε
+  refine ⟨1, fun n hn => ?_⟩
+  have e : n = (n - 1) + 1 := by omega
+  rw [e, hps (n - 1)]
+  exact abs_sub_self_lt hε
+
+/-- Partial sums of `−uₙ`. -/
+theorem partialSum_neg (u : Nat → Real) (N : Nat) :
+    partialSum (fun n => -u n) N = -partialSum u N := by
+  induction N with
+  | zero =>
+    rw [partialSum_zero_eq, partialSum_zero_eq]
+    ring
+  | succ N ih =>
+    rw [partialSum_succ, partialSum_succ, ih]
+    ring
+
+/-- The sum is linear in negation: `Σ (−uₙ) = −Σ uₙ` (when `Σ uₙ` converges). -/
+theorem psum_neg {u : Nat → Real} (h : ∃ S, HasSum u S) : psum (fun n => -u n) = -psum u := by
+  apply psum_eq_of_hasSum
+  have h2 := hasSum_psum h
+  unfold HasSum at h2
+  unfold HasSum
+  have e : partialSum (fun n => -u n) = fun N => -partialSum u N :=
+    funext (fun N => partialSum_neg u N)
+  rw [e]
+  exact seq_neg h2
+
+/-! ## `sin` and `cos` -/
+
+/-- The coefficients `(sin, cos)`: `(0, 1), (1, 0), (0, −1), (−1, 0), …`. -/
+noncomputable def cs : Nat → Real × Real
+  | 0 => (0, 1)
+  | n + 1 => ((cs n).2, -(cs n).1)
+
+theorem cs_zero_fst : (cs 0).1 = 0 unfolding cs := rfl
+
+theorem cs_zero_snd : (cs 0).2 = 1 unfolding cs := rfl
+
+theorem cs_succ_fst (n : Nat) : (cs (n + 1)).1 = (cs n).2 unfolding cs := rfl
+
+theorem cs_succ_snd (n : Nat) : (cs (n + 1)).2 = -(cs n).1 unfolding cs := rfl
+
+theorem cs_bound (n : Nat) : abs (cs n).1 ≤ 1 ∧ abs (cs n).2 ≤ 1 := by
+  induction n with
+  | zero =>
+    rw [cs_zero_fst, cs_zero_snd, abs_zero, abs_of_nonneg zero_le_one]
+    exact ⟨zero_le_one, le_refl 1⟩
+  | succ n ih =>
+    rw [cs_succ_fst, cs_succ_snd, abs_neg]
+    exact ⟨ih.2, ih.1⟩
+
+/-- **Sine** `sin x = x − x³/3! + x⁵/5! − ⋯`. -/
+noncomputable def sin (x : Real) : Real := psum (fun n => (cs n).1 * expTerm x n)
+
+/-- **Cosine** `cos x = 1 − x²/2! + x⁴/4! − ⋯`. -/
+noncomputable def cos (x : Real) : Real := psum (fun n => (cs n).2 * expTerm x n)
+
+theorem sin_eq (x : Real) : sin x = psum (fun n => (cs n).1 * expTerm x n) unfolding sin := rfl
+
+theorem cos_eq (x : Real) : cos x = psum (fun n => (cs n).2 * expTerm x n) unfolding cos := rfl
+
+theorem sin_zero : sin 0 = 0 := by
+  have h : psum (fun n => (cs n).1 * expTerm 0 n) = (cs 0).1 := psum_zero (fun n => (cs n).1)
+  rw [sin_eq, h, cs_zero_fst]
+
+theorem cos_zero : cos 0 = 1 := by
+  have h : psum (fun n => (cs n).2 * expTerm 0 n) = (cs 0).2 := psum_zero (fun n => (cs n).2)
+  rw [cos_eq, h, cs_zero_snd]
+
+/-- **`sin' = cos`**. -/
+theorem deriv_sin (x : Real) : HasDerivAt sin x (cos x) := by
+  have h : HasDerivAt (fun x => psum (fun n => (cs n).1 * expTerm x n)) x
+      (psum (fun n => (cs (n + 1)).1 * expTerm x n)) :=
+    deriv_psum (a := fun n => (cs n).1) (fun n => (cs_bound n).1) x
+  have e : (fun x => psum (fun n => (cs n).1 * expTerm x n)) = sin :=
+    funext (fun x => (sin_eq x).symm)
+  have ef : (fun n => (cs (n + 1)).1 * expTerm x n) = (fun n => (cs n).2 * expTerm x n) :=
+    funext (fun n => by rw [cs_succ_fst])
+  rw [e, ef, ← cos_eq] at h
+  exact h
+
+/-- **`cos' = −sin`**. -/
+theorem deriv_cos (x : Real) : HasDerivAt cos x (-sin x) := by
+  have h : HasDerivAt (fun x => psum (fun n => (cs n).2 * expTerm x n)) x
+      (psum (fun n => (cs (n + 1)).2 * expTerm x n)) :=
+    deriv_psum (a := fun n => (cs n).2) (fun n => (cs_bound n).2) x
+  have e : (fun x => psum (fun n => (cs n).2 * expTerm x n)) = cos :=
+    funext (fun x => (cos_eq x).symm)
+  have ef : (fun n => (cs (n + 1)).2 * expTerm x n) = (fun n => -((cs n).1 * expTerm x n)) :=
+    funext (fun n => by
+      rw [cs_succ_snd]
+      ring)
+  have hs : ∃ S, HasSum (fun n => (cs n).1 * expTerm x n) S :=
+    summable_coef (a := fun n => (cs n).1) (fun n => (cs_bound n).1) x
+  have hn : psum (fun n => -((cs n).1 * expTerm x n)) = -psum (fun n => (cs n).1 * expTerm x n) :=
+    psum_neg hs
+  rw [e, ef, hn, ← sin_eq] at h
+  exact h
+
+/-- **`sin² x + cos² x = 1`**: the derivative is `2 sin cos − 2 cos sin = 0`, and the value at
+    `0` is `1`. -/
+theorem sin_sq_add_cos_sq (x : Real) : sin x * sin x + cos x * cos x = 1 := by
+  have hd : ∀ t, HasDerivAt (fun t => sin t * sin t + cos t * cos t) t 0 := fun t =>
+    deriv_eq_of (deriv_add (deriv_mul (deriv_sin t) (deriv_sin t))
+      (deriv_mul (deriv_cos t) (deriv_cos t))) (by ring)
+  have h : sin x * sin x + cos x * cos x = sin 0 * sin 0 + cos 0 * cos 0 := eq_of_deriv_zero hd x
+  rw [h, sin_zero, cos_zero]
+  ring
+
+/-- A sum of two squares is zero ⇒ both are zero. -/
+theorem eq_zero_of_sq_add_sq {a b : Real} (h : a * a + b * b = 0) : a = 0 ∧ b = 0 := by
+  have ha := sq_nonneg a
+  have hb := sq_nonneg b
+  have ha0 : a * a = 0 := le_antisymm _ _ (by linarith) ha
+  have hb0 : b * b = 0 := le_antisymm _ _ (by linarith) hb
+  exact ⟨(Field.mul_eq_zero _ _ ha0).elim id id, (Field.mul_eq_zero _ _ hb0).elim id id⟩
+
+/-- The energy method: `F' = G`, `G' = −F`, `F(0) = G(0) = 0` ⇒ `F = G = 0`
+    (`F² + G²` has zero derivative). -/
+theorem energy {F G : Real → Real} (hF : ∀ t, HasDerivAt F t (G t))
+    (hG : ∀ t, HasDerivAt G t (-F t)) (hF0 : F 0 = 0) (hG0 : G 0 = 0) (x : Real) :
+    F x = 0 ∧ G x = 0 := by
+  have hE : ∀ t, HasDerivAt (fun t => F t * F t + G t * G t) t 0 := fun t =>
+    deriv_eq_of (deriv_add (deriv_mul (hF t) (hF t)) (deriv_mul (hG t) (hG t))) (by ring)
+  have h : F x * F x + G x * G x = F 0 * F 0 + G 0 * G 0 := eq_of_deriv_zero hE x
+  rw [hF0, hG0] at h
+  have h2 : F x * F x + G x * G x = 0 := by
+    rw [h]
+    ring
+  exact eq_zero_of_sq_add_sq h2
+
+/-- **The addition formulas**: `sin(x + y) = sin x cos y + cos x sin y` and
+    `cos(x + y) = cos x cos y − sin x sin y`. With `F`, `G` the two differences, `F' = G` and
+    `G' = −F`; `F² + G²` has zero derivative and vanishes at `0`. -/
+theorem sin_add_cos_add (x y : Real) :
+    sin (x + y) = sin x * cos y + cos x * sin y ∧
+    cos (x + y) = cos x * cos y - sin x * sin y := by
+  have hin : ∀ t, HasDerivAt (fun t => t + y) t 1 := fun t =>
+    deriv_eq_of (deriv_add (deriv_id t) (deriv_const y t)) (Ring.add_zero 1)
+  have hF : ∀ t, HasDerivAt (fun t => sin (t + y) - (sin t * cos y + cos t * sin y)) t
+      (cos (t + y) - (cos t * cos y - sin t * sin y)) := fun t =>
+    deriv_eq_of (deriv_sub (deriv_comp (g := sin) (hin t) (deriv_sin (t + y)))
+      (deriv_add (deriv_mul (deriv_sin t) (deriv_const (cos y) t))
+        (deriv_mul (deriv_cos t) (deriv_const (sin y) t)))) (by ring)
+  have hG : ∀ t, HasDerivAt (fun t => cos (t + y) - (cos t * cos y - sin t * sin y)) t
+      (-(sin (t + y) - (sin t * cos y + cos t * sin y))) := fun t =>
+    deriv_eq_of (deriv_sub (deriv_comp (g := cos) (hin t) (deriv_cos (t + y)))
+      (deriv_sub (deriv_mul (deriv_cos t) (deriv_const (cos y) t))
+        (deriv_mul (deriv_sin t) (deriv_const (sin y) t)))) (by ring)
+  have hF0 : sin (0 + y) - (sin 0 * cos y + cos 0 * sin y) = 0 := by
+    rw [zero_add, sin_zero, cos_zero]
+    ring
+  have hG0 : cos (0 + y) - (cos 0 * cos y - sin 0 * sin y) = 0 := by
+    rw [zero_add, sin_zero, cos_zero]
+    ring
+  have h := energy (F := fun t => sin (t + y) - (sin t * cos y + cos t * sin y))
+    (G := fun t => cos (t + y) - (cos t * cos y - sin t * sin y)) hF hG hF0 hG0 x
+  have h1 : sin (x + y) - (sin x * cos y + cos x * sin y) = 0 := h.1
+  have h2 : cos (x + y) - (cos x * cos y - sin x * sin y) = 0 := h.2
+  exact ⟨sub_eq_zero h1, sub_eq_zero h2⟩
+
+end Trig
+
+end Leemath

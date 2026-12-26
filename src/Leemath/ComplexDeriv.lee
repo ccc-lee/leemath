@@ -1,0 +1,223 @@
+/-! # Leemath.ComplexDeriv
+
+**Complex differentiability and the Cauchy–Riemann equations** (a first step into complex
+analysis). No axioms beyond those of `Leemath.Real` (completeness enters through square roots).
+Ported from lean-minilib's `Minilib/ComplexDeriv.lean`; it builds on `Leemath.Complex`.
+
+- `HasCDerivAt f z f'`: `|f(w) − f(z) − f'(w − z)| ≤ ε|w − z|` for `|w − z| < δ`, a definition
+  without division.
+- Examples: constants, `z`, and **`z²` (derivative `2z`)**.
+- **The Cauchy–Riemann equations**: if `f = u + iv` is complex differentiable at `z` with
+  `f'(z) = a + ib`, then `uₓ = a = v_y` and `u_y = −b = −vₓ` (real derivatives along the real
+  and the imaginary axis).
+- `RealAnalysis.hasDerivAt_of_bound`: the real derivative characterised by
+  `|g(x + t) − g(x) − ct| ≤ ε|t|`.
+
+Lee differences:
+- `HasCDerivAt` is opaque: proofs `unfold` it.
+- The real absolute value is written `LinearOrderedField.abs`, the modulus `Complex.abs`.
+- The original's `grind` steps are `ring` and `linarith`; the componentwise identities use the
+  `Complex` component lemmas (`sub_re`, `mul_im`, …) instead of `show`.
+- No statement changes.
+-/
+import Leemath.Complex
+
+namespace Leemath
+
+namespace RealAnalysis
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real Classical
+
+/-- The real derivative characterised by `|g(x+t) − g(x) − ct| ≤ ε|t|`. -/
+theorem hasDerivAt_of_bound {g : Real → Real} {x c : Real}
+    (h : ∀ ε, 0 < ε → ∃ δ, 0 < δ ∧ ∀ t, LinearOrderedField.abs t < δ →
+      LinearOrderedField.abs (g (x + t) - g x - c * t) ≤ ε * LinearOrderedField.abs t) :
+    HasDerivAt g x c := by
+  unfold HasDerivAt TendsTo
+  intro ε hε
+  obtain ⟨δ, hδ, hb⟩ := h (half ε) (half_pos hε)
+  refine ⟨δ, hδ, ?_⟩
+  intro y hy hd
+  rw [dist_eq_abs] at hd
+  have hne : y - x ≠ 0 := fun e => hy (Ring.sub_eq_zero e)
+  have hb' := hb (y - x) hd
+  have exy : x + (y - x) = y := by ring
+  rw [exy] at hb'
+  have hmi := Field.mul_inv_cancel _ hne
+  have e : (g y - g x) / (y - x) - c = (g y - g x - c * (y - x)) * inv (y - x) := by
+    rw [Field.div_eq_mul_inv]
+    have k : (g y - g x) * inv (y - x) - c - (g y - g x - c * (y - x)) * inv (y - x)
+        = c * ((y - x) * inv (y - x) - 1) := by ring
+    rw [hmi] at k
+    linarith
+  rw [e, abs_mul, abs_inv hne]
+  have hpos : 0 < abs (y - x) := abs_pos_of_ne hne
+  have hq : 0 < Field.inv (abs (y - x)) := inv_pos hpos
+  have hmi2 := Field.mul_inv_cancel _ (Ne.symm hpos.right)
+  have h1 : abs (g y - g x - c * (y - x)) * Field.inv (abs (y - x))
+      ≤ half ε * abs (y - x) * Field.inv (abs (y - x)) :=
+    mul_le_mul_right hb' (le_of_lt hq)
+  have k1 : half ε * abs (y - x) * Field.inv (abs (y - x))
+      = half ε * (abs (y - x) * Field.inv (abs (y - x))) := by ring
+  rw [hmi2] at k1
+  have h3 := half_lt_self hε
+  show abs (g y - g x - c * (y - x)) * Field.inv (abs (y - x)) < ε
+  linarith
+
+end RealAnalysis
+
+namespace Complex
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Classical
+
+theorem mk_re (a b : Real) : (Complex.mk a b).re = a := rfl
+theorem mk_im (a b : Real) : (Complex.mk a b).im = b := rfl
+
+/-- `|im z| ≤ |z|`. -/
+theorem abs_im_le_abs (z : Complex) : LinearOrderedField.abs z.im ≤ Complex.abs z := by
+  have h := abs_re_le (Complex.mk z.im z.re)
+  have e : Complex.abs (Complex.mk z.im z.re) = Complex.abs z := by
+    rw [abs_eq, abs_eq, normSq_eq, normSq_eq]
+    have r : z.im * z.im + z.re * z.re = z.re * z.re + z.im * z.im := by ring
+    show Real.sqrt (z.im * z.im + z.re * z.re) = Real.sqrt (z.re * z.re + z.im * z.im)
+    rw [r]
+  rw [e] at h
+  exact h
+
+/-- **Complex differentiability**. -/
+def HasCDerivAt (f : Complex → Complex) (z f' : Complex) : Prop :=
+  ∀ ε, 0 < ε → ∃ δ, 0 < δ ∧ ∀ w, Complex.abs (w - z) < δ →
+    Complex.abs (f w - f z - f' * (w - z)) ≤ ε * Complex.abs (w - z)
+
+theorem hasCDerivAt_const (c z : Complex) : HasCDerivAt (fun _ => c) z 0 := by
+  unfold HasCDerivAt
+  intro ε hε
+  refine ⟨1, zero_lt_one, ?_⟩
+  intro w _
+  show Complex.abs (c - c - 0 * (w - z)) ≤ ε * Complex.abs (w - z)
+  have r : c - c - 0 * (w - z) = 0 := by ring
+  rw [r, abs_zero]
+  exact mul_nonneg (le_of_lt hε) (abs_nonneg _)
+
+theorem hasCDerivAt_id (z : Complex) : HasCDerivAt (fun w => w) z 1 := by
+  unfold HasCDerivAt
+  intro ε hε
+  refine ⟨1, zero_lt_one, ?_⟩
+  intro w _
+  show Complex.abs (w - z - 1 * (w - z)) ≤ ε * Complex.abs (w - z)
+  have r : w - z - 1 * (w - z) = 0 := by ring
+  rw [r, abs_zero]
+  exact mul_nonneg (le_of_lt hε) (abs_nonneg _)
+
+/-- **`(z²)' = 2z`**. -/
+theorem hasCDerivAt_sq (z : Complex) : HasCDerivAt (fun w => w * w) z (z + z) := by
+  unfold HasCDerivAt
+  intro ε hε
+  refine ⟨ε, hε, ?_⟩
+  intro w hw
+  show Complex.abs (w * w - z * z - (z + z) * (w - z)) ≤ ε * Complex.abs (w - z)
+  have r : w * w - z * z - (z + z) * (w - z) = (w - z) * (w - z) := by ring
+  rw [r, abs_mul]
+  exact mul_le_mul_right (le_of_lt hw) (abs_nonneg _)
+
+/-- The bounds along the real axis. -/
+theorem cr_real_axis {f : Complex → Complex} {z f' : Complex} (hf : HasCDerivAt f z f') :
+    ∀ ε, 0 < ε → ∃ δ, 0 < δ ∧ ∀ t, LinearOrderedField.abs t < δ →
+      LinearOrderedField.abs ((f ⟨z.re + t, z.im⟩).re - (f ⟨z.re, z.im⟩).re - f'.re * t)
+        ≤ ε * LinearOrderedField.abs t ∧
+      LinearOrderedField.abs ((f ⟨z.re + t, z.im⟩).im - (f ⟨z.re, z.im⟩).im - f'.im * t)
+        ≤ ε * LinearOrderedField.abs t := by
+  intro ε hε
+  unfold HasCDerivAt at hf
+  obtain ⟨δ, hδ, hb⟩ := hf ε hε
+  refine ⟨δ, hδ, ?_⟩
+  intro t ht
+  have hz : Complex.mk z.re z.im = z := rfl
+  have hw : Complex.mk (z.re + t) z.im - z = ofReal t := by
+    apply ext
+    · rw [sub_re, mk_re, ofReal_re]
+      ring
+    · rw [sub_im, mk_im, ofReal_im]
+      ring
+  have hb' := hb (Complex.mk (z.re + t) z.im) (by rw [hw, abs_ofReal]; exact ht)
+  rw [hw, abs_ofReal] at hb'
+  have h1 := abs_re_le (f (Complex.mk (z.re + t) z.im) - f z - f' * ofReal t)
+  have h2 := abs_im_le_abs (f (Complex.mk (z.re + t) z.im) - f z - f' * ofReal t)
+  have er : (f (Complex.mk (z.re + t) z.im) - f z - f' * ofReal t).re
+      = (f (Complex.mk (z.re + t) z.im)).re - (f z).re - f'.re * t := by
+    rw [sub_re, sub_re, mul_re, ofReal_re, ofReal_im]
+    ring
+  have ei : (f (Complex.mk (z.re + t) z.im) - f z - f' * ofReal t).im
+      = (f (Complex.mk (z.re + t) z.im)).im - (f z).im - f'.im * t := by
+    rw [sub_im, sub_im, mul_im, ofReal_re, ofReal_im]
+    ring
+  rw [er] at h1
+  rw [ei] at h2
+  rw [hz]
+  exact ⟨le_trans _ _ _ h1 hb', le_trans _ _ _ h2 hb'⟩
+
+/-- The bounds along the imaginary axis. -/
+theorem cr_imag_axis {f : Complex → Complex} {z f' : Complex} (hf : HasCDerivAt f z f') :
+    ∀ ε, 0 < ε → ∃ δ, 0 < δ ∧ ∀ t, LinearOrderedField.abs t < δ →
+      LinearOrderedField.abs ((f ⟨z.re, z.im + t⟩).re - (f ⟨z.re, z.im⟩).re - (-f'.im) * t)
+        ≤ ε * LinearOrderedField.abs t ∧
+      LinearOrderedField.abs ((f ⟨z.re, z.im + t⟩).im - (f ⟨z.re, z.im⟩).im - f'.re * t)
+        ≤ ε * LinearOrderedField.abs t := by
+  intro ε hε
+  unfold HasCDerivAt at hf
+  obtain ⟨δ, hδ, hb⟩ := hf ε hε
+  refine ⟨δ, hδ, ?_⟩
+  intro t ht
+  have hz : Complex.mk z.re z.im = z := rfl
+  have hw : Complex.mk z.re (z.im + t) - z = ofReal t * I := by
+    apply ext
+    · rw [sub_re, mk_re, mul_re, ofReal_re, ofReal_im, I_re, I_im]
+      ring
+    · rw [sub_im, mk_im, mul_im, ofReal_re, ofReal_im, I_re, I_im]
+      ring
+  have hab : Complex.abs (ofReal t * I) = LinearOrderedField.abs t := by
+    rw [abs_mul, abs_ofReal, abs_I, Ring.mul_one]
+  have hb' := hb (Complex.mk z.re (z.im + t)) (by rw [hw, hab]; exact ht)
+  rw [hw, hab] at hb'
+  have h1 := abs_re_le (f (Complex.mk z.re (z.im + t)) - f z - f' * (ofReal t * I))
+  have h2 := abs_im_le_abs (f (Complex.mk z.re (z.im + t)) - f z - f' * (ofReal t * I))
+  have er : (f (Complex.mk z.re (z.im + t)) - f z - f' * (ofReal t * I)).re
+      = (f (Complex.mk z.re (z.im + t))).re - (f z).re - (-f'.im) * t := by
+    rw [sub_re, sub_re, mul_re, mul_re, mul_im, ofReal_re, ofReal_im, I_re, I_im]
+    ring
+  have ei : (f (Complex.mk z.re (z.im + t)) - f z - f' * (ofReal t * I)).im
+      = (f (Complex.mk z.re (z.im + t))).im - (f z).im - f'.re * t := by
+    rw [sub_im, sub_im, mul_im, mul_re, mul_im, ofReal_re, ofReal_im, I_re, I_im]
+    ring
+  rw [er] at h1
+  rw [ei] at h2
+  rw [hz]
+  exact ⟨le_trans _ _ _ h1 hb', le_trans _ _ _ h2 hb'⟩
+
+/-- **The Cauchy–Riemann equations**. -/
+theorem cauchy_riemann {f : Complex → Complex} {z f' : Complex} (hf : HasCDerivAt f z f') :
+    HasDerivAt (fun s => (f ⟨s, z.im⟩).re) z.re f'.re ∧
+    HasDerivAt (fun s => (f ⟨s, z.im⟩).im) z.re f'.im ∧
+    HasDerivAt (fun s => (f ⟨z.re, s⟩).re) z.im (-f'.im) ∧
+    HasDerivAt (fun s => (f ⟨z.re, s⟩).im) z.im f'.re := by
+  have hx := cr_real_axis hf
+  have hy := cr_imag_axis hf
+  refine ⟨hasDerivAt_of_bound ?_, hasDerivAt_of_bound ?_, hasDerivAt_of_bound ?_,
+    hasDerivAt_of_bound ?_⟩
+  · intro ε hε
+    obtain ⟨δ, hδ, hb⟩ := hx ε hε
+    exact ⟨δ, hδ, fun t ht => (hb t ht).left⟩
+  · intro ε hε
+    obtain ⟨δ, hδ, hb⟩ := hx ε hε
+    exact ⟨δ, hδ, fun t ht => (hb t ht).right⟩
+  · intro ε hε
+    obtain ⟨δ, hδ, hb⟩ := hy ε hε
+    exact ⟨δ, hδ, fun t ht => (hb t ht).left⟩
+  · intro ε hε
+    obtain ⟨δ, hδ, hb⟩ := hy ε hε
+    exact ⟨δ, hδ, fun t ht => (hb t ht).right⟩
+
+end Complex
+
+end Leemath

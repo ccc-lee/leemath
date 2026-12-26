@@ -1,0 +1,254 @@
+/-! # Leemath.FTC
+
+**The fundamental theorem of calculus.** No axioms beyond those of `Leemath.Real`. Ported from
+lean-minilib's `Minilib/FTC.lean`.
+
+- **Second part** (`ftc2`): `F' = f` on `(a, b)`, `F` continuous on `[a, b]`, `f` continuous on
+  `[a, b]` ⇒ `∫ₐᵇ f = F(b) − F(a)`. On each small interval the MVT gives
+  `F(xᵢ₊₁) − F(xᵢ) = f(ξᵢ)Δxᵢ`, which differs from the left-endpoint Riemann sum by `ε(b − a)`
+  in total.
+- **First part** (`ftc1`): `f` continuous on `[a, b]`, `a < x < b` ⇒ `(∫ₐˣ f)' = f(x)`.
+  By additivity over intervals `∫ₐʸ f − ∫ₐˣ f = ∫ₓʸ f`, squeezed by `f(x) ± ε`.
+- **Integration by parts** (`integral_by_parts`): the second part for `u·v`, then linearity.
+
+Lee differences:
+- **Statement change**: `rsum_mvt` takes `Sorted (a :: ps)` (`Leemath.Integral`'s increasing
+  lists) instead of `List.Pairwise (· ≤ ·) (a :: ps)`, as everywhere in `Leemath.Integral`.
+- `abs_sub_comm'` is `Limits`' `abs_sub_comm`, kept under the original name.
+- `ContinuousOn`, `ContinuousAt`, `HasDerivAt`, `UniformContinuousOn` are unfolded explicitly;
+  `grind` steps are `ring`/`linarith`.
+-/
+import Leemath.Integral
+
+namespace Leemath
+
+namespace FTC
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Leemath.Integral Classical
+
+/-! ## The second part -/
+
+/-- The MVT summed along a partition: `|F(end) − F(start) − S(f)| ≤ ε·(end − start)`.
+    (Statement change: `Sorted` for `List.Pairwise (· ≤ ·)`.) -/
+theorem rsum_mvt {F f : Real → Real} {lo hi ε δ : Real}
+    (hF : ContinuousOn F lo hi) (hd : ∀ t, lo < t → t < hi → HasDerivAt F t (f t))
+    (hu : ∀ p q, lo ≤ p → p ≤ hi → lo ≤ q → q ≤ hi → abs (p - q) < δ → abs (f p - f q) ≤ ε) :
+    ∀ (a : Real) (ps : List Real), Sorted (a :: ps) → Fine δ a ps →
+    (∀ p, p ∈ a :: ps → lo ≤ p ∧ p ≤ hi) →
+    abs (F (lastPt a ps) - F a - rsum f a ps) ≤ ε * (lastPt a ps - a) := by
+  intro a ps
+  revert a
+  induction ps with
+  | nil =>
+    intro a _ _ _
+    rw [lastPt_nil, rsum_nil]
+    have e1 : F a - F a - 0 = 0 := by ring
+    have e2 : ε * (a - a) = 0 := by ring
+    rw [e1, e2, abs_zero]
+    exact le_refl 0
+  | cons y t ih =>
+    intro a h hfine hbd
+    have h' := sorted_cons.mp h
+    have hay : a ≤ y := h'.left y (List.mem_cons_self y t)
+    have hf' := fine_cons.mp hfine
+    have hbd' : ∀ p, p ∈ y :: t → lo ≤ p ∧ p ≤ hi := fun p hp => hbd p (List.mem_cons_of_mem a hp)
+    have ih' := ih y h'.right hf'.right hbd'
+    have ha := hbd a (List.mem_cons_self a (y :: t))
+    have hy := hbd y (List.mem_cons_of_mem a (List.mem_cons_self y t))
+    -- the first step: `|F y − F a − f(a)(y − a)| ≤ ε(y − a)`
+    have hstep : abs (F y - F a - f a * (y - a)) ≤ ε * (y - a) := by
+      by_cases e : a = y
+      · rw [← e]
+        have e1 : F a - F a - f a * (a - a) = 0 := by ring
+        have e2 : ε * (a - a) = 0 := by ring
+        rw [e1, e2, abs_zero]
+        exact le_refl 0
+      · have hlt : a < y := ⟨hay, e⟩
+        obtain ⟨c, hac, hcy, hc⟩ := MVT (f := F) (f' := f) hlt (continuousOn_sub hF ha.left hy.right)
+          (fun t h1 h2 => hd t (lt_of_le_of_lt ha.left h1) (lt_of_lt_of_le h2 hy.right))
+        have hya : y - a ≠ 0 := Ne.symm (sub_pos hlt).right
+        have e1 : F y - F a = f c * (y - a) := by
+          rw [hc, div_eq_mul_inv]
+          have k : (F y - F a) * inv (y - a) * (y - a) = (F y - F a) * (inv (y - a) * (y - a)) := by
+            ring
+          rw [Field.inv_mul_cancel _ hya] at k
+          linarith
+        have e2 : F y - F a - f a * (y - a) = (f c - f a) * (y - a) := by
+          rw [e1]
+          ring
+        rw [e2, abs_mul, abs_of_nonneg (sub_nonneg hay)]
+        refine mul_le_mul_right (hu c a (le_trans _ _ _ ha.left (le_of_lt hac))
+          (le_trans _ _ _ (le_of_lt hcy) hy.right) ha.left ha.right ?_) (sub_nonneg hay)
+        rw [abs_of_nonneg (sub_nonneg (le_of_lt hac))]
+        have := hf'.left
+        linarith
+    rw [lastPt_cons, rsum_cons]
+    have e : F (lastPt y t) - F a - (f a * (y - a) + rsum f y t)
+        = (F y - F a - f a * (y - a)) + (F (lastPt y t) - F y - rsum f y t) := by
+      ring
+    have e2 : ε * (lastPt y t - a) = ε * (y - a) + ε * (lastPt y t - y) := by
+      ring
+    rw [e, e2]
+    exact le_trans _ _ _ (abs_triangle _ _) (add_le_add hstep ih')
+
+/-- **The fundamental theorem of calculus (second part)**: `∫ₐᵇ f = F(b) − F(a)`. -/
+theorem ftc2 {F f : Real → Real} {a b : Real} (hab : a ≤ b) (hF : ContinuousOn F a b)
+    (hd : ∀ t, a < t → t < b → HasDerivAt F t (f t)) (hf : ContinuousOn f a b) :
+    integral f a b = F b - F a := by
+  have key := eq_zero_of_abs_le (x := F b - F a - integral f a b) (sub_nonneg hab) (fun ε hε => by
+    have hu0 := heine_cantor hab hf
+    unfold UniformContinuousOn at hu0
+    obtain ⟨δ, hδ, hu⟩ := hu0 ε hε
+    obtain ⟨N, hN⟩ := step_small a b hδ
+    have hlim : SeqTendsTo (fun n => (F b - F a) + -R f a b (n + N))
+        ((F b - F a) + -integral f a b) :=
+      seq_add (seq_const (F b - F a)) (seq_neg (seq_shift' N (R_tendsTo hab hf)))
+    refine abs_le_of_tendsTo hlim (fun n => ?_)
+    have h := rsum_mvt hF hd (fun p q h1 h2 h3 h4 h5 => le_of_lt (hu p q h1 h2 h3 h4 h5)) a
+      (unif a b (n + N)) (unif_sorted' hab _)
+      (by
+        rw [unif_eq]
+        exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN _ (by omega))) a _)
+      (unif_bounds hab _)
+    rw [unif_last] at h
+    rw [R_eq]
+    exact h)
+  exact (Ring.sub_eq_zero key).symm
+
+/-! ## The first part -/
+
+theorem abs_sub_comm' (a b : Real) : abs (a - b) = abs (b - a) := abs_sub_comm a b
+
+/-- Linear error ⇒ differentiable: `|F(y) − F(x) − L(y − x)| ≤ ε|y − x|` (`y` close enough) ⇒
+    `F'(x) = L`. -/
+theorem deriv_of_little_o {F : Real → Real} {x L : Real}
+    (h : ∀ ε, 0 < ε → ∃ δ, 0 < δ ∧ ∀ y, y ≠ x → abs (y - x) < δ →
+      abs (F y - F x - L * (y - x)) ≤ ε * abs (y - x)) :
+    HasDerivAt F x L := by
+  unfold HasDerivAt TendsTo
+  intro ε hε
+  obtain ⟨δ, hδ, hb⟩ := h (half ε) (half_pos hε)
+  refine ⟨δ, hδ, fun y hy hd => ?_⟩
+  rw [dist_eq_abs] at hd
+  have hne : y - x ≠ 0 := fun h => hy (Ring.sub_eq_zero h)
+  have hpos : 0 < abs (y - x) := abs_pos_of_ne hne
+  have e : (F y - F x) / (y - x) - L = (F y - F x - L * (y - x)) * inv (y - x) := by
+    rw [div_eq_mul_inv]
+    have k : (F y - F x - L * (y - x)) * inv (y - x)
+        = (F y - F x) * inv (y - x) - L * ((y - x) * inv (y - x)) := by ring
+    rw [Field.mul_inv_cancel _ hne] at k
+    linarith
+  show abs ((F y - F x) / (y - x) - L) < ε
+  rw [e, abs_mul, abs_inv hne]
+  have h1 : abs (F y - F x - L * (y - x)) * Field.inv (abs (y - x))
+      ≤ half ε * abs (y - x) * Field.inv (abs (y - x)) :=
+    mul_le_mul_right (hb y hy hd) (le_of_lt (inv_pos hpos))
+  have k : half ε * abs (y - x) * Field.inv (abs (y - x))
+      = half ε * (abs (y - x) * Field.inv (abs (y - x))) := by ring
+  rw [Field.mul_inv_cancel _ (Ne.symm hpos.right)] at k
+  have h2 := half_lt_self hε
+  show abs (F y - F x - L * (y - x)) * Field.inv (abs (y - x)) < ε
+  linarith
+
+/-- `|f − c| ≤ ε` on `[x, y]` ⇒ `|∫ₓʸ f − c(y − x)| ≤ ε(y − x)`. -/
+theorem integral_near {f : Real → Real} {x y c ε : Real} (hxy : x ≤ y) (hf : ContinuousOn f x y)
+    (hb : ∀ t, x ≤ t → t ≤ y → abs (f t - c) ≤ ε) :
+    abs (integral f x y - c * (y - x)) ≤ ε * (y - x) := by
+  obtain ⟨h1, h2⟩ := integral_bounds (m := c - ε) (M := c + ε) hxy hf
+    (fun t h1 h2 => by
+      have := abs_le.mp (hb t h1 h2)
+      linarith)
+    (fun t h1 h2 => by
+      have := abs_le.mp (hb t h1 h2)
+      linarith)
+  have k1 : (c - ε) * (y - x) = c * (y - x) - ε * (y - x) := by ring
+  have k2 : (c + ε) * (y - x) = c * (y - x) + ε * (y - x) := by ring
+  exact abs_le.mpr ⟨by linarith, by linarith⟩
+
+/-- **The fundamental theorem of calculus (first part)**: `f` continuous on `[a, b]`,
+    `a < x < b` ⇒ `(∫ₐˣ f)' = f(x)`. -/
+theorem ftc1 {f : Real → Real} {a b x : Real} (hf : ContinuousOn f a b) (hax : a < x) (hxb : x < b) :
+    HasDerivAt (fun t => integral f a t) x (f x) := by
+  refine deriv_of_little_o (fun ε hε => ?_)
+  have hc0 := hf
+  unfold ContinuousOn at hc0
+  have hc1 := hc0 x (le_of_lt hax) (le_of_lt hxb)
+  unfold ContinuousAt TendsTo at hc1
+  obtain ⟨δ₁, hδ₁, hc⟩ := hc1 ε hε
+  have hm := lt_min (sub_pos hax) (sub_pos hxb)
+  refine ⟨min δ₁ (min (x - a) (b - x)), lt_min hδ₁ hm, ?_⟩
+  intro y _ hd
+  have m1 := min_le_left δ₁ (min (x - a) (b - x))
+  have m2 := min_le_right δ₁ (min (x - a) (b - x))
+  have m3 := min_le_left (x - a) (b - x)
+  have m4 := min_le_right (x - a) (b - x)
+  have hd₁ : abs (y - x) < δ₁ := by linarith
+  have hlo := neg_le_abs_self (y - x)
+  have hhi := le_abs_self (y - x)
+  have hay : a < y := by linarith
+  have hyb : y < b := by linarith
+  -- `|f t − f x| ≤ ε` near `x`
+  have hnear : ∀ t, abs (t - x) < δ₁ → abs (f t - f x) ≤ ε := by
+    intro t ht
+    by_cases e : t = x
+    · rw [e, sub_self, abs_zero]
+      exact le_of_lt hε
+    · exact le_of_lt (hc t e ht)
+  have hsub : ∀ u v, a ≤ u → v ≤ b → ContinuousOn f u v := fun u v hu hv =>
+    continuousOn_sub hf hu hv
+  show abs (integral f a y - integral f a x - f x * (y - x)) ≤ ε * abs (y - x)
+  cases le_total x y with
+  | inl hxy =>
+    rw [integral_add_interval (le_of_lt hax) hxy (hsub a y (le_refl a) (le_of_lt hyb))]
+    have e : integral f a x + integral f x y - integral f a x - f x * (y - x)
+        = integral f x y - f x * (y - x) := by ring
+    rw [e, abs_of_nonneg (sub_nonneg hxy)]
+    refine integral_near hxy (hsub x y (le_of_lt hax) (le_of_lt hyb)) (fun t h1 h2 => hnear t ?_)
+    rw [abs_of_nonneg (sub_nonneg h1)]
+    linarith
+  | inr hyx =>
+    rw [integral_add_interval (le_of_lt hay) hyx (hsub a x (le_refl a) (le_of_lt hxb))]
+    have e : integral f a y - (integral f a y + integral f y x) - f x * (y - x)
+        = -(integral f y x - f x * (x - y)) := by ring
+    rw [e, abs_neg, abs_sub_comm y x, abs_of_nonneg (sub_nonneg hyx)]
+    refine integral_near hyx (hsub y x (le_of_lt hay) (le_of_lt hxb)) (fun t h1 h2 => hnear t ?_)
+    rw [abs_sub_comm t x, abs_of_nonneg (sub_nonneg h2)]
+    linarith
+
+/-! ## Integration by parts -/
+
+/-- **Integration by parts**: `∫ₐᵇ u·v' = u(b)v(b) − u(a)v(a) − ∫ₐᵇ u'·v`. -/
+theorem integral_by_parts {u v u' v' : Real → Real} {a b : Real} (hab : a ≤ b)
+    (hu : ∀ t, HasDerivAt u t (u' t)) (hv : ∀ t, HasDerivAt v t (v' t))
+    (hu' : ContinuousOn u' a b) (hv' : ContinuousOn v' a b) :
+    integral (fun x => u x * v' x) a b = u b * v b - u a * v a - integral (fun x => u' x * v x) a b := by
+  unfold ContinuousOn at hu' hv'
+  have c1 : ContinuousOn (fun x => u' x * v x) a b := by
+    unfold ContinuousOn
+    intro t h1 h2
+    exact continuousAt_mul (hu' t h1 h2) (continuousAt_of_deriv (hv t))
+  have c2 : ContinuousOn (fun x => u x * v' x) a b := by
+    unfold ContinuousOn
+    intro t h1 h2
+    exact continuousAt_mul (continuousAt_of_deriv (hu t)) (hv' t h1 h2)
+  have cF : ContinuousOn (fun x => u x * v x) a b := by
+    unfold ContinuousOn
+    intro t _ _
+    exact continuousAt_of_deriv (deriv_mul (hu t) (hv t))
+  have cf : ContinuousOn (fun x => u' x * v x + u x * v' x) a b := by
+    unfold ContinuousOn at c1 c2
+    unfold ContinuousOn
+    intro t h1 h2
+    exact continuousAt_add (c1 t h1 h2) (c2 t h1 h2)
+  have h : integral (fun x => u' x * v x + u x * v' x) a b = u b * v b - u a * v a :=
+    ftc2 (F := fun x => u x * v x) (f := fun x => u' x * v x + u x * v' x) hab cF
+      (fun t _ _ => deriv_mul (hu t) (hv t)) cf
+  have hadd : integral (fun x => u' x * v x + u x * v' x) a b
+      = integral (fun x => u' x * v x) a b + integral (fun x => u x * v' x) a b :=
+    integral_add hab c1 c2
+  linarith
+
+end FTC
+
+end Leemath

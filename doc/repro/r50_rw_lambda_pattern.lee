@@ -1,0 +1,12 @@
+-- `rw [lemma]` with a lemma whose arguments all occur in the left-hand side
+-- (`f`, `g`, `V`) fails with "could not infer every argument of the rule" when the
+-- left-hand side contains a lambda `fun x => g (f x)`.
+def pre {α β : Type} (f : α → β) (t : β → Prop) : α → Prop := fun a => t (f a)
+
+theorem pre_comp {α β γ : Type} (f : α → β) (g : β → γ) (V : γ → Prop) :
+    pre (fun x => g (f x)) V = pre f (pre g V) unfolding pre := rfl
+
+theorem use {α β γ : Type} (f : α → β) (g : β → γ) (V : γ → Prop) (P : (α → Prop) → Prop)
+    (h : P (pre f (pre g V))) : P (pre (fun x => g (f x)) V) := by
+  rw [pre_comp]
+  exact h

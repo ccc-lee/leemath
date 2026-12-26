@@ -1,0 +1,484 @@
+/-! # Leemath.OptStop
+
+**The optional stopping theorem (bounded stopping times)** and **gambler's ruin
+probabilities**, in the finite model of `Leemath.CondExp`. No axioms beyond those of
+`Leemath.Real` (only the ordered field structure, no completeness), `propext` and
+`Classical.choice`. Ported from lean-minilib's `Minilib/OptStop.lean`.
+
+The finite model is that of `CondExp`: a list of sample points `xs`, weights `w`, a filtration
+of partitions `cₙ` (label functions; cells = atoms of the sub-σ-algebras), a martingale `X`
+(`IsMartingale`).
+
+- **`IsFiltration`**: the filtration is nested — for `m ≤ n` the coarse partition `cₘ` is
+  determined by the fine one `cₙ` (`cₘ = φ ∘ cₙ`). `IsMartingale` does not contain this
+  condition; stopped processes need it.
+- **`IsStoppingTime τ`**: every `{τ ≤ n}` is a union of `cₙ` cells (two points of one cell
+  agree on "stopped yet").
+- **`stopped X τ n = X_{τ∧n}`**: the stopped process; **a stopped martingale is a martingale**
+  (`stopped_martingale`), through the identity `X_{τ∧(n+1)} = X_{τ∧n} + 1_{τ>n}·(Xₙ₊₁ − Xₙ)`
+  where the indicator `1_{τ>n}` is `cₙ`-measurable and comes out of the conditional
+  expectation.
+- **`optional_stopping`**: for `τ ≤ N` (bounded), **`E[X_τ] = E[X₀]`**.
+- **`gamblers_ruin`**: in a probability model (total weight 1), a martingale started at `s`
+  which at a bounded stopping time `τ` lies almost surely on the two barriers `{lo, hi}` has
+  **`P(X_τ = hi) = (s − lo)/(hi − lo)`**; in particular from 0 with barriers `−a` and `b`
+  (`a, b > 0`) the probability of reaching `b` first is **`a/(a+b)`**
+  (`gamblers_ruin_symmetric`).
+
+Honest scope: in a finite model "bounded" and "absorbed at the barriers at `τ`" are
+hypotheses, not conclusions. The time at which a simple random walk first hits `b` or `−a` is
+almost surely finite but unbounded; deriving that case from this theorem needs a limit
+`N → ∞` (uniform integrability), outside the finite model.
+
+Lee differences:
+- `IsFiltration`, `IsStoppingTime`, `stopped`, `stoppedValue`, `prob` are opaque and come with
+  equation lemmas (`isFiltration_iff`, `isStoppingTime_iff`, `stopped_eq`, `stoppedValue_eq`,
+  `prob_eq`); `IsMartingale` is read through `isMartingale_iff`.
+- `τ ∧ n` is written `Nat.min (τ x) n`: inside `Leemath` a bare `min` means the ordered-field
+  `min`. Lee's `Std.Nat` lemmas about `Nat.min` cannot be imported next to `NatBasic` (name
+  clashes), so `nmin_eq_left`, `nmin_eq_right`, `nmin_le_right` are proved here.
+- The label function of `exists_label_of_cell_const` is the def `cellLabel` (a `dite` over a
+  classical choice), so its `dif_pos` step is a rewrite with an equation lemma.
+- `condExp_sub` is proved from a new `cellNum_sub` (as `condExp_add` is from `cellNum_add`),
+  and the steps that instantiate the linearity lemmas with lambdas state the expected
+  β-reduced form with `have … :=` instead of `rw`.
+- `∀ x ∈ xs, P x` binders are written `∀ x, x ∈ xs → P x` (the same term).
+- The original's `grind`/`calc` steps are `ring`, `linarith` and `omega`.
+- Statement changes: only the spelling `Nat.min` for `min` above.
+-/
+import Leemath.CondExp
+
+namespace Leemath
+
+open Leemath.Set Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField
+  Leemath.Real Leemath.Stats Leemath.Binomial Classical
+
+/-! ## `Nat.min` -/
+
+theorem nmin_eq_left {a b : Nat} (h : a ≤ b) : Nat.min a b = a := by
+  unfold Nat.min
+  rw [if_pos h]
+
+theorem nmin_eq_right {a b : Nat} (h : b ≤ a) : Nat.min a b = b := by
+  unfold Nat.min
+  by_cases h' : a ≤ b
+  · rw [if_pos h']
+    omega
+  · rw [if_neg h']
+
+theorem nmin_le_right (a b : Nat) : Nat.min a b ≤ b := by
+  unfold Nat.min
+  by_cases h : a ≤ b
+  · rw [if_pos h]
+    exact h
+  · rw [if_neg h]
+    omega
+
+/-! ## Filtrations and stopping times -/
+
+/-- **A nested filtration**: for `m ≤ n` the coarse partition `cₘ` is determined by the fine
+    partition `cₙ` (some `φ` has `cₘ = φ ∘ cₙ` on `xs`). -/
+def IsFiltration {Ω : Type} (xs : List Ω) (c : Nat → Ω → Nat) : Prop :=
+  ∀ m n, m ≤ n → ∃ φ : Nat → Nat, ∀ x, x ∈ xs → c m x = φ (c n x)
+
+theorem isFiltration_iff {Ω : Type} (xs : List Ω) (c : Nat → Ω → Nat) :
+    IsFiltration xs c ↔ ∀ m n, m ≤ n → ∃ φ : Nat → Nat, ∀ x, x ∈ xs → c m x = φ (c n x)
+    unfolding IsFiltration := Iff.rfl
+
+/-- **A stopping time**: every `{τ ≤ n}` is a union of `cₙ` cells — two points of one cell
+    agree on whether `τ ≤ n`. -/
+def IsStoppingTime {Ω : Type} (xs : List Ω) (c : Nat → Ω → Nat) (τ : Ω → Nat) : Prop :=
+  ∀ n x y, x ∈ xs → y ∈ xs → c n x = c n y → (τ x ≤ n ↔ τ y ≤ n)
+
+theorem isStoppingTime_iff {Ω : Type} (xs : List Ω) (c : Nat → Ω → Nat) (τ : Ω → Nat) :
+    IsStoppingTime xs c τ ↔
+      ∀ n x y, x ∈ xs → y ∈ xs → c n x = c n y → (τ x ≤ n ↔ τ y ≤ n)
+    unfolding IsStoppingTime := Iff.rfl
+
+/-- **The stopped process** `X_{τ∧n}`. -/
+noncomputable def stopped {Ω : Type} (X : Nat → Ω → Real) (τ : Ω → Nat)
+    (n : Nat) (x : Ω) : Real :=
+  X (Nat.min (τ x) n) x
+
+theorem stopped_eq {Ω : Type} (X : Nat → Ω → Real) (τ : Ω → Nat) (n : Nat) (x : Ω) :
+    stopped X τ n x = X (Nat.min (τ x) n) x unfolding stopped := rfl
+
+/-- **The stopped value** `X_τ`. -/
+noncomputable def stoppedValue {Ω : Type} (X : Nat → Ω → Real) (τ : Ω → Nat)
+    (x : Ω) : Real :=
+  X (τ x) x
+
+theorem stoppedValue_eq {Ω : Type} (X : Nat → Ω → Real) (τ : Ω → Nat) (x : Ω) :
+    stoppedValue X τ x = X (τ x) x unfolding stoppedValue := rfl
+
+/-- A constant time is a stopping time. -/
+theorem isStoppingTime_const {Ω : Type} (xs : List Ω) (c : Nat → Ω → Nat) (k : Nat) :
+    IsStoppingTime xs c (fun _ => k) := by
+  unfold IsStoppingTime
+  intro _ _ _ _ _ _
+  exact Iff.rfl
+
+/-! ## Functions constant on cells and their conditional expectations -/
+
+/-- A label function for `Y`: the value of `Y` at some point of cell `k` (`0` for an empty
+    cell). -/
+noncomputable def cellLabel {Ω : Type} (xs : List Ω) (c : Ω → Nat) (Y : Ω → Real) (k : Nat) :
+    Real :=
+  if h : ∃ x, x ∈ xs ∧ c x = k then Y (Classical.choose h) else 0
+
+theorem cellLabel_eq {Ω : Type} (xs : List Ω) (c : Ω → Nat) (Y : Ω → Real) (k : Nat) :
+    cellLabel xs c Y k = if h : ∃ x, x ∈ xs ∧ c x = k then Y (Classical.choose h) else 0
+    unfolding cellLabel := rfl
+
+/-- Equal values on equal cells of `xs` ⇒ some label function `h` has `Y = h ∘ c` on `xs`. -/
+theorem exists_label_of_cell_const {Ω : Type} {xs : List Ω} {c : Ω → Nat} {Y : Ω → Real}
+    (hY : ∀ x y, x ∈ xs → y ∈ xs → c x = c y → Y x = Y y) :
+    ∃ h : Nat → Real, ∀ x, x ∈ xs → Y x = h (c x) := by
+  refine ⟨cellLabel xs c Y, ?_⟩
+  intro x hx
+  have hex : ∃ y, y ∈ xs ∧ c y = c x := ⟨x, hx, rfl⟩
+  rw [cellLabel_eq, dif_pos hex]
+  exact hY x (Classical.choose hex) hx (Classical.choose_spec hex).left
+    (Classical.choose_spec hex).right.symm
+
+/-- **An adapted function is its own conditional expectation**: `Y` constant on cells ⇒
+    `E[Y|c] = Y` (at support points). -/
+theorem condExp_adapted {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    {Y : Ω → Real} {h : Nat → Real}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (hY : ∀ y, y ∈ xs → Y y = h (c y))
+    {x : Ω} (hx : x ∈ xs) (hwx : w x ≠ 0) :
+    condExp xs w c Y x = Y x := by
+  have hpos : 0 < w x := ⟨hw x hx, fun e => hwx e.symm⟩
+  have hp : cellProb xs w c (c x) ≠ 0 := by
+    have hgt : 0 < cellProb xs w c (c x) := cellProb_pos_of_mem hw hx hpos
+    exact fun e => hgt.right e.symm
+  have h1 : condExp xs w c Y x = condExp xs w c (fun y => Y y * 1) x :=
+    condExp_congr (fun y _ => (Ring.mul_one (Y y)).symm) x
+  have h2 : condExp xs w c (fun y => Y y * 1) x = h (c x) * condExp xs w c (fun _ => 1) x :=
+    condExp_pull_out (Y := Y) (X := fun _ => (1 : Real)) hY x
+  rw [h1, h2, condExp_const 1 hp, Ring.mul_one, hY x hx]
+
+/-- `cellNum` is subtractive in `X`. -/
+theorem cellNum_sub {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (X Y : Ω → Real) (k : Nat) :
+    cellNum xs w c (fun x => X x - Y x) k
+      = cellNum xs w c X k - cellNum xs w c Y k := by
+  induction xs with
+  | nil =>
+    rw [cellNum_nil, cellNum_nil, cellNum_nil]
+    ring
+  | cons a xs ih =>
+    rw [cellNum_cons, cellNum_cons, cellNum_cons, ih]
+    by_cases hc : c a = k
+    · rw [if_pos hc, if_pos hc, if_pos hc]
+      ring
+    · rw [if_neg hc, if_neg hc, if_neg hc]
+      ring
+
+/-- The conditional expectation of a difference: `E[Y − Z|c] = E[Y|c] − E[Z|c]`. -/
+theorem condExp_sub {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (Y Z : Ω → Real) (x : Ω) :
+    condExp xs w c (fun y => Y y - Z y) x
+      = condExp xs w c Y x - condExp xs w c Z x := by
+  rw [condExp_eq, condExp_eq, condExp_eq, cellNum_sub, div_eq_mul_inv, div_eq_mul_inv,
+    div_eq_mul_inv]
+  ring
+
+/-! ## A stopped martingale is a martingale -/
+
+/-- Two points of one `cₙ` cell have the same `τ∧n` (nested filtration + stopping time). -/
+theorem min_stop_eq_of_cell_eq {Ω : Type} {xs : List Ω} {c : Nat → Ω → Nat}
+    {τ : Ω → Nat} (hF : IsFiltration xs c) (hτ : IsStoppingTime xs c τ)
+    {n : Nat} {x y : Ω} (hx : x ∈ xs) (hy : y ∈ xs)
+    (hcell : c n x = c n y) :
+    Nat.min (τ x) n = Nat.min (τ y) n := by
+  unfold IsFiltration at hF
+  unfold IsStoppingTime at hτ
+  -- the same `cₙ` cell ⇒ the same `cₖ` cell (`k ≤ n`)
+  have hcellk : ∀ k, k ≤ n → c k x = c k y := by
+    intro k hk
+    obtain ⟨φ, hφ⟩ := hF k n hk
+    rw [hφ x hx, hφ y hy, hcell]
+  by_cases hxn : τ x < n
+  · have hle : τ y ≤ τ x :=
+      (hτ (τ x) x y hx hy (hcellk (τ x) (by omega))).mp (_root_.Nat.le_refl _)
+    have hle' : τ x ≤ τ y :=
+      (hτ (τ y) y x hy hx (hcellk (τ y) (by omega)).symm).mp (_root_.Nat.le_refl _)
+    have e : τ x = τ y := by omega
+    rw [e]
+  · by_cases hyn : τ y < n
+    · have hle : τ x ≤ τ y :=
+        (hτ (τ y) y x hy hx (hcellk (τ y) (by omega)).symm).mp (_root_.Nat.le_refl _)
+      exact absurd (by omega : τ x < n) hxn
+    · rw [nmin_eq_right (by omega : n ≤ τ x), nmin_eq_right (by omega : n ≤ τ y)]
+
+/-- **The stopped process is adapted**: `X_{τ∧n}` is constant on `cₙ` cells. -/
+theorem stopped_cell_const {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {X : Nat → Ω → Real}
+    {τ : Ω → Nat} (hF : IsFiltration xs c) (hτ : IsStoppingTime xs c τ)
+    (hM : IsMartingale xs w c bnd X) (n : Nat) :
+    ∀ x y, x ∈ xs → y ∈ xs → c n x = c n y →
+      stopped X τ n x = stopped X τ n y := by
+  intro x y hx hy hcell
+  have hmin : Nat.min (τ x) n = Nat.min (τ y) n :=
+    min_stop_eq_of_cell_eq hF hτ hx hy hcell
+  have hM' := (isMartingale_iff xs w c bnd X).mp hM
+  obtain ⟨h, hh⟩ := hM'.right.left (Nat.min (τ x) n)
+  rw [stopped_eq, stopped_eq, ← hmin, hh x hx, hh y hy]
+  -- the same `cₙ` cell ⇒ the same `c_{τ∧n}` cell
+  unfold IsFiltration at hF
+  obtain ⟨φ, hφ⟩ := hF (Nat.min (τ x) n) n (nmin_le_right _ _)
+  rw [hφ x hx, hφ y hy, hcell]
+
+theorem indicator_of_mem {Ω : Type} {A : Set Ω} {x : Ω} (h : x ∈ A) : indicator A x = 1 := by
+  rw [indicator_eq, if_pos h]
+
+theorem indicator_of_not_mem {Ω : Type} {A : Set Ω} {x : Ω} (h : ¬x ∈ A) :
+    indicator A x = 0 := by
+  rw [indicator_eq, if_neg h]
+
+/-- **One step of the stopped process** (pathwise):
+    `X_{τ∧(n+1)} = X_{τ∧n} + 1_{τ>n}·(Xₙ₊₁ − Xₙ)`. -/
+theorem stopped_succ {Ω : Type} (X : Nat → Ω → Real) (τ : Ω → Nat) (n : Nat) (x : Ω) :
+    stopped X τ (n + 1) x
+      = stopped X τ n x
+        + indicator (fun y => n < τ y) x * (X (n + 1) x - X n x) := by
+  rw [stopped_eq, stopped_eq]
+  by_cases h : n < τ x
+  · have hm : x ∈ (fun y => n < τ y) := h
+    rw [indicator_of_mem hm, nmin_eq_right (by omega : n + 1 ≤ τ x), nmin_eq_right (by omega : n ≤ τ x)]
+    ring
+  · have hm : ¬x ∈ (fun y => n < τ y) := h
+    rw [indicator_of_not_mem hm, nmin_eq_left (by omega : τ x ≤ n + 1), nmin_eq_left (by omega : τ x ≤ n)]
+    ring
+
+/-- **A stopped martingale is a martingale**: `X` a martingale, the filtration nested, `τ` a
+    stopping time ⇒ `X_{τ∧n}` is a martingale. -/
+theorem stopped_martingale {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {X : Nat → Ω → Real}
+    {τ : Ω → Nat} (hw : ∀ x, x ∈ xs → 0 ≤ w x)
+    (hF : IsFiltration xs c) (hτ : IsStoppingTime xs c τ)
+    (hM : IsMartingale xs w c bnd X) :
+    IsMartingale xs w c bnd (stopped X τ) := by
+  have hM' := (isMartingale_iff xs w c bnd X).mp hM
+  apply (isMartingale_iff xs w c bnd (stopped X τ)).mpr
+  refine ⟨hM'.left, fun n => exists_label_of_cell_const
+    (stopped_cell_const hF hτ hM n), ?_⟩
+  intro n x hx hwx
+  have hτ' := (isStoppingTime_iff xs c τ).mp hτ
+  -- the indicator `1_{τ>n}` is `cₙ`-measurable
+  have hind : ∃ h : Nat → Real,
+      ∀ y, y ∈ xs → indicator (fun z => n < τ z) y = h (c n y) := by
+    apply exists_label_of_cell_const
+    intro y z hy hz hcell
+    by_cases h1' : n < τ y
+    · have h2' : n < τ z := by
+        by_cases hcon : τ z ≤ n
+        · have := (hτ' n z y hz hy hcell.symm).mp hcon
+          omega
+        · omega
+      have h1 : y ∈ (fun z => n < τ z) := h1'
+      have h2 : z ∈ (fun z => n < τ z) := h2'
+      rw [indicator_of_mem h1, indicator_of_mem h2]
+    · have h2' : ¬ n < τ z := by
+        intro hcon
+        have hle : τ y ≤ n := by omega
+        have := (hτ' n y z hy hz hcell).mp hle
+        omega
+      have h1 : ¬y ∈ (fun z => n < τ z) := h1'
+      have h2 : ¬z ∈ (fun z => n < τ z) := h2'
+      rw [indicator_of_not_mem h1, indicator_of_not_mem h2]
+  obtain ⟨h, hh⟩ := hind
+  have hdecomp : condExp xs w (c n) (stopped X τ (n + 1)) x
+      = condExp xs w (c n)
+          (fun y => stopped X τ n y
+            + indicator (fun z => n < τ z) y * (X (n + 1) y - X n y)) x :=
+    condExp_congr (fun y _ => stopped_succ X τ n y) x
+  have hadd : condExp xs w (c n)
+          (fun y => stopped X τ n y
+            + indicator (fun z => n < τ z) y * (X (n + 1) y - X n y)) x
+      = condExp xs w (c n) (stopped X τ n) x
+        + condExp xs w (c n)
+          (fun y => indicator (fun z => n < τ z) y * (X (n + 1) y - X n y)) x :=
+    condExp_add xs w (c n) (stopped X τ n)
+      (fun y => indicator (fun z => n < τ z) y * (X (n + 1) y - X n y)) x
+  have hpull : condExp xs w (c n)
+          (fun y => indicator (fun z => n < τ z) y * (X (n + 1) y - X n y)) x
+      = h (c n x) * condExp xs w (c n) (fun y => X (n + 1) y - X n y) x :=
+    condExp_pull_out (Y := indicator (fun z => n < τ z)) (X := fun y => X (n + 1) y - X n y)
+      hh x
+  have hsub := condExp_sub xs w (c n) (X (n + 1)) (X n) x
+  -- `E[Xₙ₊₁|cₙ] = Xₙ` (martingale), `E[Xₙ|cₙ] = Xₙ` (adapted)
+  have hmart := hM'.right.right n x hx hwx
+  obtain ⟨hn, hhn⟩ := hM'.right.left n
+  have hadapt := condExp_adapted hw hhn hx hwx
+  obtain ⟨hs, hhs⟩ := exists_label_of_cell_const (stopped_cell_const hF hτ hM n)
+  have hstop := condExp_adapted hw hhs hx hwx
+  rw [hdecomp, hadd, hpull, hsub, hmart, hadapt, hstop]
+  ring
+
+/-! ## The optional stopping theorem -/
+
+/-- **The optional stopping theorem (bounded stopping times)**: for `τ ≤ N`,
+    `E[X_τ] = E[X₀]`. -/
+theorem optional_stopping {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {X : Nat → Ω → Real}
+    {τ : Ω → Nat} {N : Nat} (hw : ∀ x, x ∈ xs → 0 ≤ w x)
+    (hF : IsFiltration xs c) (hτ : IsStoppingTime xs c τ)
+    (hM : IsMartingale xs w c bnd X) (hbound : ∀ x, x ∈ xs → τ x ≤ N) :
+    wExpect xs w (stoppedValue X τ) = wExpect xs w (X 0) := by
+  have hconst := martingale_expect_const hw (stopped_martingale hw hF hτ hM) N
+  have hN : wExpect xs w (stopped X τ N) = wExpect xs w (stoppedValue X τ) :=
+    wExpect_congr_support (fun x hx _ => by
+      rw [stopped_eq, stoppedValue_eq, nmin_eq_left (hbound x hx)])
+  have h0 : wExpect xs w (stopped X τ 0) = wExpect xs w (X 0) :=
+    wExpect_congr_support (fun x _ _ => by
+      rw [stopped_eq, nmin_eq_right (_root_.Nat.zero_le (τ x))])
+  rw [← hN, hconst, h0]
+
+/-- The stopped process has constant expectation: `E[X_{τ∧n}] = E[X₀]` (no bound on `τ`). -/
+theorem stopped_expect_const {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {X : Nat → Ω → Real}
+    {τ : Ω → Nat} (hw : ∀ x, x ∈ xs → 0 ≤ w x)
+    (hF : IsFiltration xs c) (hτ : IsStoppingTime xs c τ)
+    (hM : IsMartingale xs w c bnd X) (n : Nat) :
+    wExpect xs w (stopped X τ n) = wExpect xs w (X 0) := by
+  have hconst := martingale_expect_const hw (stopped_martingale hw hF hτ hM) n
+  have h0 : wExpect xs w (stopped X τ 0) = wExpect xs w (X 0) :=
+    wExpect_congr_support (fun x _ _ => by
+      rw [stopped_eq, nmin_eq_right (_root_.Nat.zero_le (τ x))])
+  rw [hconst, h0]
+
+/-! ## Gambler's ruin -/
+
+/-- The (weighted) probability of an event: `P(A) = E[1_A]`. -/
+noncomputable def prob {Ω : Type} (xs : List Ω) (w : Ω → Real) (A : Set Ω) : Real :=
+  wExpect xs w (indicator A)
+
+theorem prob_eq {Ω : Type} (xs : List Ω) (w : Ω → Real) (A : Set Ω) :
+    prob xs w A = wExpect xs w (indicator A) unfolding prob := rfl
+
+/-- Linearity of expectation (sums). -/
+theorem wExpect_add {Ω : Type} (xs : List Ω) (w : Ω → Real) (Y Z : Ω → Real) :
+    wExpect xs w (fun x => Y x + Z x) = wExpect xs w Y + wExpect xs w Z := by
+  induction xs with
+  | nil =>
+    rw [wExpect_nil, wExpect_nil, wExpect_nil]
+    ring
+  | cons a xs ih =>
+    rw [wExpect_cons, wExpect_cons, wExpect_cons, ih]
+    ring
+
+/-- Linearity of expectation (scalars). -/
+theorem wExpect_smul {Ω : Type} (xs : List Ω) (w : Ω → Real) (a : Real) (Y : Ω → Real) :
+    wExpect xs w (fun x => a * Y x) = a * wExpect xs w Y := by
+  induction xs with
+  | nil =>
+    rw [wExpect_nil, wExpect_nil]
+    ring
+  | cons b xs ih =>
+    rw [wExpect_cons, wExpect_cons, ih]
+    ring
+
+/-- The expectation of a constant in a probability model. -/
+theorem wExpect_const_of_prob {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    (hprob : wExpect xs w (fun _ => 1) = 1) (a : Real) : wExpect xs w (fun _ => a) = a := by
+  have h2 : wExpect xs w (fun _ => a) = wExpect xs w (fun _ => a * 1) :=
+    wExpect_congr_support (fun x _ _ => (Ring.mul_one a).symm)
+  have h3 : wExpect xs w (fun _ => a * 1) = a * wExpect xs w (fun _ => 1) :=
+    wExpect_smul xs w a (fun _ => 1)
+  rw [h2, h3, hprob, Ring.mul_one]
+
+/-- **Gambler's ruin (two barriers)**: in a probability model (total weight 1), a martingale
+    started at the constant `s` and lying on `{lo, hi}` (`lo ≠ hi`) at a bounded stopping time
+    `τ` has **`P(X_τ = hi) = (s − lo)/(hi − lo)`**. -/
+theorem gamblers_ruin {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {X : Nat → Ω → Real}
+    {τ : Ω → Nat} {N : Nat} {s lo hi : Real}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x)
+    (hprob : wExpect xs w (fun _ => 1) = 1)
+    (hF : IsFiltration xs c) (hτ : IsStoppingTime xs c τ)
+    (hM : IsMartingale xs w c bnd X) (hbound : ∀ x, x ∈ xs → τ x ≤ N)
+    (hstart : ∀ x, x ∈ xs → X 0 x = s)
+    (habsorb : ∀ x, x ∈ xs → stoppedValue X τ x = lo ∨ stoppedValue X τ x = hi)
+    (hne : hi ≠ lo) :
+    prob xs w (fun x => stoppedValue X τ x = hi) = (s - lo) / (hi - lo) := by
+  -- `X_τ = lo + (hi − lo)·1_{X_τ = hi}` pointwise
+  have hdecomp : ∀ x, x ∈ xs → stoppedValue X τ x
+      = lo + (hi - lo) * indicator (fun y => stoppedValue X τ y = hi) x := by
+    intro x hx
+    cases habsorb x hx with
+    | inl h =>
+      have hn : ¬x ∈ (fun y => stoppedValue X τ y = hi) :=
+        fun he => hne ((show stoppedValue X τ x = hi from he).symm.trans h)
+      rw [indicator_of_not_mem hn, h]
+      ring
+    | inr h =>
+      have hm : x ∈ (fun y => stoppedValue X τ y = hi) := h
+      rw [indicator_of_mem hm, h]
+      ring
+  have hE : wExpect xs w (stoppedValue X τ)
+      = lo + (hi - lo) * prob xs w (fun x => stoppedValue X τ x = hi) := by
+    have h1 : wExpect xs w (stoppedValue X τ)
+        = wExpect xs w (fun x => lo
+            + (hi - lo) * indicator (fun y => stoppedValue X τ y = hi) x) :=
+      wExpect_congr_support (fun x hx _ => hdecomp x hx)
+    have h2 : wExpect xs w (fun x => lo
+            + (hi - lo) * indicator (fun y => stoppedValue X τ y = hi) x)
+        = wExpect xs w (fun _ => lo)
+          + wExpect xs w (fun x => (hi - lo) * indicator (fun y => stoppedValue X τ y = hi) x) :=
+      wExpect_add xs w (fun _ => lo)
+        (fun x => (hi - lo) * indicator (fun y => stoppedValue X τ y = hi) x)
+    have h3 : wExpect xs w (fun x => (hi - lo) * indicator (fun y => stoppedValue X τ y = hi) x)
+        = (hi - lo) * wExpect xs w (indicator (fun y => stoppedValue X τ y = hi)) :=
+      wExpect_smul xs w (hi - lo) (indicator (fun y => stoppedValue X τ y = hi))
+    rw [h1, h2, h3, wExpect_const_of_prob hprob lo, prob_eq]
+  have hstartE : wExpect xs w (X 0) = s := by
+    have h2 : wExpect xs w (X 0) = wExpect xs w (fun _ => s) :=
+      wExpect_congr_support (fun x hx _ => hstart x hx)
+    rw [h2, wExpect_const_of_prob hprob s]
+  have hOST := optional_stopping hw hF hτ hM hbound
+  rw [hE, hstartE] at hOST
+  -- `lo + (hi − lo)·p = s` ⇒ `p = (s − lo)/(hi − lo)`
+  have hne' : hi - lo ≠ 0 := fun hcon => hne (Ring.sub_eq_zero hcon)
+  have hmi := Field.mul_inv_cancel (hi - lo) hne'
+  have hp_eq : (hi - lo) * prob xs w (fun x => stoppedValue X τ x = hi) = s - lo := by
+    linarith
+  rw [div_eq_mul_inv]
+  have k : prob xs w (fun x => stoppedValue X τ x = hi) - (s - lo) * Field.inv (hi - lo)
+      = prob xs w (fun x => stoppedValue X τ x = hi) * (1 - (hi - lo) * Field.inv (hi - lo))
+        + Field.inv (hi - lo) * ((hi - lo) * prob xs w (fun x => stoppedValue X τ x = hi)
+          - (s - lo)) := by ring
+  rw [hmi, hp_eq] at k
+  have k2 : prob xs w (fun x => stoppedValue X τ x = hi) * (1 - 1)
+      + Field.inv (hi - lo) * (s - lo - (s - lo)) = 0 := by ring
+  rw [k2] at k
+  exact Ring.sub_eq_zero k
+
+/-- **Gambler's ruin (symmetric barriers)**: from 0 with barriers `−a` and `b` (`a, b > 0`),
+    the probability of reaching `b` first is **`a/(a+b)`**. -/
+theorem gamblers_ruin_symmetric {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {X : Nat → Ω → Real}
+    {τ : Ω → Nat} {N : Nat} {a b : Real}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x)
+    (hprob : wExpect xs w (fun _ => 1) = 1)
+    (hF : IsFiltration xs c) (hτ : IsStoppingTime xs c τ)
+    (hM : IsMartingale xs w c bnd X) (hbound : ∀ x, x ∈ xs → τ x ≤ N)
+    (hstart : ∀ x, x ∈ xs → X 0 x = 0)
+    (habsorb : ∀ x, x ∈ xs → stoppedValue X τ x = -a ∨ stoppedValue X τ x = b)
+    (ha : 0 < a) (hb : 0 < b) :
+    prob xs w (fun x => stoppedValue X τ x = b) = a / (a + b) := by
+  have hne : b ≠ -a := by
+    intro he
+    have h1 : (0 : Real) < b + a := by linarith
+    rw [he] at h1
+    have h2 : -a + a = 0 := by ring
+    rw [h2] at h1
+    exact lt_irrefl _ h1
+  have h := gamblers_ruin hw hprob hF hτ hM hbound hstart habsorb hne
+  rw [h]
+  have e1 : (0 : Real) - -a = a := by ring
+  have e2 : b - -a = a + b := by ring
+  rw [e1, e2]
+
+end Leemath

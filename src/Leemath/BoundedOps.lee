@@ -1,0 +1,257 @@
+/-! # Leemath.BoundedOps
+
+**Completeness of the space of bounded linear operators, and the operator norm.** No axioms at
+this level beyond those of `Leemath.Real` (completeness of `W` is a hypothesis; the operator norm
+uses Dedekind completeness). Ported from lean-minilib's `Minilib/BoundedOps.lean`; builds on
+`NormedSpace`.
+
+- `tendsto_add`, `tendsto_smul`: limits commute with the vector operations.
+- **`bl_complete`**: if `W` is complete and the bounded linear operators `Tₙ` are uniformly
+  Cauchy on the unit ball (`‖Tₘv − Tₙv‖ ≤ ε‖v‖`), then some bounded linear operator `S` has
+  `Tₙ → S` uniformly: bounded linear operators form a Banach space.
+- **The operator norm** `opNorm T = inf{C ≥ 0 : ‖Tu‖ ≤ C‖u‖}`: `‖Tu‖ ≤ ‖T‖‖u‖`, `‖T‖ ≤ C` for
+  every bound `C`, and **`opNorm_add`**: `‖S + T‖ ≤ ‖S‖ + ‖T‖`.
+
+Lee differences: `IsBound`, `opNorm`, `Tendsto`, `Complete` are opaque (equation lemmas or
+`unfold`). The original's `sub_add_cancel'` is `NormedVS.sub_add_cancel'` from `NormedSpace`
+(redeclaring it would make the name ambiguous). Its `simp only [← map_add] at h` is a rewrite with
+a `funext` equation. `tendsto_smul` is proved directly (`|c|δ < (|c| + 1)δ = ε`) without the
+original's case split; `grind` steps are `linarith`. No statement changes.
+-/
+import Leemath.NormedSpace
+
+namespace Leemath
+
+namespace Functional
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Leemath.Functional.NormedVS Classical
+
+variable {V W : Type} [NormedVS V] [NormedVS W]
+
+/-- `‖0‖ = 0`. -/
+theorem norm_zero'' : norm (zero : V) = 0 := by
+  have h := norm_smul (0 : Real) (zero : V)
+  rw [smul_zero_eq, abs_of_nonneg (le_refl 0), Ring.zero_mul] at h
+  exact h
+
+/-- `(a + b) − (c + d) = (a − c) + (b − d)`. -/
+theorem sub_add_add (a b c d : W) : sub (add a b) (add c d) = add (sub a c) (sub b d) := by
+  rw [sub_eq, sub_eq, sub_eq, neg_add', NormedVS.add_assoc, NormedVS.add_assoc,
+    NormedVS.add_comm b (add (neg c) (neg d)), NormedVS.add_assoc, NormedVS.add_comm (neg d) b]
+
+/-- Limits commute with addition. -/
+theorem tendsto_add {u v : Nat → W} {L M : W} (hu : Tendsto u L) (hv : Tendsto v M) :
+    Tendsto (fun n => add (u n) (v n)) (add L M) := by
+  unfold Tendsto at hu hv ⊢
+  intro ε hε
+  obtain ⟨N1, h1⟩ := hu _ (half_pos hε)
+  obtain ⟨N2, h2⟩ := hv _ (half_pos hε)
+  refine ⟨N1 + N2, fun n hn => ?_⟩
+  show norm (sub (add (u n) (v n)) (add L M)) < ε
+  rw [sub_add_add]
+  have t := norm_add (sub (u n) L) (sub (v n) M)
+  have a := h1 n (by omega)
+  have b := h2 n (by omega)
+  have e := half_add ε
+  linarith
+
+/-- `cu − cv = c(u − v)`. -/
+theorem smul_sub' (c : Real) (u v : W) : sub (smul c u) (smul c v) = smul c (sub u v) := by
+  rw [sub_eq, sub_eq, smul_add, neg_eq_smul (smul c v), neg_eq_smul v, ← mul_smul, ← mul_smul,
+    show (-1 : Real) * c = c * -1 by ring]
+
+/-- Limits commute with scalar multiplication. -/
+theorem tendsto_smul (c : Real) {u : Nat → W} {L : W} (hu : Tendsto u L) :
+    Tendsto (fun n => smul c (u n)) (smul c L) := by
+  unfold Tendsto at hu ⊢
+  intro ε hε
+  have hc0 := abs_nonneg c
+  have hc : 0 < abs c + 1 := by linarith
+  have hδ : 0 < ε * Field.inv (abs c + 1) := mul_pos hε (inv_pos hc)
+  obtain ⟨N, hN⟩ := hu (ε * Field.inv (abs c + 1)) hδ
+  refine ⟨N, fun n hn => ?_⟩
+  show norm (sub (smul c (u n)) (smul c L)) < ε
+  rw [smul_sub', norm_smul]
+  have h1 := hN n hn
+  have ic := Field.mul_inv_cancel _ (Ne.symm hc.right)
+  have m1 := mul_le_mul_left (le_of_lt h1) (abs c) hc0
+  have e : (abs c + 1) * (ε * Field.inv (abs c + 1)) = ε := by
+    have r : (abs c + 1) * (ε * Field.inv (abs c + 1)) = ε * ((abs c + 1) * Field.inv (abs c + 1)) := by
+      ring
+    rw [r, ic, Ring.mul_one]
+  have r2 : (abs c + 1) * (ε * Field.inv (abs c + 1))
+      = abs c * (ε * Field.inv (abs c + 1)) + ε * Field.inv (abs c + 1) := by ring
+  linarith
+
+/-- The limit of norms: if `‖x − uₘ‖ ≤ a` for all large `m` and `uₘ → L`, then `‖x − L‖ ≤ a`. -/
+theorem norm_le_of_tendsto {x : W} {u : Nat → W} {L : W} {a : Real} (hu : Tendsto u L)
+    (h : ∃ N, ∀ m, N ≤ m → norm (sub x (u m)) ≤ a) : norm (sub x L) ≤ a := by
+  obtain ⟨N, hN⟩ := h
+  unfold Tendsto at hu
+  refine le_of_not_lt fun hlt => ?_
+  obtain ⟨M, hM⟩ := hu (norm (sub x L) - a) (sub_pos hlt)
+  have t := norm_sub_le x (u (N + M)) L
+  have h1 := hN (N + M) (by omega)
+  have h2 := hM (N + M) (by omega)
+  linarith
+
+/-- **The space of bounded linear operators is complete**. -/
+theorem bl_complete (hW : Complete W) {T : Nat → V → W} {C : Nat → Real}
+    (hT : ∀ n, BoundedLinear (T n) (C n))
+    (hcau : ∀ ε, 0 < ε → ∃ N, ∀ m n, N ≤ m → N ≤ n → ∀ v,
+      norm (sub (T m v) (T n v)) ≤ ε * norm v) :
+    ∃ S : V → W, ∃ D, BoundedLinear S D ∧
+      ∀ ε, 0 < ε → ∃ N, ∀ n, N ≤ n → ∀ v, norm (sub (T n v) (S v)) ≤ ε * norm v := by
+  -- pointwise convergence
+  have hpt : ∀ v, ∃ L, Tendsto (fun n => T n v) L := by
+    intro v
+    have hW' := hW
+    unfold Complete at hW'
+    apply hW'
+    unfold Cauchy
+    intro ε hε
+    have hv0 := norm_nonneg v
+    have hv : 0 < norm v + 1 := by linarith
+    have hδ : 0 < ε * Field.inv (norm v + 1) := mul_pos hε (inv_pos hv)
+    obtain ⟨N, hN⟩ := hcau (ε * Field.inv (norm v + 1)) hδ
+    refine ⟨N, fun m n hm hn => ?_⟩
+    show norm (sub (T m v) (T n v)) < ε
+    have h1 := hN m n hm hn v
+    have iv := Field.mul_inv_cancel _ (Ne.symm hv.right)
+    have e : ε * Field.inv (norm v + 1) * (norm v + 1) = ε := by
+      have r : ε * Field.inv (norm v + 1) * (norm v + 1)
+          = ε * ((norm v + 1) * Field.inv (norm v + 1)) := by ring
+      rw [r, iv, Ring.mul_one]
+    have r2 : ε * Field.inv (norm v + 1) * (norm v + 1)
+        = ε * Field.inv (norm v + 1) * norm v + ε * Field.inv (norm v + 1) := by ring
+    linarith
+  obtain ⟨S, hS⟩ : ∃ S : V → W, ∀ v, Tendsto (fun n => T n v) (S v) :=
+    ⟨fun v => Classical.choose (hpt v), fun v => Classical.choose_spec (hpt v)⟩
+  -- uniform convergence
+  have unif : ∀ ε, 0 < ε → ∃ N, ∀ n, N ≤ n → ∀ v, norm (sub (T n v) (S v)) ≤ ε * norm v := by
+    intro ε hε
+    obtain ⟨N, hN⟩ := hcau ε hε
+    exact ⟨N, fun n hn v => norm_le_of_tendsto (hS v) ⟨N, fun m hm => hN n m hn hm v⟩⟩
+  obtain ⟨N1, hN1⟩ := unif 1 zero_lt_one
+  refine ⟨S, abs (C N1) + 1, ⟨fun u v => ?_, fun c u => ?_, fun u => ?_⟩, unif⟩
+  · have h := tendsto_add (hS u) (hS v)
+    have e : (fun n => add (T n u) (T n v)) = (fun n => T n (add u v)) :=
+      funext fun n => ((hT n).map_add u v).symm
+    rw [e] at h
+    exact tendsto_unique (hS (add u v)) h
+  · have h := tendsto_smul c (hS u)
+    have e : (fun n => smul c (T n u)) = (fun n => T n (smul c u)) :=
+      funext fun n => ((hT n).map_smul c u).symm
+    rw [e] at h
+    exact tendsto_unique (hS (smul c u)) h
+  · have a := hN1 N1 (_root_.Nat.le_refl _) u
+    have b := (hT N1).bound u
+    have t := norm_add (sub (S u) (T N1 u)) (T N1 u)
+    rw [sub_add_cancel', norm_sub_comm] at t
+    have m := mul_le_mul_right (le_abs_self (C N1)) (norm_nonneg u)
+    have r : (abs (C N1) + 1) * norm u = abs (C N1) * norm u + norm u := by ring
+    linarith
+
+/-! ## The operator norm -/
+
+/-- `C` is a bound of `T`. -/
+def IsBound (T : V → W) (C : Real) : Prop := 0 ≤ C ∧ ∀ u, norm (T u) ≤ C * norm u
+
+theorem isBound_iff {T : V → W} {C : Real} :
+    IsBound T C ↔ 0 ≤ C ∧ ∀ u, norm (T u) ≤ C * norm u unfolding IsBound := Iff.rfl
+
+theorem opNorm_ex {T : V → W} (h : ∃ C, IsBound T C) :
+    ∃ L, (∀ y, y ∈ (fun y => IsBound T (-y)) → y ≤ L) ∧
+      (∀ b, (∀ y, y ∈ (fun y => IsBound T (-y)) → y ≤ b) → L ≤ b) := by
+  obtain ⟨C, hC⟩ := h
+  refine completeness (fun y => IsBound T (-y)) ⟨-C, ?_⟩ ⟨0, fun y hy => ?_⟩
+  · show IsBound T (- -C)
+    rw [Ring.neg_neg]
+    exact hC
+  · have h1 := (isBound_iff.mp (show IsBound T (-y) from hy)).left
+    linarith
+
+/-- **The operator norm** `‖T‖ = inf{C ≥ 0 : ‖Tu‖ ≤ C‖u‖}`. -/
+noncomputable def opNorm (T : V → W) (h : ∃ C, IsBound T C) : Real :=
+  -Classical.choose (opNorm_ex h)
+
+theorem opNorm_eq (T : V → W) (h : ∃ C, IsBound T C) :
+    opNorm T h = -Classical.choose (opNorm_ex h) unfolding opNorm := rfl
+
+/-- `‖T‖ ≤ C` for every bound `C`. -/
+theorem opNorm_le {T : V → W} (h : ∃ C, IsBound T C) {C : Real} (hC : IsBound T C) :
+    opNorm T h ≤ C := by
+  have hm : (-C) ∈ (fun y => IsBound T (-y)) := by
+    show IsBound T (- -C)
+    rw [Ring.neg_neg]
+    exact hC
+  have h1 := (Classical.choose_spec (opNorm_ex h)).left (-C) hm
+  rw [opNorm_eq]
+  linarith
+
+theorem opNorm_nonneg {T : V → W} (h : ∃ C, IsBound T C) : 0 ≤ opNorm T h := by
+  have h1 := (Classical.choose_spec (opNorm_ex h)).right 0 (fun y hy => by
+    have h2 := (isBound_iff.mp (show IsBound T (-y) from hy)).left
+    linarith)
+  rw [opNorm_eq]
+  linarith
+
+/-- **`‖Tu‖ ≤ ‖T‖·‖u‖`**. -/
+theorem bound_opNorm {T : V → W} (h : ∃ C, IsBound T C) (u : V) :
+    norm (T u) ≤ opNorm T h * norm u := by
+  refine le_of_not_lt fun hlt => ?_
+  have hu0 := norm_nonneg u
+  have hu : 0 < norm u + 1 := by linarith
+  have hg : 0 < norm (T u) - opNorm T h * norm u := sub_pos hlt
+  obtain ⟨E, hE⟩ : ∃ E, E = (norm (T u) - opNorm T h * norm u) * Field.inv (norm u + 1) :=
+    ⟨_, rfl⟩
+  have hE0 : 0 < E := by
+    rw [hE]
+    exact mul_pos hg (inv_pos hu)
+  have hne : ∃ x, x ∈ (fun y => IsBound T (-y)) := by
+    obtain ⟨C, hC⟩ := h
+    refine ⟨-C, ?_⟩
+    show IsBound T (- -C)
+    rw [Ring.neg_neg]
+    exact hC
+  have hbd : ∃ b, ∀ x, x ∈ (fun y => IsBound T (-y)) → x ≤ b := by
+    refine ⟨0, fun y hy => ?_⟩
+    have h2 := (isBound_iff.mp (show IsBound T (-y) from hy)).left
+    linarith
+  obtain ⟨y, hy, hyL⟩ := exists_lt_of_sup hE0 hne hbd (Classical.choose_spec (opNorm_ex h))
+  have hb := (isBound_iff.mp (show IsBound T (-y) from hy)).right u
+  have hO := opNorm_eq T h
+  -- `-y < ‖T‖ + E`
+  have h1 : -y < opNorm T h + E := by linarith
+  have m := mul_le_mul_right (le_of_lt h1) hu0
+  have iu := Field.mul_inv_cancel _ (Ne.symm hu.right)
+  have e : E * (norm u + 1) = norm (T u) - opNorm T h * norm u := by
+    rw [hE]
+    have r : (norm (T u) - opNorm T h * norm u) * Field.inv (norm u + 1) * (norm u + 1)
+        = (norm (T u) - opNorm T h * norm u) * ((norm u + 1) * Field.inv (norm u + 1)) := by ring
+    rw [r, iu, Ring.mul_one]
+  have r1 : E * (norm u + 1) = E * norm u + E := by ring
+  have r2 : (opNorm T h + E) * norm u = opNorm T h * norm u + E * norm u := by ring
+  linarith
+
+/-- **`‖S + T‖ ≤ ‖S‖ + ‖T‖`**. -/
+theorem opNorm_add {S T : V → W} (hS : ∃ C, IsBound S C) (hT : ∃ C, IsBound T C)
+    (hST : ∃ C, IsBound (fun u => add (S u) (T u)) C) :
+    opNorm (fun u => add (S u) (T u)) hST ≤ opNorm S hS + opNorm T hT := by
+  apply opNorm_le hST
+  apply isBound_iff.mpr
+  have n1 := opNorm_nonneg hS
+  have n2 := opNorm_nonneg hT
+  refine ⟨by linarith, fun u => ?_⟩
+  show norm (add (S u) (T u)) ≤ (opNorm S hS + opNorm T hT) * norm u
+  have a := norm_add (S u) (T u)
+  have b := bound_opNorm hS u
+  have c := bound_opNorm hT u
+  have r : (opNorm S hS + opNorm T hT) * norm u = opNorm S hS * norm u + opNorm T hT * norm u := by
+    ring
+  linarith
+
+end Functional
+
+end Leemath

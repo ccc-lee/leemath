@@ -1,0 +1,129 @@
+-- Tests for the `trig` batch: Log, Trig, TaylorN, Cesaro, FTC, IntegralCS, IntegralTest,
+-- LatticeRiemann, Fubini.
+import Leemath.Log
+import Leemath.Trig
+import Leemath.TaylorN
+import Leemath.Cesaro
+import Leemath.FTC
+import Leemath.IntegralCS
+import Leemath.IntegralTest
+import Leemath.LatticeRiemann
+import Leemath.Fubini
+
+open Leemath Leemath.LinearOrderedField Leemath.Field Leemath.Real Leemath.RealAnalysis
+  Leemath.Series
+
+namespace TrigTest
+
+/-! ## Log -/
+
+example {y : Real} (hy : 0 < y) : Series.exp (Log.log y) = y := Log.exp_log hy
+
+example (x : Real) : Log.log (Series.exp x) = x := Log.log_exp x
+
+example : Log.log 1 = 0 := Log.log_one
+
+example {x y : Real} (hx : 0 < x) (hy : 0 < y) : Log.log (x * y) = Log.log x + Log.log y :=
+  Log.log_mul hx hy
+
+example {x y : Real} (hx : 0 < x) (hxy : x < y) : Log.log x < Log.log y := Log.log_lt_log hx hxy
+
+example {y : Real} (hy : 0 < y) : HasDerivAt Log.log y (inv y) := Log.deriv_log hy
+
+/-! ## Trig -/
+
+example : Trig.sin 0 = 0 := Trig.sin_zero
+
+example : Trig.cos 0 = 1 := Trig.cos_zero
+
+example (x : Real) : HasDerivAt Trig.sin x (Trig.cos x) := Trig.deriv_sin x
+
+example (x : Real) : HasDerivAt Trig.cos x (-Trig.sin x) := Trig.deriv_cos x
+
+example (x : Real) : Trig.sin x * Trig.sin x + Trig.cos x * Trig.cos x = 1 :=
+  Trig.sin_sq_add_cos_sq x
+
+example (x y : Real) : Trig.sin (x + y) = Trig.sin x * Trig.cos y + Trig.cos x * Trig.sin y :=
+  (Trig.sin_add_cos_add x y).left
+
+example (x y : Real) : Trig.cos (x + y) = Trig.cos x * Trig.cos y - Trig.sin x * Trig.sin y :=
+  (Trig.sin_add_cos_add x y).right
+
+/-! ## TaylorN -/
+
+example (f : Nat → Real → Real) {a x : Real} (n : Nat) (hax : a < x)
+    (hd : ∀ k, k ≤ n → ∀ t, a ≤ t → t ≤ x → HasDerivAt (f k) t (f (k + 1) t)) :
+    ∃ ξ, a < ξ ∧ ξ < x ∧
+      f 0 x - Exp.taylorSum f x a n = f (n + 1) ξ * expTerm (x - a) (n + 1) :=
+  Exp.taylor f n hax hd
+
+example {x : Real} (hx : 0 < x) (n : Nat) :
+    ∃ ξ, 0 < ξ ∧ ξ < x ∧ exp x - partialSum (expTerm x) (n + 1) = exp ξ * expTerm x (n + 1) :=
+  Exp.exp_taylor hx n
+
+/-! ## Cesaro -/
+
+example {a : Nat → Real} {L : Real} (ha : SeqTendsTo a L) :
+    SeqTendsTo (fun n => partialSum a (n + 1) * inv (natCast n + 1)) L :=
+  cesaro ha
+
+/-! ## FTC -/
+
+example {F f : Real → Real} {a b : Real} (hab : a ≤ b) (hF : ContinuousOn F a b)
+    (hd : ∀ t, a < t → t < b → HasDerivAt F t (f t)) (hf : ContinuousOn f a b) :
+    Integral.integral f a b = F b - F a :=
+  FTC.ftc2 hab hF hd hf
+
+example {f : Real → Real} {a b x : Real} (hf : ContinuousOn f a b) (hax : a < x) (hxb : x < b) :
+    HasDerivAt (fun t => Integral.integral f a t) x (f x) :=
+  FTC.ftc1 hf hax hxb
+
+example {u v u' v' : Real → Real} {a b : Real} (hab : a ≤ b)
+    (hu : ∀ t, HasDerivAt u t (u' t)) (hv : ∀ t, HasDerivAt v t (v' t))
+    (hu' : ContinuousOn u' a b) (hv' : ContinuousOn v' a b) :
+    Integral.integral (fun x => u x * v' x) a b
+      = u b * v b - u a * v a - Integral.integral (fun x => u' x * v x) a b :=
+  FTC.integral_by_parts hab hu hv hu' hv'
+
+/-! ## IntegralCS -/
+
+example {f g : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (hg : ContinuousOn g a b) :
+    Integral.integral (fun x => f x * g x) a b * Integral.integral (fun x => f x * g x) a b
+      ≤ Integral.integral (fun x => f x * f x) a b * Integral.integral (fun x => g x * g x) a b :=
+  Integral.integral_cauchy_schwarz hab hf hg
+
+/-! ## IntegralTest -/
+
+example {f : Real → Real} (hc : ∀ b, ContinuousOn f 0 b)
+    (hmono : ∀ x y, 0 ≤ x → x ≤ y → f y ≤ f x) (n : Nat) :
+    partialSum (fun k => f (natCast k + 1)) n ≤ Integral.integral f 0 (natCast n) ∧
+      Integral.integral f 0 (natCast n) ≤ partialSum (fun k => f (natCast k)) n :=
+  Integral.integral_test hc hmono n
+
+example {f : Real → Real} (hc : ∀ b, ContinuousOn f 0 b)
+    (hmono : ∀ x y, 0 ≤ x → x ≤ y → f y ≤ f x) (hpos : ∀ x, 0 ≤ x → 0 ≤ f x)
+    {B : Real} (hB : ∀ n : Nat, Integral.integral f 0 (natCast n) ≤ B) :
+    ∃ S, HasSum (fun k => f (natCast k + 1)) S :=
+  Integral.integral_test_summable hc hmono hpos hB
+
+/-! ## LatticeRiemann -/
+
+example {f : Real → Real} (hf : ∀ x, ContinuousAt f x) {a b : Real} (hab : a < b) {ε : Real}
+    (hε : 0 < ε) :
+    ∃ h0, 0 < h0 ∧ ∀ (h c : Real) (k0 m : Nat), 0 < h → h ≤ h0 →
+      a < Integral.lat c h k0 0 → Integral.lat c h k0 0 ≤ a + h → Integral.lat c h k0 m ≤ b →
+      b < Integral.lat c h k0 (m + 1) →
+      abs (partialSum (fun i => h * f (Integral.lat c h k0 i)) (m + 1) - Integral.integral f a b)
+        ≤ ε :=
+  Integral.lattice_riemann hf hab hε
+
+/-! ## Fubini -/
+
+example {f : Real → Real → Real} {a b c d : Real} (hab : a ≤ b) (hcd : c ≤ d)
+    (hu : Integral.UnifOn2 f a b c d) :
+    Integral.integral (fun x => Integral.integral (f x) c d) a b
+      = Integral.integral (fun y => Integral.integral (fun x => f x y) a b) c d :=
+  Integral.fubini hab hcd hu
+
+end TrigTest

@@ -1,0 +1,125 @@
+-- Functional analysis and friends: Banach's fixed point theorem, bounded operators and the
+-- operator norm, inner product spaces, general topology, n-point Jensen, the golden ratio.
+import Leemath.BanachFixed
+import Leemath.BoundedOps
+import Leemath.InnerProduct
+import Leemath.GenTopology
+import Leemath.JensenN
+import Leemath.GoldenRatio
+
+open Leemath Leemath.LinearOrderedField Leemath.Real Leemath.RealAnalysis Leemath.Series
+  Leemath.Functional Leemath.TopSp
+
+namespace FunctionalTest
+
+/-! ## BanachFixed -/
+
+example {V : Type} [NormedVS V] {T : V → V} {k : Real} (hC : NormedVS.Complete V)
+    (hT : ∀ u v, NormedVS.norm (NormedVS.sub (T u) (T v)) ≤ k * NormedVS.norm (NormedVS.sub u v))
+    (hk0 : 0 ≤ k) (hk1 : k < 1) (x0 : V) :
+    ∃ x, T x = x ∧ (∀ y, T y = y → y = x) ∧ NormedVS.Tendsto (NormedVS.iter T x0) x :=
+  NormedVS.banach_fixed_point hC hT hk0 hk1 x0
+
+-- A contraction of the reals (`Real` is a Banach space).
+example {T : Real → Real} {k : Real}
+    (hT : ∀ u v, NormedVS.norm (NormedVS.sub (T u) (T v)) ≤ k * NormedVS.norm (NormedVS.sub u v))
+    (hk0 : 0 ≤ k) (hk1 : k < 1) : ∃ x, T x = x :=
+  let ⟨x, hx, _, _⟩ := NormedVS.banach_fixed_point real_complete hT hk0 hk1 0
+  ⟨x, hx⟩
+
+/-! ## BoundedOps -/
+
+example {V W : Type} [NormedVS V] [NormedVS W] (hW : NormedVS.Complete W) {T : Nat → V → W}
+    {C : Nat → Real} (hT : ∀ n, NormedVS.BoundedLinear (T n) (C n))
+    (hcau : ∀ ε, 0 < ε → ∃ N, ∀ m n, N ≤ m → N ≤ n → ∀ v,
+      NormedVS.norm (NormedVS.sub (T m v) (T n v)) ≤ ε * NormedVS.norm v) :
+    ∃ S : V → W, ∃ D, NormedVS.BoundedLinear S D ∧
+      ∀ ε, 0 < ε → ∃ N, ∀ n, N ≤ n → ∀ v,
+        NormedVS.norm (NormedVS.sub (T n v) (S v)) ≤ ε * NormedVS.norm v :=
+  bl_complete hW hT hcau
+
+example {V W : Type} [NormedVS V] [NormedVS W] {T : V → W} (h : ∃ C, IsBound T C) (u : V) :
+    NormedVS.norm (T u) ≤ opNorm T h * NormedVS.norm u :=
+  bound_opNorm h u
+
+example {V W : Type} [NormedVS V] [NormedVS W] {T : V → W} (h : ∃ C, IsBound T C) {C : Real}
+    (hC : IsBound T C) : 0 ≤ opNorm T h ∧ opNorm T h ≤ C :=
+  ⟨opNorm_nonneg h, opNorm_le h hC⟩
+
+example {V W : Type} [NormedVS V] [NormedVS W] {S T : V → W} (hS : ∃ C, IsBound S C)
+    (hT : ∃ C, IsBound T C) (hST : ∃ C, IsBound (fun u => NormedVS.add (S u) (T u)) C) :
+    opNorm (fun u => NormedVS.add (S u) (T u)) hST ≤ opNorm S hS + opNorm T hT :=
+  opNorm_add hS hT hST
+
+/-! ## InnerProduct -/
+
+example {V : Type} [InnerVS V] (u v : V) :
+    InnerVS.inner u v * InnerVS.inner u v ≤ InnerVS.inner u u * InnerVS.inner v v :=
+  InnerVS.cauchy_schwarz u v
+
+example {V : Type} [InnerVS V] (u v : V) :
+    InnerVS.inner (InnerVS.add u v) (InnerVS.add u v)
+      + InnerVS.inner (InnerVS.add u (InnerVS.smul (-1) v)) (InnerVS.add u (InnerVS.smul (-1) v))
+      = (1 + 1) * InnerVS.inner u u + (1 + 1) * InnerVS.inner v v :=
+  InnerVS.parallelogram u v
+
+example {V : Type} [InnerVS V] (e : Nat → V)
+    (horth : ∀ i j, InnerVS.inner (e i) (e j) = if i = j then 1 else 0) (u : V) (n : Nat) :
+    partialSum (fun i => InnerVS.inner u (e i) * InnerVS.inner u (e i)) n ≤ InnerVS.inner u u :=
+  InnerVS.bessel e horth u n
+
+-- Cauchy–Schwarz in `ℝ`: `(ab)² ≤ a²b²`.
+example (a b : Real) : (a * b) * (a * b) ≤ (a * a) * (b * b) :=
+  InnerVS.cauchy_schwarz (V := Real) a b
+
+/-! ## GenTopology -/
+
+example {α β : Type} {T : TopSpace α} {T' : TopSpace β} {f : α → β}
+    (hf : TopSp.Continuous T T' f) {K : Set α} (hK : T.IsCompact K) :
+    T'.IsCompact (Set.image f K) :=
+  compact_image hf hK
+
+example {α : Type} {T : TopSpace α} {K C : Set α} (hK : T.IsCompact K) (hC : T.IsClosed C)
+    (hCK : C ⊆ K) : T.IsCompact C :=
+  compact_of_closed_subset hK hC hCK
+
+example {α : Type} {T : TopSpace α} (hT : T.IsHausdorff) {K : Set α} (hK : T.IsCompact K) :
+    T.IsClosed K :=
+  closed_of_compact hT hK
+
+example {α β γ : Type} {T : TopSpace α} {T' : TopSpace β} {T'' : TopSpace γ} {f : α → β}
+    {g : β → γ} (hf : TopSp.Continuous T T' f) (hg : TopSp.Continuous T' T'' g) :
+    TopSp.Continuous T T'' (fun x => g (f x)) :=
+  continuous_comp hf hg
+
+-- The metric topology on `ℝ`.
+example : (metricTop Real Real).IsOpen Set.univ := (metricTop Real Real).open_univ
+
+/-! ## JensenN -/
+
+example {f : Real → Real} {a b : Real} (hf : ConvexOn f a b) {w p : Nat → Real}
+    (hw : ∀ k, 0 < w k) (hp : ∀ k, a ≤ p k ∧ p k ≤ b) (n : Nat) :
+    partialSum w (n + 1) * f (partialSum (fun k => w k * p k) (n + 1) * inv (partialSum w (n + 1)))
+      ≤ partialSum (fun k => w k * f (p k)) (n + 1) :=
+  jensen_n hf hw hp n
+
+example {f : Real → Real} {a b : Real} (hf : ConvexOn f a b) {w p : Nat → Real}
+    (hw : ∀ k, 0 < w k) (hp : ∀ k, a ≤ p k ∧ p k ≤ b) (n : Nat) (h1 : partialSum w (n + 1) = 1) :
+    f (partialSum (fun k => w k * p k) (n + 1)) ≤ partialSum (fun k => w k * f (p k)) (n + 1) :=
+  jensen_n_one hf hw hp n h1
+
+/-! ## GoldenRatio -/
+
+example : 2 < sqrt5 ∧ sqrt5 < 3 := sqrt5_bounds
+
+example (n : Nat) : natCast (NumberTheory.fib (n + 1)) - phi * natCast (NumberTheory.fib n)
+    = Leemath.npow psi n :=
+  fib_sub_phi n
+
+example : abs psi < 1 := abs_psi_lt_one
+
+example : SeqTendsTo (fun n => natCast (NumberTheory.fib (n + 2))
+    * inv (natCast (NumberTheory.fib (n + 1)))) phi :=
+  tendsTo_fib_ratio
+
+end FunctionalTest

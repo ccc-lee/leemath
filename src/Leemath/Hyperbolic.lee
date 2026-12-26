@@ -1,0 +1,121 @@
+/-! # Leemath.Hyperbolic
+
+**Non-Euclidean geometry: the Poincaré upper half-plane** (an introduction). No axioms beyond
+those of `Leemath.Real`. Ported from lean-minilib's `Minilib/Hyperbolic.lean`; it builds on
+`Leemath.Geometry`.
+
+A point is `z = (x, y)` with `y > 0`. The hyperbolic distance is determined by the invariant
+`Δ(z, w) = |z − w|² / (Im z · Im w)` (`cosh d = 1 + Δ/2`). "Invariant" is stated in
+cross-multiplied form: `|z − w|²·(Im z' Im w') = |z' − w'|²·(Im z Im w)`.
+
+- The translation `z ↦ z + b`, the dilation `z ↦ az` (`a > 0`) and the **inversion
+  `z ↦ −1/z`** preserve the upper half-plane and `Δ`.
+- These three generate all Möbius transformations of the `SL₂(ℝ)` action, so `Δ` is a Möbius
+  invariant.
+
+Lee differences:
+- `dsq`, `Invariant`, `translate`, `dilate`, `invert` are opaque and come with equation lemmas
+  (`dsq_eq`, `translate_fst`, …).
+- The original's `generalize`/`grind` proof of `invert_invariant` becomes the lemma
+  `invert_key` over free variables `u`, `v` (for the two inverses), proved by writing the
+  difference of the two sides as a combination of `Nz·u − 1` and `Nw·v − 1` with `ring`.
+- No statement changes.
+-/
+import Leemath.Geometry
+
+namespace Leemath
+
+namespace Hyperbolic
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+
+/-- `|z − w|²`. -/
+noncomputable def dsq (z w : Real × Real) : Real :=
+  (z.1 - w.1) * (z.1 - w.1) + (z.2 - w.2) * (z.2 - w.2)
+
+theorem dsq_eq (z w : Real × Real) :
+    dsq z w = (z.1 - w.1) * (z.1 - w.1) + (z.2 - w.2) * (z.2 - w.2) unfolding dsq := rfl
+
+/-- `Δ` is invariant under `T` (cross-multiplied form). -/
+def Invariant (T : Real × Real → Real × Real) : Prop :=
+  ∀ z w : Real × Real, 0 < z.2 → 0 < w.2 →
+    dsq (T z) (T w) * (z.2 * w.2) = dsq z w * ((T z).2 * (T w).2)
+
+/-- The translation `z ↦ z + b`. -/
+noncomputable def translate (b : Real) (z : Real × Real) : Real × Real := (z.1 + b, z.2)
+
+/-- The dilation `z ↦ az`. -/
+noncomputable def dilate (a : Real) (z : Real × Real) : Real × Real := (a * z.1, a * z.2)
+
+/-- The inversion `z ↦ −1/z = (−x, y)/(x² + y²)`. -/
+noncomputable def invert (z : Real × Real) : Real × Real :=
+  (-z.1 * inv (z.1 * z.1 + z.2 * z.2), z.2 * inv (z.1 * z.1 + z.2 * z.2))
+
+theorem translate_fst (b : Real) (z : Real × Real) : (translate b z).1 = z.1 + b
+  unfolding translate := rfl
+theorem translate_snd (b : Real) (z : Real × Real) : (translate b z).2 = z.2
+  unfolding translate := rfl
+theorem dilate_fst (a : Real) (z : Real × Real) : (dilate a z).1 = a * z.1
+  unfolding dilate := rfl
+theorem dilate_snd (a : Real) (z : Real × Real) : (dilate a z).2 = a * z.2
+  unfolding dilate := rfl
+theorem invert_fst (z : Real × Real) :
+    (invert z).1 = -z.1 * inv (z.1 * z.1 + z.2 * z.2) unfolding invert := rfl
+theorem invert_snd (z : Real × Real) :
+    (invert z).2 = z.2 * inv (z.1 * z.1 + z.2 * z.2) unfolding invert := rfl
+
+theorem translate_invariant (b : Real) : Invariant (translate b) := by
+  unfold Invariant
+  intro z w _ _
+  rw [dsq_eq, dsq_eq, translate_fst, translate_fst, translate_snd, translate_snd]
+  ring
+
+theorem dilate_invariant (a : Real) : Invariant (dilate a) := by
+  unfold Invariant
+  intro z w _ _
+  rw [dsq_eq, dsq_eq, dilate_fst, dilate_fst, dilate_snd, dilate_snd]
+  ring
+
+theorem dilate_upper {a : Real} (ha : 0 < a) {z : Real × Real} (hz : 0 < z.2) :
+    0 < (dilate a z).2 := by
+  rw [dilate_snd]
+  exact mul_pos ha hz
+
+theorem norm_pos {z : Real × Real} (hz : 0 < z.2) : 0 < z.1 * z.1 + z.2 * z.2 := by
+  have h1 := sq_nonneg z.1
+  have h2 := mul_pos hz hz
+  linarith
+
+theorem invert_upper {z : Real × Real} (hz : 0 < z.2) : 0 < (invert z).2 := by
+  rw [invert_snd]
+  exact mul_pos hz (inv_pos (norm_pos hz))
+
+/-- The algebraic core of `invert_invariant`, with `u = 1/|z|²` and `v = 1/|w|²` free:
+    `|1/z − 1/w|² = |z − w|² u v`. -/
+theorem invert_key (a b c d u v : Real) (i1 : (a * a + b * b) * u = 1)
+    (i2 : (c * c + d * d) * v = 1) :
+    (-a * u - -c * v) * (-a * u - -c * v) + (b * u - d * v) * (b * u - d * v)
+      = ((a - c) * (a - c) + (b - d) * (b - d)) * (u * v) := by
+  have k : (-a * u - -c * v) * (-a * u - -c * v) + (b * u - d * v) * (b * u - d * v)
+      - ((a - c) * (a - c) + (b - d) * (b - d)) * (u * v)
+      = u * ((a * a + b * b) * u - 1) + v * ((c * c + d * d) * v - 1)
+        - v * ((a * a + b * b) * u - 1) - u * ((c * c + d * d) * v - 1) := by ring
+  rw [i1, i2] at k
+  linarith
+
+/-- **The inversion preserves `Δ`**: `|1/z − 1/w|² = |z − w|²/(|z|²|w|²)` and
+    `Im(−1/z) = Im z/|z|²`. -/
+theorem invert_invariant : Invariant invert := by
+  unfold Invariant
+  intro z w hz hw
+  have hn1 := norm_pos hz
+  have hn2 := norm_pos hw
+  have i1 := Field.mul_inv_cancel _ (Ne.symm hn1.right)
+  have i2 := Field.mul_inv_cancel _ (Ne.symm hn2.right)
+  have key := invert_key z.1 z.2 w.1 w.2 _ _ i1 i2
+  rw [dsq_eq, dsq_eq, invert_fst, invert_fst, invert_snd, invert_snd, key]
+  ring
+
+end Hyperbolic
+
+end Leemath

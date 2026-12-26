@@ -1,0 +1,89 @@
+/-! # Leemath.IntegralTest
+
+**The inequalities of the integral test**: `f` continuous and nonincreasing on `[0, ∞)` ⇒
+`Σ_{k<n} f(k + 1) ≤ ∫₀ⁿ f ≤ Σ_{k<n} f(k)`. No axioms beyond those of `Leemath.Real` (it uses
+completeness: the integral exists). Ported from lean-minilib's `Minilib/IntegralTest.lean`.
+
+- On each piece `[k, k + 1]`, `f(k + 1) ≤ f ≤ f(k)`, so `f(k + 1) ≤ ∫ₖᵏ⁺¹ f ≤ f(k)`
+  (`integral_bounds`); then induction on `n` with additivity over intervals.
+- Corollary **`integral_test_summable`**: `f ≥ 0` and `∫₀ⁿ f ≤ B` for all `n` ⇒ `Σ f(k + 1)`
+  converges.
+
+Lee differences: the partial sums are unfolded with typed `partialSum_succ` equations (their
+terms are lambdas); `grind` steps are `ring`/`linarith`. No statement changes.
+-/
+import Leemath.Integral
+
+namespace Leemath
+
+namespace Integral
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Leemath.Series Classical
+
+theorem integral_self (f : Real → Real) (a : Real) (hf : ContinuousOn f a a) :
+    integral f a a = 0 := by
+  have h := integral_bounds (m := f a) (M := f a) (le_refl a) hf
+    (fun x h1 h2 => by
+      rw [le_antisymm _ _ h2 h1]
+      exact le_refl _)
+    (fun x h1 h2 => by
+      rw [le_antisymm _ _ h2 h1]
+      exact le_refl _)
+  have k : f a * (a - a) = 0 := by ring
+  rw [k] at h
+  exact le_antisymm _ _ h.right h.left
+
+/-- **The integral test inequalities** `Σ_{k<n} f(k+1) ≤ ∫₀ⁿ f ≤ Σ_{k<n} f(k)`. -/
+theorem integral_test {f : Real → Real} (hc : ∀ b, ContinuousOn f 0 b)
+    (hmono : ∀ x y, 0 ≤ x → x ≤ y → f y ≤ f x) (n : Nat) :
+    partialSum (fun k => f (natCast k + 1)) n ≤ integral f 0 (natCast n) ∧
+      integral f 0 (natCast n) ≤ partialSum (fun k => f (natCast k)) n := by
+  induction n with
+  | zero =>
+    rw [partialSum_zero_eq, partialSum_zero_eq, natCast_zero, integral_self f 0 (hc 0)]
+    exact ⟨le_refl 0, le_refl 0⟩
+  | succ n ih =>
+    have h0 := natCast_nonneg n
+    have h1 : natCast n ≤ natCast n + 1 := by linarith
+    have hs := integral_add_interval (f := f) (a := 0) (b := natCast n) (c := natCast n + 1) h0
+      h1 (hc _)
+    have hseg := integral_bounds (f := f) (a := natCast n) (b := natCast n + 1)
+      (m := f (natCast n + 1)) (M := f (natCast n)) h1
+      (continuousOn_sub (hc (natCast n + 1)) h0 (le_refl _))
+      (fun x h1 h2 => hmono x _ (le_trans _ _ _ h0 h1) h2)
+      (fun x h1 h2 => hmono _ x h0 h1)
+    have k1 : f (natCast n + 1) * (natCast n + 1 - natCast n) = f (natCast n + 1) := by ring
+    have k2 : f (natCast n) * (natCast n + 1 - natCast n) = f (natCast n) := by ring
+    rw [k1, k2] at hseg
+    have p1 : partialSum (fun k => f (natCast k + 1)) (n + 1)
+        = partialSum (fun k => f (natCast k + 1)) n + f (natCast n + 1) :=
+      partialSum_succ (fun k => f (natCast k + 1)) n
+    have p2 : partialSum (fun k => f (natCast k)) (n + 1)
+        = partialSum (fun k => f (natCast k)) n + f (natCast n) :=
+      partialSum_succ (fun k => f (natCast k)) n
+    rw [p1, p2, natCast_succ, hs]
+    have ih1 := ih.left
+    have ih2 := ih.right
+    have s1 := hseg.left
+    have s2 := hseg.right
+    constructor
+    · linarith
+    · linarith
+
+/-- **The integral test (convergence)**: `f ≥ 0` nonincreasing, `∫₀ⁿ f ≤ B` ⇒ `Σ f(k + 1)`
+    converges. -/
+theorem integral_test_summable {f : Real → Real} (hc : ∀ b, ContinuousOn f 0 b)
+    (hmono : ∀ x y, 0 ≤ x → x ≤ y → f y ≤ f x) (hpos : ∀ x, 0 ≤ x → 0 ≤ f x)
+    {B : Real} (hB : ∀ n : Nat, integral f 0 (natCast n) ≤ B) :
+    ∃ S, HasSum (fun k => f (natCast k + 1)) S := by
+  have h0 : ∀ k : Nat, 0 ≤ f (natCast k + 1) := fun k => hpos _ (le_of_lt (natCast_succ_pos k))
+  obtain ⟨S, hS, _⟩ := monotone_convergence (partialSum_mono (u := fun k => f (natCast k + 1)) h0)
+    ⟨B, fun n => le_trans _ _ _ (integral_test hc hmono n).left (hB n)⟩
+  refine ⟨S, ?_⟩
+  unfold HasSum
+  exact hS
+
+end Integral
+
+end Leemath

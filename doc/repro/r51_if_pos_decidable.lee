@@ -1,0 +1,16 @@
+import Leemath.Set
+import Std.Classical
+namespace Leemath
+open Classical
+noncomputable def ind {Ω : Type} (A : Set Ω) (x : Ω) : Nat := if x ∈ A then 1 else 0
+theorem ind_eq {Ω : Type} (A : Set Ω) (x : Ω) : ind A x = if x ∈ A then 1 else 0 unfolding ind := rfl
+-- works: a predicate with no `Decidable` instance of its own
+theorem ok {Ω : Type} (P : Ω → Prop) (x : Ω) (h : P x) : ind (fun y => P y) x = 1 := by
+  have hm : x ∈ (fun y => P y) := h
+  rw [ind_eq, if_pos hm]
+-- fails: the predicate `n < f y` is decidable
+theorem bad {Ω : Type} (f : Ω → Nat) (n : Nat) (x : Ω) (h : n < f x) :
+    ind (fun y => n < f y) x = 1 := by
+  have hm : x ∈ (fun y => n < f y) := h
+  rw [ind_eq, if_pos hm]
+end Leemath

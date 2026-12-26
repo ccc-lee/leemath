@@ -1,0 +1,403 @@
+/-! # Leemath.Fubini
+
+**Fubini's theorem** (for a function uniformly continuous on a rectangle, the iterated
+integrals can be swapped). No axioms beyond those of `Leemath.Real`; it only uses `Integral` and
+`PowerSeries` (whose `sumRange_comm` swaps a double sum). Ported from lean-minilib's
+`Minilib/Fubini.lean`.
+
+`ContinuousOn f a b` asks for **two-sided** continuity at the end points, which does not fit a
+function given only on the rectangle, so this module uses a **modulus of uniform continuity**
+instead: `UnifOn` (on `[a, b]`) and `UnifOn2` (on a rectangle), and works with the equal
+Riemann sums directly:
+
+- `R_tendsTo'`: a modulus of uniform continuity ⇒ the equal Riemann sums tend to the integral;
+  `R_approx`: with step `< δ` the sum is within `2ε(b − a)` of the integral.
+- `R_eq_sum`: the equal Riemann sum as the finite sum `Σᵢ f(a + i h)·h`.
+- **Fubini** (`fubini`): both iterated integrals are within `4ε(b − a)(d − c)` (roughly) of the
+  double Riemann sum `Σᵢ Σⱼ f(xᵢ, yⱼ) h k`, and the double sum can be swapped, so
+  `|I₁ − I₂| ≤ ε·K` for every `ε > 0`.
+
+Lee differences:
+- `UnifOn`, `UnifOn2` are opaque definitions, unfolded where used; the dot notation
+  `hu.swap` is written `UnifOn2.swap hu`.
+- Sums over lambdas are rewritten with typed `sumRange_*` equations (`rw` does not match up to
+  β); `grind`/`congr` steps are `ring`/`linarith`/`sumRange_congr`. No statement changes.
+-/
+import Leemath.Integral
+import Leemath.PowerSeries
+
+namespace Leemath
+
+namespace Integral
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Leemath.Binomial Classical
+
+/-- `f` is uniformly continuous on `[a, b]` (with a given modulus). -/
+def UnifOn (f : Real → Real) (a b : Real) : Prop :=
+  ∀ ε, 0 < ε → ∃ δ, 0 < δ ∧ ∀ p q, a ≤ p → p ≤ b → a ≤ q → q ≤ b → abs (p - q) < δ →
+    abs (f p - f q) ≤ ε
+
+/-- A modulus of uniform continuity ⇒ the equal Riemann sums are a Cauchy sequence. -/
+theorem R_cauchy' {f : Real → Real} {a b : Real} (hab : a ≤ b) (hu : UnifOn f a b) :
+    ∃ L, SeqTendsTo (R f a b) L := by
+  apply tendsTo_of_cauchy
+  unfold IsCauchy
+  intro ε hε
+  have hK : 0 < (b - a + 1) + (b - a + 1) := by
+    have := sub_nonneg hab
+    linarith
+  obtain ⟨ε₀, hε₀e⟩ : ∃ ε₀, ε₀ = ε * inv ((b - a + 1) + (b - a + 1)) := ⟨_, rfl⟩
+  have hε₀ : 0 < ε₀ := by
+    rw [hε₀e]
+    exact mul_pos hε (inv_pos hK)
+  have hε₀K : ε₀ * ((b - a + 1) + (b - a + 1)) = ε := by
+    rw [hε₀e, Ring.mul_assoc, Field.inv_mul_cancel _ (Ne.symm hK.right), Ring.mul_one]
+  unfold UnifOn at hu
+  obtain ⟨δ, hδ, hmod⟩ := hu ε₀ hε₀
+  obtain ⟨N, hN⟩ := step_small a b hδ
+  refine ⟨N, fun m n hm hn => ?_⟩
+  rw [R_eq, R_eq]
+  have hmn := rsum_close (le_of_lt hε₀) hmod (unif_sorted' hab m) (unif_sorted' hab n)
+    (by
+      rw [unif_eq]
+      exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN m hm)) a (m + 1))
+    (by
+      rw [unif_eq]
+      exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN n hn)) a (n + 1))
+    (unif_last a b m) (unif_last a b n)
+  linarith
+
+theorem R_tendsTo' {f : Real → Real} {a b : Real} (hab : a ≤ b) (hu : UnifOn f a b) :
+    SeqTendsTo (R f a b) (integral f a b) := by
+  have h := R_cauchy' hab hu
+  unfold integral
+  rw [dif_pos h]
+  exact Classical.choose_spec h
+
+/-- Step `< δ` (`δ` a modulus for `ε`) ⇒ `|R f a b n − ∫ₐᵇ f| ≤ 2ε(b − a)`. -/
+theorem R_approx {f : Real → Real} {a b ε δ : Real} (hab : a ≤ b) (hu : UnifOn f a b) (hε : 0 ≤ ε)
+    (hmod : ∀ p q, a ≤ p → p ≤ b → a ≤ q → q ≤ b → abs (p - q) < δ → abs (f p - f q) ≤ ε)
+    (hδ : 0 < δ) {n : Nat} (hn : step a b n < δ) :
+    abs (R f a b n - integral f a b) ≤ (ε + ε) * (b - a) := by
+  obtain ⟨N, hN⟩ := step_small a b hδ
+  have hlim : SeqTendsTo (fun m => R f a b n + -R f a b (m + N)) (R f a b n + -integral f a b) :=
+    seq_add (seq_const (R f a b n)) (seq_neg (seq_shift' N (R_tendsTo' hab hu)))
+  refine abs_le_of_tendsTo hlim (fun m => ?_)
+  show abs (R f a b n - R f a b (m + N)) ≤ (ε + ε) * (b - a)
+  rw [R_eq, R_eq]
+  exact rsum_close hε hmod (unif_sorted' hab n) (unif_sorted' hab (m + N))
+    (by
+      rw [unif_eq]
+      exact unif_fine hn a (n + 1))
+    (by
+      rw [unif_eq]
+      exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN (m + N) (by omega))) a _)
+    (unif_last a b n) (unif_last a b _)
+
+/-- The Riemann sum over equally spaced points as a finite sum. -/
+theorem rsum_unifPts (f : Real → Real) (h : Real) : ∀ (a : Real) (n : Nat),
+    rsum f a (unifPts a h n) = sumRange (fun i => f (a + natCast i * h) * h) n := by
+  intro a n
+  revert a
+  induction n with
+  | zero =>
+    intro a
+    rw [unifPts_zero, rsum_nil, sumRange_zero]
+  | succ n ih =>
+    intro a
+    rw [unifPts_succ, rsum_cons, ih (a + h)]
+    have sh : sumRange (fun i => f (a + natCast i * h) * h) (n + 1)
+        = f (a + natCast 0 * h) * h + sumRange (fun i => f (a + natCast (i + 1) * h) * h) n :=
+      sumRange_shift (fun i => f (a + natCast i * h) * h) n
+    have c0 : a + natCast 0 * h = a := by
+      rw [natCast_zero]
+      ring
+    have c1 : a + h - a = h := by ring
+    have hc : sumRange (fun i => f (a + h + natCast i * h) * h) n
+        = sumRange (fun i => f (a + natCast (i + 1) * h) * h) n :=
+      sumRange_congr (fun i _ => by
+        show f (a + h + natCast i * h) * h = f (a + natCast (i + 1) * h) * h
+        have e : a + h + natCast i * h = a + natCast (i + 1) * h := by
+          rw [natCast_succ]
+          ring
+        rw [e])
+    rw [sh, c0, c1, hc]
+
+theorem R_eq_sum (f : Real → Real) (a b : Real) (n : Nat) :
+    R f a b n = sumRange (fun i => f (a + natCast i * step a b n) * step a b n) (n + 1) := by
+  rw [R_eq, unif_eq]
+  exact rsum_unifPts f _ a (n + 1)
+
+/-- `(n + 1)·step = b − a`. -/
+theorem step_mul (a b : Real) (n : Nat) : natCast (n + 1) * step a b n = b - a := by
+  have h := unif_last a b n
+  rw [unif_eq, unif_lastPt] at h
+  linarith
+
+/-- A finite-sum estimate: `|uᵢ| ≤ B`, `h ≥ 0` ⇒ `|Σ_{i<N} uᵢ h| ≤ B·(N h)`. -/
+theorem abs_sum_le {u : Nat → Real} {B h : Real} (hh : 0 ≤ h) (N : Nat) :
+    (∀ i, i < N → abs (u i) ≤ B) → abs (sumRange (fun i => u i * h) N) ≤ B * (natCast N * h) := by
+  induction N with
+  | zero =>
+    intro _
+    rw [sumRange_zero, abs_zero, natCast_zero]
+    have k : B * ((0 : Real) * h) = 0 := by ring
+    rw [k]
+    exact le_refl 0
+  | succ N ih =>
+    intro hb
+    have ih' := ih (fun i hi => hb i (by omega))
+    have p : sumRange (fun i => u i * h) (N + 1) = sumRange (fun i => u i * h) N + u N * h :=
+      sumRange_succ (fun i => u i * h) N
+    rw [p, natCast_succ]
+    have h1 := abs_triangle (sumRange (fun i => u i * h) N) (u N * h)
+    rw [abs_mul, abs_of_nonneg hh] at h1
+    have h2 := mul_le_mul_right (hb N (by omega)) hh
+    have k : B * ((natCast N + 1) * h) = B * (natCast N * h) + B * h := by ring
+    rw [k]
+    linarith
+
+theorem sumRange_neg' (u : Nat → Real) (N : Nat) : sumRange (fun i => -u i) N = -sumRange u N := by
+  induction N with
+  | zero =>
+    rw [sumRange_zero, sumRange_zero]
+    ring
+  | succ N ih =>
+    rw [sumRange_succ, sumRange_succ, ih]
+    ring
+
+/-- The equally spaced points `a + i·h` (`i ≤ n + 1`) lie in `[a, b]`. -/
+theorem unif_pt_mem {a b : Real} (hab : a ≤ b) (n i : Nat) (hi : i ≤ n + 1) :
+    a ≤ a + natCast i * step a b n ∧ a + natCast i * step a b n ≤ b := by
+  have hs := step_nonneg hab n
+  have h1 := mul_nonneg (natCast_nonneg i) hs
+  have h2 := mul_le_mul_right (natCast_le_natCast hi) hs
+  have h3 := step_mul a b n
+  constructor
+  · linarith
+  · linarith
+
+/-- Pointwise within `ε` ⇒ the equal Riemann sums are within `ε(b − a)`. -/
+theorem abs_R_sub_le {f g : Real → Real} {a b ε : Real} (hab : a ≤ b)
+    (h : ∀ x, a ≤ x → x ≤ b → abs (f x - g x) ≤ ε) (n : Nat) :
+    abs (R f a b n - R g a b n) ≤ ε * (b - a) := by
+  have hs := step_nonneg hab n
+  rw [R_eq_sum, R_eq_sum]
+  have h1 : sumRange (fun i => (f (a + natCast i * step a b n) - g (a + natCast i * step a b n))
+        * step a b n) (n + 1)
+      = sumRange (fun i => f (a + natCast i * step a b n) * step a b n
+        + -(g (a + natCast i * step a b n) * step a b n)) (n + 1) :=
+    sumRange_congr (fun i _ => by
+      show (f (a + natCast i * step a b n) - g (a + natCast i * step a b n)) * step a b n
+        = f (a + natCast i * step a b n) * step a b n + -(g (a + natCast i * step a b n) * step a b n)
+      ring)
+  have h2 : sumRange (fun i => f (a + natCast i * step a b n) * step a b n
+        + -(g (a + natCast i * step a b n) * step a b n)) (n + 1)
+      = sumRange (fun i => f (a + natCast i * step a b n) * step a b n) (n + 1)
+        + sumRange (fun i => -(g (a + natCast i * step a b n) * step a b n)) (n + 1) :=
+    sumRange_add (fun i => f (a + natCast i * step a b n) * step a b n)
+      (fun i => -(g (a + natCast i * step a b n) * step a b n)) (n + 1)
+  have h3 : sumRange (fun i => -(g (a + natCast i * step a b n) * step a b n)) (n + 1)
+      = -sumRange (fun i => g (a + natCast i * step a b n) * step a b n) (n + 1) :=
+    sumRange_neg' (fun i => g (a + natCast i * step a b n) * step a b n) (n + 1)
+  have e : sumRange (fun i => f (a + natCast i * step a b n) * step a b n) (n + 1)
+      - sumRange (fun i => g (a + natCast i * step a b n) * step a b n) (n + 1)
+      = sumRange (fun i => (f (a + natCast i * step a b n) - g (a + natCast i * step a b n))
+          * step a b n) (n + 1) := by
+    rw [h1, h2, h3]
+  rw [e, ← step_mul a b n]
+  exact abs_sum_le (u := fun i => f (a + natCast i * step a b n) - g (a + natCast i * step a b n))
+    hs (n + 1) (fun i hi =>
+      h _ (unif_pt_mem hab n i (by omega)).left (unif_pt_mem hab n i (by omega)).right)
+
+theorem abs_sub_swap (x y : Real) : abs (x - y) = abs (y - x) := abs_sub_comm x y
+
+/-- Four estimates chained. -/
+theorem abs_chain {I₁ A S B I₂ p q r s : Real} (h1 : abs (A - I₁) ≤ p) (h2 : abs (A - S) ≤ q)
+    (h3 : abs (S - B) ≤ r) (h4 : abs (B - I₂) ≤ s) : abs (I₁ - I₂) ≤ p + q + r + s := by
+  have a1 := abs_le.mp h1
+  have a2 := abs_le.mp h2
+  have a3 := abs_le.mp h3
+  have a4 := abs_le.mp h4
+  have b1 := a1.left
+  have b2 := a1.right
+  have b3 := a2.left
+  have b4 := a2.right
+  have b5 := a3.left
+  have b6 := a3.right
+  have b7 := a4.left
+  have b8 := a4.right
+  exact abs_le.mpr ⟨by linarith, by linarith⟩
+
+/-! ## Uniform continuity on a rectangle and Fubini -/
+
+/-- `f` is uniformly continuous on the rectangle `[a, b] × [c, d]`. -/
+def UnifOn2 (f : Real → Real → Real) (a b c d : Real) : Prop :=
+  ∀ ε, 0 < ε → ∃ δ, 0 < δ ∧ ∀ x x' y y', a ≤ x → x ≤ b → a ≤ x' → x' ≤ b →
+    c ≤ y → y ≤ d → c ≤ y' → y' ≤ d → abs (x - x') < δ → abs (y - y') < δ →
+    abs (f x y - f x' y') ≤ ε
+
+theorem UnifOn2.swap {f : Real → Real → Real} {a b c d : Real} (hu : UnifOn2 f a b c d) :
+    UnifOn2 (fun y x => f x y) c d a b := by
+  unfold UnifOn2 at hu
+  unfold UnifOn2
+  intro ε hε
+  obtain ⟨δ, hδ, h⟩ := hu ε hε
+  exact ⟨δ, hδ, fun y y' x x' h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+    h x x' y y' h5 h6 h7 h8 h1 h2 h3 h4 h10 h9⟩
+
+/-- Fixing `x`: uniformly continuous in `y` (with the same modulus). -/
+theorem UnifOn2.slice {f : Real → Real → Real} {a b c d x : Real} (_hu : UnifOn2 f a b c d)
+    (hx1 : a ≤ x) (hx2 : x ≤ b) {ε δ : Real}
+    (hmod : ∀ x x' y y', a ≤ x → x ≤ b → a ≤ x' → x' ≤ b → c ≤ y → y ≤ d → c ≤ y' → y' ≤ d →
+      abs (x - x') < δ → abs (y - y') < δ → abs (f x y - f x' y') ≤ ε) (hδ : 0 < δ) :
+    ∀ p q, c ≤ p → p ≤ d → c ≤ q → q ≤ d → abs (p - q) < δ → abs (f x p - f x q) ≤ ε :=
+  fun p q h1 h2 h3 h4 h5 => hmod x x p q hx1 hx2 hx1 hx2 h1 h2 h3 h4
+    (by
+      rw [sub_self, abs_zero]
+      exact hδ) h5
+
+theorem UnifOn2.unifOn {f : Real → Real → Real} {a b c d x : Real} (hu : UnifOn2 f a b c d)
+    (hx1 : a ≤ x) (hx2 : x ≤ b) : UnifOn (f x) c d := by
+  have hu' := hu
+  unfold UnifOn2 at hu'
+  unfold UnifOn
+  intro ε hε
+  obtain ⟨δ, hδ, h⟩ := hu' ε hε
+  exact ⟨δ, hδ, UnifOn2.slice hu hx1 hx2 h hδ⟩
+
+/-- After integrating in `y`, uniformly continuous in `x`. -/
+theorem UnifOn2.integral_unifOn {f : Real → Real → Real} {a b c d : Real} (hcd : c ≤ d)
+    (hu : UnifOn2 f a b c d) : UnifOn (fun x => integral (f x) c d) a b := by
+  have hu' := hu
+  unfold UnifOn2 at hu'
+  unfold UnifOn
+  intro ε hε
+  have hK : 0 < d - c + 1 := by linarith
+  obtain ⟨ε', hε'e⟩ : ∃ ε', ε' = ε * inv (d - c + 1) := ⟨_, rfl⟩
+  have hε' : 0 < ε' := by
+    rw [hε'e]
+    exact mul_pos hε (inv_pos hK)
+  have hbd : ε' * (d - c) ≤ ε := by
+    have h1 := mul_le_mul_left (show d - c ≤ d - c + 1 by linarith) ε' (le_of_lt hε')
+    have k : ε' * (d - c + 1) = ε * (inv (d - c + 1) * (d - c + 1)) := by
+      rw [hε'e]
+      ring
+    rw [Field.inv_mul_cancel _ (Ne.symm hK.right)] at k
+    linarith
+  obtain ⟨δ, hδ, h⟩ := hu' ε' hε'
+  refine ⟨δ, hδ, fun p q h1 h2 h3 h4 h5 => ?_⟩
+  have hlim := seq_add (R_tendsTo' hcd (UnifOn2.unifOn hu h1 h2))
+    (seq_neg (R_tendsTo' hcd (UnifOn2.unifOn hu h3 h4)))
+  have hb := abs_le_of_tendsTo hlim (fun n => abs_R_sub_le hcd (fun y hy1 hy2 =>
+    h p q y y h1 h2 h3 h4 hy1 hy2 hy1 hy2 h5
+      (by
+        rw [sub_self, abs_zero]
+        exact hδ)) n)
+  show abs (integral (f p) c d - integral (f q) c d) ≤ ε
+  exact le_trans _ _ _ hb hbd
+
+/-- The double Riemann sum can be summed in either order. -/
+theorem R_R_comm (f : Real → Real → Real) (a b c d : Real) (n : Nat) :
+    R (fun x => R (f x) c d n) a b n = R (fun y => R (fun x => f x y) a b n) c d n := by
+  have L : R (fun x => R (f x) c d n) a b n
+      = sumRange (fun i => sumRange (fun j =>
+          f (a + natCast i * step a b n) (c + natCast j * step c d n) * step c d n * step a b n)
+          (n + 1)) (n + 1) := by
+    rw [R_eq_sum]
+    apply sumRange_congr
+    intro i _
+    show R (f (a + natCast i * step a b n)) c d n * step a b n = _
+    rw [R_eq_sum]
+    exact sumRange_mul (step a b n)
+      (fun j => f (a + natCast i * step a b n) (c + natCast j * step c d n) * step c d n) (n + 1)
+  have Rr : R (fun y => R (fun x => f x y) a b n) c d n
+      = sumRange (fun j => sumRange (fun i =>
+          f (a + natCast i * step a b n) (c + natCast j * step c d n) * step a b n * step c d n)
+          (n + 1)) (n + 1) := by
+    rw [R_eq_sum]
+    apply sumRange_congr
+    intro j _
+    show R (fun x => f x (c + natCast j * step c d n)) a b n * step c d n = _
+    rw [R_eq_sum]
+    exact sumRange_mul (step c d n)
+      (fun i => f (a + natCast i * step a b n) (c + natCast j * step c d n) * step a b n) (n + 1)
+  have C : sumRange (fun i => sumRange (fun j =>
+          f (a + natCast i * step a b n) (c + natCast j * step c d n) * step c d n * step a b n)
+          (n + 1)) (n + 1)
+      = sumRange (fun j => sumRange (fun i =>
+          f (a + natCast i * step a b n) (c + natCast j * step c d n) * step c d n * step a b n)
+          (n + 1)) (n + 1) :=
+    sumRange_comm (fun i j =>
+      f (a + natCast i * step a b n) (c + natCast j * step c d n) * step c d n * step a b n)
+      (n + 1) (n + 1)
+  rw [L, Rr, C]
+  apply sumRange_congr
+  intro j _
+  apply sumRange_congr
+  intro i _
+  show f (a + natCast i * step a b n) (c + natCast j * step c d n) * step c d n * step a b n
+    = f (a + natCast i * step a b n) (c + natCast j * step c d n) * step a b n * step c d n
+  ring
+
+/-- **Fubini's theorem**: `f` uniformly continuous on the rectangle ⇒
+    `∫ₐᵇ ∫_cᵈ f dy dx = ∫_cᵈ ∫ₐᵇ f dx dy`. -/
+theorem fubini {f : Real → Real → Real} {a b c d : Real} (hab : a ≤ b) (hcd : c ≤ d)
+    (hu : UnifOn2 f a b c d) :
+    integral (fun x => integral (f x) c d) a b = integral (fun y => integral (fun x => f x y) a b) c d := by
+  have hF := UnifOn2.integral_unifOn hcd hu
+  have hG : UnifOn (fun y => integral (fun x => f x y) a b) c d :=
+    UnifOn2.integral_unifOn hab (UnifOn2.swap hu)
+  have hba : 0 ≤ b - a := by linarith
+  have hdc : 0 ≤ d - c := by linarith
+  have hK : 0 ≤ (d - c + 1 + (d - c)) * (b - a) + (b - a + 1 + (b - a)) * (d - c)
+      + ((d - c + 1 + (d - c)) * (b - a) + (b - a + 1 + (b - a)) * (d - c)) := by
+    have := mul_nonneg (show 0 ≤ d - c + 1 + (d - c) by linarith) hba
+    have := mul_nonneg (show 0 ≤ b - a + 1 + (b - a) by linarith) hdc
+    linarith
+  refine Ring.sub_eq_zero (eq_zero_of_abs_le hK (fun ε hε => ?_))
+  have hu0 := hu
+  unfold UnifOn2 at hu0
+  have hF0 := hF
+  unfold UnifOn at hF0
+  have hG0 := hG
+  unfold UnifOn at hG0
+  obtain ⟨δ, hδ, hmod⟩ := hu0 ε hε
+  have hε1 : 0 < ε * (d - c + 1) := mul_pos hε (by linarith)
+  have hε2 : 0 < ε * (b - a + 1) := mul_pos hε (by linarith)
+  obtain ⟨δF, hδF, hmodF⟩ := hF0 (ε * (d - c + 1)) hε1
+  obtain ⟨δG, hδG, hmodG⟩ := hG0 (ε * (b - a + 1)) hε2
+  obtain ⟨N1, hN1⟩ := step_small a b (lt_min hδ hδF)
+  obtain ⟨N2, hN2⟩ := step_small c d (lt_min hδ hδG)
+  have hs1 := lt_of_le_of_lt (le_abs_self _) (hN1 (N1 + N2) (by omega))
+  have hs2 := lt_of_le_of_lt (le_abs_self _) (hN2 (N1 + N2) (by omega))
+  have hs1a := lt_of_lt_of_le hs1 (min_le_left _ _)
+  have hs1b := lt_of_lt_of_le hs1 (min_le_right _ _)
+  have hs2a := lt_of_lt_of_le hs2 (min_le_left _ _)
+  have hs2b := lt_of_lt_of_le hs2 (min_le_right _ _)
+  -- the outer integrals ≈ the outer Riemann sums
+  have e1 := R_approx hab hF (le_of_lt hε1) hmodF hδF hs1b
+  have e4 := R_approx hcd hG (le_of_lt hε2) hmodG hδG hs2b
+  -- the inner integrals ≈ the inner Riemann sums (same step)
+  have e2 := abs_R_sub_le (f := fun x => integral (f x) c d) (g := fun x => R (f x) c d (N1 + N2))
+    (ε := (ε + ε) * (d - c)) hab
+    (fun x hx1 hx2 => by
+      have h := R_approx hcd (UnifOn2.unifOn hu hx1 hx2) (le_of_lt hε)
+        (UnifOn2.slice hu hx1 hx2 hmod hδ) hδ hs2a
+      rw [abs_sub_swap] at h
+      exact h) (N1 + N2)
+  have e3 := abs_R_sub_le (f := fun y => R (fun x => f x y) a b (N1 + N2))
+    (g := fun y => integral (fun x => f x y) a b) (ε := (ε + ε) * (b - a)) hcd
+    (fun y hy1 hy2 => R_approx (f := fun x => f x y) hab (UnifOn2.unifOn (UnifOn2.swap hu) hy1 hy2)
+      (le_of_lt hε)
+      (UnifOn2.slice (UnifOn2.swap hu) hy1 hy2 (fun x x' y y' h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+        hmod y y' x x' h5 h6 h7 h8 h1 h2 h3 h4 h10 h9) hδ) hδ hs1a) (N1 + N2)
+  have rc := R_R_comm f a b c d (N1 + N2)
+  rw [rc] at e2
+  refine le_trans _ _ _ (abs_chain e1 e2 e3 e4) (le_of_eq ?_)
+  ring
+
+end Integral
+
+end Leemath

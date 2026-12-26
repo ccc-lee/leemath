@@ -1,0 +1,136 @@
+/-! # Leemath.IntegralCS
+
+**The Cauchy–Schwarz inequality for integrals** `(∫ fg)² ≤ ∫ f² · ∫ g²` (`f, g` continuous on
+`[a, b]`). No axioms beyond those of `Leemath.Real`. Ported from lean-minilib's
+`Minilib/IntegralCS.lean`.
+
+- `quad_nonneg`: `Q(s, t) = ∫ (s f + t g)² = s²A + 2st B + t²C ≥ 0` (`A = ∫ f²`, `B = ∫ fg`,
+  `C = ∫ g²`; linearity and monotonicity of the integral).
+- **`integral_cauchy_schwarz`**, without division: `Q(C, −B) = C(AC − B²)`,
+  `Q(B, −A) = A(AC − B²)`; when `A = C = 0`, `Q(1, ±1) ≥ 0` gives `B = 0`.
+
+Lee differences: the linearity rewrites are stated as typed equations (the integrands are
+lambdas, which `rw` does not match up to β); `generalize` is an `obtain` of an equation;
+`grind` steps are `ring`/`linarith`. No statement changes.
+-/
+import Leemath.Integral
+
+namespace Leemath
+
+namespace Integral
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Classical
+
+theorem continuousOn_mul {f g : Real → Real} {a b : Real} (hf : ContinuousOn f a b)
+    (hg : ContinuousOn g a b) : ContinuousOn (fun x => f x * g x) a b := by
+  unfold ContinuousOn at hf hg
+  unfold ContinuousOn
+  intro x h1 h2
+  exact continuousAt_mul (hf x h1 h2) (hg x h1 h2)
+
+theorem continuousOn_const_mul (c : Real) {f : Real → Real} {a b : Real} (hf : ContinuousOn f a b) :
+    ContinuousOn (fun x => c * f x) a b := by
+  unfold ContinuousOn at hf
+  unfold ContinuousOn
+  intro x h1 h2
+  exact continuousAt_const_mul c (hf x h1 h2)
+
+theorem continuousOn_add {f g : Real → Real} {a b : Real} (hf : ContinuousOn f a b)
+    (hg : ContinuousOn g a b) : ContinuousOn (fun x => f x + g x) a b := by
+  unfold ContinuousOn at hf hg
+  unfold ContinuousOn
+  intro x h1 h2
+  exact continuousAt_add (hf x h1 h2) (hg x h1 h2)
+
+/-- `∫ (s f + t g)² ≥ 0`, expanded as a quadratic form in `A`, `B`, `C`. -/
+theorem quad_nonneg {f g : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (hg : ContinuousOn g a b) (s t : Real) :
+    0 ≤ s * s * integral (fun x => f x * f x) a b + (s * t + s * t) * integral (fun x => f x * g x) a b
+      + t * t * integral (fun x => g x * g x) a b := by
+  have cff := continuousOn_mul hf hf
+  have cfg := continuousOn_mul hf hg
+  have cgg := continuousOn_mul hg hg
+  have cA : ContinuousOn (fun x => s * s * (f x * f x)) a b := continuousOn_const_mul (s * s) cff
+  have cB : ContinuousOn (fun x => (s * t + s * t) * (f x * g x)) a b :=
+    continuousOn_const_mul (s * t + s * t) cfg
+  have cC : ContinuousOn (fun x => t * t * (g x * g x)) a b := continuousOn_const_mul (t * t) cgg
+  have cAB : ContinuousOn (fun x => s * s * (f x * f x) + (s * t + s * t) * (f x * g x)) a b :=
+    continuousOn_add cA cB
+  have cABC : ContinuousOn (fun x => s * s * (f x * f x) + (s * t + s * t) * (f x * g x)
+      + t * t * (g x * g x)) a b := continuousOn_add cAB cC
+  have c0 : ContinuousOn (fun _ => (0 : Real)) a b := by
+    unfold ContinuousOn
+    intro x _ _
+    exact continuousAt_const 0 x
+  have hm : integral (fun _ => (0 : Real)) a b ≤ integral (fun x => s * s * (f x * f x)
+      + (s * t + s * t) * (f x * g x) + t * t * (g x * g x)) a b :=
+    integral_mono hab c0 cABC (fun x _ _ => by
+      show (0 : Real) ≤ s * s * (f x * f x) + (s * t + s * t) * (f x * g x) + t * t * (g x * g x)
+      have h1 := sq_nonneg (s * f x + t * g x)
+      have k : (s * f x + t * g x) * (s * f x + t * g x)
+          = s * s * (f x * f x) + (s * t + s * t) * (f x * g x) + t * t * (g x * g x) := by ring
+      linarith)
+  have i0 : integral (fun _ => (0 : Real)) a b = 0 * (b - a) := integral_const 0 a b
+  have i0' : (0 : Real) * (b - a) = 0 := by ring
+  have i1 : integral (fun x => s * s * (f x * f x) + (s * t + s * t) * (f x * g x)
+      + t * t * (g x * g x)) a b
+      = integral (fun x => s * s * (f x * f x) + (s * t + s * t) * (f x * g x)) a b
+        + integral (fun x => t * t * (g x * g x)) a b := integral_add hab cAB cC
+  have i2 : integral (fun x => s * s * (f x * f x) + (s * t + s * t) * (f x * g x)) a b
+      = integral (fun x => s * s * (f x * f x)) a b
+        + integral (fun x => (s * t + s * t) * (f x * g x)) a b := integral_add hab cA cB
+  have i3 : integral (fun x => s * s * (f x * f x)) a b = s * s * integral (fun x => f x * f x) a b :=
+    integral_const_mul (s * s) hab cff
+  have i4 : integral (fun x => (s * t + s * t) * (f x * g x)) a b
+      = (s * t + s * t) * integral (fun x => f x * g x) a b :=
+    integral_const_mul (s * t + s * t) hab cfg
+  have i5 : integral (fun x => t * t * (g x * g x)) a b = t * t * integral (fun x => g x * g x) a b :=
+    integral_const_mul (t * t) hab cgg
+  linarith
+
+theorem nonneg_of_pos_mul {c x : Real} (hc : 0 < c) (h : 0 ≤ c * x) : 0 ≤ x := by
+  by_cases hx : x < 0
+  · have h1 := mul_lt_mul_left hx hc
+    have k : c * 0 = 0 := by ring
+    linarith
+  · exact le_of_not_lt hx
+
+/-- **The Cauchy–Schwarz inequality for integrals** `(∫ fg)² ≤ ∫ f² · ∫ g²`. -/
+theorem integral_cauchy_schwarz {f g : Real → Real} {a b : Real} (hab : a ≤ b)
+    (hf : ContinuousOn f a b) (hg : ContinuousOn g a b) :
+    integral (fun x => f x * g x) a b * integral (fun x => f x * g x) a b
+      ≤ integral (fun x => f x * f x) a b * integral (fun x => g x * g x) a b := by
+  have Q := quad_nonneg hab hf hg
+  obtain ⟨A, hA⟩ : ∃ A, integral (fun x => f x * f x) a b = A := ⟨_, rfl⟩
+  obtain ⟨B, hB⟩ : ∃ B, integral (fun x => f x * g x) a b = B := ⟨_, rfl⟩
+  obtain ⟨C, hC⟩ : ∃ C, integral (fun x => g x * g x) a b = C := ⟨_, rfl⟩
+  rw [hA, hB, hC] at Q
+  rw [hA, hB, hC]
+  have q1 := Q C (-B)
+  have q2 := Q B (-A)
+  have q3 := Q 1 1
+  have q4 := Q 1 (-1)
+  have q5 := Q 1 0
+  have q6 := Q 0 1
+  by_cases hCp : 0 < C
+  · have k : C * C * A + (C * -B + C * -B) * B + -B * -B * C = C * (A * C - B * B) := by ring
+    have := nonneg_of_pos_mul hCp (x := A * C - B * B) (by linarith)
+    linarith
+  · by_cases hAp : 0 < A
+    · have k : B * B * A + (B * -A + B * -A) * B + -A * -A * C = A * (A * C - B * B) := by ring
+      have := nonneg_of_pos_mul hAp (x := A * C - B * B) (by linarith)
+      linarith
+    · have k5 : 1 * 1 * A + (1 * 0 + 1 * 0) * B + 0 * 0 * C = A := by ring
+      have k6 : 0 * 0 * A + (0 * 1 + 0 * 1) * B + 1 * 1 * C = C := by ring
+      have k3 : 1 * 1 * A + (1 * 1 + 1 * 1) * B + 1 * 1 * C = A + (B + B) + C := by ring
+      have k4 : 1 * 1 * A + (1 * -1 + 1 * -1) * B + -1 * -1 * C = A - (B + B) + C := by ring
+      have hA0 : A = 0 := le_antisymm _ _ (le_of_not_lt hAp) (by linarith)
+      have hC0 : C = 0 := le_antisymm _ _ (le_of_not_lt hCp) (by linarith)
+      have hB0 : B = 0 := le_antisymm _ _ (by linarith) (by linarith)
+      rw [hA0, hB0, hC0]
+      exact le_refl _
+
+end Integral
+
+end Leemath

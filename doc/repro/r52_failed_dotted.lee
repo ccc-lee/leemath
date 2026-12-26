@@ -1,0 +1,8 @@
+-- With `--all-errors`, a use of a dotted name whose declaration failed earlier reports
+-- "no field or function `g` for `Q`" instead of saying that `Q.g` failed to check.
+def Q (n : Nat) : Prop := n = n
+
+theorem Q.g (n : Nat) : Q n := by
+  exact Nat.le_refl n
+
+example (n : Nat) : Q n := Q.g n
