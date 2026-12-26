@@ -1,0 +1,13 @@
+-- A failing `rw` inside `try` (or a failing `first` branch) leaves its unsolved instance
+-- metavariable behind: the theorem is then refused with "failed to synthesize instance",
+-- although the goal is closed by the next tactic.
+import Std.Arith
+
+class C (α : Type) where
+  z : α
+
+theorem c_eq {α : Type} [C α] : (C.z : α) = C.z := rfl
+
+theorem t (n : Nat) : n + 0 = n := by
+  try rw [c_eq]
+  omega

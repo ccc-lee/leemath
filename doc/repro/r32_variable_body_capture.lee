@@ -1,0 +1,16 @@
+-- A `variable {n : Nat}` is added to a theorem as an extra implicit argument when the name `n`
+-- only occurs in the proof body, as a pattern variable that shadows it (`| n + 1 => by ... n ...`).
+-- The statement does not mention `n`, so every use of `f` fails with "could not infer an
+-- implicit argument of type `Nat`". Expected: variables are included only when the statement
+-- (or an instance) needs them, as in Lean.
+import Std.Arith
+
+variable {n : Nat}
+
+theorem f : (m : Nat) → m + 0 = m
+  | 0 => rfl
+  | n + 1 => by
+    have h : n + 0 = n := by omega
+    omega
+
+example : (3 : Nat) + 0 = 3 := f 3

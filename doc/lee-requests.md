@@ -443,3 +443,116 @@ side of the `∨` from the negation of the other").
 **Workaround.** Local proofs, as listed.
 
 **Status.** requested 2026-12-26 (found porting Bertrand; fails on 1.4.17).
+
+## 29. A failing `rw` inside `try`/`first`/`repeat` leaks its instance metavariable
+
+**Request.** When a `rw` fails inside `try` (or in a failing `first` branch, or in the last
+round of `repeat`), its unsolved instance metavariables should be discarded with the failed
+branch. Today they stay behind, and the theorem is refused with "failed to synthesize instance"
+although every goal was closed.
+
+**Reproducer.** `doc/repro/r29_try_mvar_leak.lee`:
+
+```lean
+class C (α : Type) where
+  z : α
+
+theorem c_eq {α : Type} [C α] : (C.z : α) = C.z := rfl
+
+theorem t (n : Nat) : n + 0 = n := by
+  try rw [c_eq]
+  omega
+```
+
+fails with "failed to synthesize instance `C (?m4 n)`".
+
+**Workaround.** Give the rule its type arguments so nothing is left to infer
+(`try rw [← CommRing.intCast_zero (R := R)]` in the `mat_ring R` macro of `Leemath.Matrix`;
+`repeat rw [transpose_apply A]`).
+
+**Status.** requested 2026-12-26 (found porting the matrix chain; fails on 1.4.17).
+
+## 30. `rw … at h` cannot infer the rule's arguments when `h` contains an instance-using lambda
+
+**Request.** `rw [List.nil_append] at h` should work when `h : P ([] ++ l) ([] ++ l.map (fun s
+=> g s))` comes from `have h := P.mk [] l` and `g` needs an instance. Today it fails with
+"`rw`: could not infer every argument of the rule" (the reported type is that of an instance
+metavariable, not of `List.nil_append`).
+
+**Reproducer.** `doc/repro/r30_rw_lambda_instance.lee`:
+
+```lean
+class C (α : Type) where
+  op : α → α
+
+def g {α : Type} [C α] (a : α) : α := C.op a
+
+inductive P {α : Type} [C α] : List α → List α → Prop
+  | mk (pre l : List α) : P (pre ++ l) (pre ++ l.map (fun s => g s))
+
+theorem t {α : Type} [C α] (l : List α) : P l (l.map (fun s => g s)) := by
+  have h := P.mk [] l
+  rw [List.nil_append, List.nil_append] at h
+  exact h
+```
+
+**Workaround.** Give the rule's arguments explicitly
+(`rw [List.cons_append p pre (pv :: rest), …] at h` in `GaussElim.RowOp.cons` and
+`GaussElim.echelon_exists`).
+
+**Status.** requested 2026-12-26 (found porting the matrix chain; fails on 1.4.17).
+
+## 31. `variable` instances are not in scope in `inductive` and `structure` declarations
+
+**Request.** With `variable {α : Type} [C α]`, the constructors of an `inductive` (and the
+fields of a `structure`) should see the instance, as `def`s do. Today `c ≠ 0` in a constructor
+fails with "failed to synthesize instance `OfNat α 0`" while the same `c ≠ 0` in a `def` right
+above it elaborates.
+
+**Reproducer.** `doc/repro/r31_inductive_variable_inst.lee`:
+
+```lean
+class C (α : Type) where
+  z : α
+
+instance {α : Type} [C α] : OfNat α 0 := ⟨C.z⟩
+
+variable {α : Type} [C α]
+
+def q (c : α) : Prop := c ≠ 0
+
+inductive P : List α → Prop
+  | mk (c : α) (hc : c ≠ 0) : P [c]
+```
+
+**Workaround.** Repeat the binders on the declaration
+(`inductive RowOp {F : Type} [Field F] {n : Nat} : …` in `GaussElim`,
+`structure Basis {L : Type} [Field L] (F : Subfield L) …` in `FieldExt`).
+
+**Status.** requested 2026-12-26 (found porting the matrix chain; fails on 1.4.17).
+
+## 32. A `variable` mentioned only in a proof body becomes an argument of the theorem
+
+**Request.** A `variable {n : Nat}` should be included in a theorem only when its statement
+needs it. Today it is also included when `n` occurs only in the proof, even as a pattern
+variable that shadows it (`| n + 1 => by … n …`), so the theorem gets an extra implicit `n`
+that no use can infer ("could not infer an implicit argument of type `Nat`").
+
+**Reproducer.** `doc/repro/r32_variable_body_capture.lee`:
+
+```lean
+variable {n : Nat}
+
+theorem f : (m : Nat) → m + 0 = m
+  | 0 => rfl
+  | n + 1 => by
+    have h : n + 0 = n := by omega
+    omega
+
+example : (3 : Nat) + 0 = 3 := f 3
+```
+
+**Workaround.** Use a different name for the pattern variable (`| m + 1, sys => …` in
+`GaussElim.echelon_exists`).
+
+**Status.** requested 2026-12-26 (found porting the matrix chain; fails on 1.4.17).

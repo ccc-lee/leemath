@@ -1,0 +1,284 @@
+/-! # Leemath.Adjugate
+
+**Laplace expansion along any row** and the **adjugate** of the general determinant (any
+commutative ring). No axioms; depends only on `DetMul`.
+
+- `rowsUp i A`: move row `i` to the top (the other rows keep their order); a multilinear
+  alternating `D` has `D(rowsUp i A) = (−1)ⁱ D(A)` (`Multilinear.rowsUp_eq`, by `i` swaps).
+- **Expansion along row `i`** (`det_laplace_row`): `det A = Σⱼ (−1)^{i+j} Aᵢⱼ det(Mᵢⱼ)`, where
+  `Mᵢⱼ = minorRC A i j` drops row `i` and column `j`.
+- **The adjugate** `adj A` (`adj A i j = (−1)^{i+j} det(Mⱼᵢ)`) and **`A · adj A = det A · I`**
+  (`mul_adj`): `(A · adj A)ᵢₖ` is the expansion along row `k` of the matrix with row `k`
+  replaced by row `i`; for `i ≠ k` it has two equal rows, so it is 0.
+- Over a field: **`det A ≠ 0` ⇔ `A` has a right inverse** (`exists_right_inv_iff`); the
+  inverse is `(det A)⁻¹ adj A`.
+
+Expansion along columns and `adj A · A = det A · I` are in `Transpose`.
+
+Differences from lean-minilib: `rowsUp` uses the index map `upIdx` (an `if` on `r.val = 0`)
+instead of `Fin.cases`, so `moveRow_eq_rowsUp` is proved by extensionality rather than `rfl`.
+-/
+import Leemath.DetMul
+
+namespace Leemath
+
+namespace Matrix
+
+open Leemath.Ring Leemath.CommRing
+
+variable {R : Type} [CommRing R]
+
+/-! ## Moving a row to the top -/
+
+/-- The row index of `rowsUp i`: `0 ↦ i`, `r + 1 ↦ skip i r`. -/
+def upIdx {n : Nat} (i : Fin (n + 1)) (r : Fin (n + 1)) : Fin (n + 1) :=
+  if h : r.val = 0 then i else skip i ⟨r.val - 1, by have := r.isLt; omega⟩
+
+theorem upIdx_zero {n : Nat} (i : Fin (n + 1)) : upIdx i 0 = i := by
+  unfold upIdx
+  rw [dif_pos (Fin.val_zero _)]
+
+theorem upIdx_succ {n : Nat} (i : Fin (n + 1)) (r : Fin n) : upIdx i r.succ = skip i r := by
+  unfold upIdx
+  rw [dif_neg (by rw [Fin.val_succ]; omega)]
+  apply congrArg (skip i)
+  apply Fin.ext
+  show r.succ.val - 1 = r.val
+  rw [Fin.val_succ]
+
+theorem upIdx_val_spec {n : Nat} (j i : Fin (n + 1)) :
+    (i.val = 0 ∧ (upIdx j i).val = j.val)
+      ∨ (i.val ≠ 0 ∧ i.val - 1 < j.val ∧ (upIdx j i).val = i.val - 1)
+      ∨ (i.val ≠ 0 ∧ j.val ≤ i.val - 1 ∧ (upIdx j i).val = i.val) := by
+  cases n with
+  | zero =>
+    have e : i = 0 := Fin.ext (by have := i.isLt; rw [Fin.val_zero]; omega)
+    subst e
+    rw [upIdx_zero, Fin.val_zero]
+    exact Or.inl ⟨rfl, rfl⟩
+  | succ n =>
+    cases Fin.cases' i with
+    | inl hi =>
+      subst hi
+      rw [upIdx_zero, Fin.val_zero]
+      exact Or.inl ⟨rfl, rfl⟩
+    | inr hi =>
+      obtain ⟨i', hi'⟩ := hi
+      subst hi'
+      rw [upIdx_succ, Fin.val_succ]
+      rcases skip_val_spec j i' with ⟨h1, h2⟩ | ⟨h1, h2⟩
+      · exact Or.inr (Or.inl ⟨by omega, by omega, by omega⟩)
+      · exact Or.inr (Or.inr ⟨by omega, by omega, by omega⟩)
+
+/-- Row `i` moved to the top, the other rows after it in their order. -/
+def rowsUp {n : Nat} (i : Fin (n + 1)) (A : Mat (n + 1) R) : Mat (n + 1) R :=
+  fun r => A (upIdx i r)
+
+theorem rowsUp_apply {n : Nat} (i : Fin (n + 1)) (A : Mat (n + 1) R) (r : Fin (n + 1)) :
+    rowsUp i A r = A (upIdx i r) unfolding rowsUp := rfl
+
+theorem moveRow_eq_rowsUp {n : Nat} (j : Fin (n + 2)) : moveRow (R := R) j = rowsUp j one := by
+  funext i
+  rw [moveRow_apply, rowsUp_apply]
+  have e : moveIdx j i = upIdx j i := by
+    apply Fin.ext
+    rcases moveIdx_val_spec j i with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;>
+      rcases upIdx_val_spec j i with ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ | ⟨b1, b2, b3⟩ <;> omega
+  rw [e]
+
+theorem rowsUp_congr {n : Nat} (A : Mat (n + 1) R) {j j' i i' : Fin (n + 1)}
+    (h : (upIdx j i).val = (upIdx j' i').val) : rowsUp j A i = rowsUp j' A i' := by
+  rw [rowsUp_apply, rowsUp_apply, Fin.ext h]
+
+/-- **`D(rowsUp i A) = (−1)ⁱ D(A)`**: swapping rows 0 and `k + 1` of `rowsUp (k + 1) A` gives
+`rowsUp k A`. -/
+theorem Multilinear.rowsUp_eq {n : Nat} {D : Mat (n + 1) R → R} (hD : Multilinear D)
+    (hA : Alternating D) (A : Mat (n + 1) R) : (k : Nat) → (hk : k < n + 1) →
+    D (rowsUp ⟨k, hk⟩ A) = npow (-1 : R) k * D A
+  | 0, hk => by
+    rw [npow_neg_one_zero, Leemath.Ring.one_mul]
+    apply congrArg D
+    funext i
+    have e : upIdx ⟨0, hk⟩ i = i := by
+      apply Fin.ext
+      have hv0 : (Fin.mk 0 hk : Fin (n + 1)).val = 0 := rfl
+      rcases upIdx_val_spec ⟨0, hk⟩ i with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;> omega
+    rw [rowsUp_apply, e]
+  | k + 1, hk => by
+    have hvk : (Fin.mk (k + 1) hk : Fin (n + 1)).val = k + 1 := rfl
+    have hex : ∃ q : Fin (n + 1), q.val = k := ⟨⟨k, by omega⟩, rfl⟩
+    obtain ⟨q, hq⟩ := hex
+    have hz : ∃ z : Fin (n + 1), z.val = 0 := ⟨0, Fin.val_zero n⟩
+    obtain ⟨z, hz1⟩ := hz
+    have hsw : swapRows (rowsUp ⟨k + 1, hk⟩ A) z ⟨k + 1, hk⟩ = rowsUp q A := by
+      funext i
+      rw [swapRows_apply]
+      by_cases h0 : i = z
+      · subst h0
+        rw [if_pos rfl]
+        apply rowsUp_congr
+        rcases upIdx_val_spec ⟨k + 1, hk⟩ ⟨k + 1, hk⟩ with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;>
+          rcases upIdx_val_spec q i with ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ | ⟨b1, b2, b3⟩ <;>
+          omega
+      · rw [if_neg h0]
+        by_cases h1 : i = ⟨k + 1, hk⟩
+        · subst h1
+          rw [if_pos rfl]
+          apply rowsUp_congr
+          rcases upIdx_val_spec ⟨k + 1, hk⟩ z with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;>
+            rcases upIdx_val_spec q ⟨k + 1, hk⟩ with ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ | ⟨b1, b2, b3⟩ <;>
+            omega
+        · rw [if_neg h1]
+          apply rowsUp_congr
+          have v0 : i.val ≠ 0 := fun e => h0 (Fin.ext (by rw [hz1]; exact e))
+          have v1 : i.val ≠ k + 1 := fun e => h1 (Fin.ext e)
+          rcases upIdx_val_spec ⟨k + 1, hk⟩ i with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;>
+            rcases upIdx_val_spec q i with ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ | ⟨b1, b2, b3⟩ <;>
+            omega
+    have hne : z ≠ ⟨k + 1, hk⟩ := Fin.ne_of_val_ne (by omega)
+    have hs := Multilinear.swap hD hA (rowsUp ⟨k + 1, hk⟩ A) hne
+    have ihq : D (rowsUp q A) = npow (-1 : R) k * D A := by
+      have eq : q = ⟨k, by omega⟩ := Fin.ext hq
+      rw [eq]
+      exact Multilinear.rowsUp_eq hD hA A k (by omega)
+    rw [hsw, ihq] at hs
+    rw [npow_neg_one_succ]
+    have e : D (rowsUp ⟨k + 1, hk⟩ A) = -(-D (rowsUp ⟨k + 1, hk⟩ A)) := (neg_neg _).symm
+    rw [e, ← hs]
+    ring
+
+theorem npow_neg_one_mul_self : (i : Nat) → npow (-1 : R) i * npow (-1 : R) i = 1
+  | 0 => by
+    rw [npow_neg_one_zero, Leemath.Ring.mul_one]
+  | i + 1 => by
+    rw [npow_neg_one_succ]
+    have ih := npow_neg_one_mul_self (R := R) i
+    have e : -npow (-1 : R) i * -npow (-1 : R) i = npow (-1 : R) i * npow (-1 : R) i := by ring
+    rw [e, ih]
+
+/-! ## Expansion along any row -/
+
+/-- The minor dropping row `i` and column `j`. -/
+def minorRC {n : Nat} (A : Mat (n + 1) R) (i j : Fin (n + 1)) : Mat n R :=
+  fun r c => A (skip i r) (skip j c)
+
+theorem minorRC_apply {n : Nat} (A : Mat (n + 1) R) (i j : Fin (n + 1)) (r c : Fin n) :
+    minorRC A i j r c = A (skip i r) (skip j c) unfolding minorRC := rfl
+
+theorem det_multilinear (n : Nat) : Multilinear (det (R := R) n) := det_update_row n
+
+theorem det_alternating (n : Nat) : Alternating (det (R := R) n) := det_eq_zero_of_rows_eq n
+
+/-- Row `i` equal to `eⱼ`: `det = (−1)^{i+j} det(Mᵢⱼ)`. -/
+theorem det_updateRow_one {n : Nat} (A : Mat (n + 1) R) (i j : Fin (n + 1)) :
+    det (n + 1) (updateRow A i ((one : Mat (n + 1) R) j))
+      = npow (-1 : R) i.val * npow (-1 : R) j.val * det n (minorRC A i j) := by
+  have h := Multilinear.rowsUp_eq (det_multilinear (n + 1)) (det_alternating (n + 1))
+    (updateRow A i ((one : Mat (n + 1) R) j)) i.val i.isLt
+  have ei : (⟨i.val, i.isLt⟩ : Fin (n + 1)) = i := Fin.ext rfl
+  rw [ei] at h
+  -- moved up, row 0 is `eⱼ`, and the expansion along row 0 keeps only term `j`
+  have h0 : det (n + 1) (rowsUp i (updateRow A i ((one : Mat (n + 1) R) j)))
+      = npow (-1 : R) j.val * det n (minorRC A i j) := by
+    rw [det_succ]
+    have hm : ∀ k, minor (rowsUp i (updateRow A i ((one : Mat (n + 1) R) j))) k = minorRC A i k := by
+      intro k
+      funext r c
+      rw [minor_apply, rowsUp_apply, upIdx_succ, updateRow_ne A (skip_ne i r), minorRC_apply]
+    have e : ∀ k : Fin (n + 1), npow (-1 : R) k.val * (rowsUp i (updateRow A i ((one : Mat (n + 1) R) j)) 0 k
+        * det n (minor (rowsUp i (updateRow A i ((one : Mat (n + 1) R) j))) k))
+        = if j = k then npow (-1 : R) k.val * det n (minorRC A i k) else 0 := by
+      intro k
+      rw [hm, rowsUp_apply, upIdx_zero, updateRow_same, one_apply]
+      by_cases hk : j = k
+      · rw [if_pos hk, if_pos hk, Leemath.Ring.one_mul]
+      · rw [if_neg hk, if_neg hk, zero_mul, mul_zero]
+    rw [sumFin_congr (n + 1) e, sumFin_ite]
+  have h2 : npow (-1 : R) i.val * det (n + 1) (updateRow A i ((one : Mat (n + 1) R) j))
+      = npow (-1 : R) j.val * det n (minorRC A i j) := h.symm.trans h0
+  have hsq := npow_neg_one_mul_self (R := R) i.val
+  have e1 : det (n + 1) (updateRow A i ((one : Mat (n + 1) R) j))
+      = npow (-1 : R) i.val * (npow (-1 : R) i.val
+        * det (n + 1) (updateRow A i ((one : Mat (n + 1) R) j))) := by
+    rw [← Leemath.Ring.mul_assoc, hsq, Leemath.Ring.one_mul]
+  rw [e1, h2]
+  ring
+
+/-- **Laplace expansion along row `i`**: `det A = Σⱼ (−1)^{i+j} Aᵢⱼ det(Mᵢⱼ)`. -/
+theorem det_laplace_row {n : Nat} (A : Mat (n + 1) R) (i : Fin (n + 1)) :
+    det (n + 1) A = sumFin (n + 1)
+      (fun j => npow (-1 : R) i.val * npow (-1 : R) j.val * (A i j * det n (minorRC A i j))) := by
+  have e : det (n + 1) A = det (n + 1)
+      (updateRow A i (fun k => sumFin (n + 1) (fun j => A i j * (one : Mat (n + 1) R) j k))) := by
+    rw [← row_eq_sum (A i), updateRow_self]
+  have hs : det (n + 1)
+      (updateRow A i (fun k => sumFin (n + 1) (fun j => A i j * (one : Mat (n + 1) R) j k)))
+      = sumFin (n + 1) (fun j => A i j * det (n + 1) (updateRow A i ((one : Mat (n + 1) R) j))) :=
+    Multilinear.sum (det_multilinear (n + 1)) A i (n + 1) (fun j => A i j)
+      (fun j => (one : Mat (n + 1) R) j)
+  rw [e, hs]
+  apply sumFin_congr
+  intro j
+  rw [det_updateRow_one]
+  ring
+
+/-! ## The adjugate -/
+
+/-- **The adjugate**: `adj A i j = (−1)^{i+j} det(Mⱼᵢ)` (the transposed cofactor matrix). -/
+def adj {n : Nat} (A : Mat (n + 1) R) : Mat (n + 1) R :=
+  fun i j => npow (-1 : R) j.val * npow (-1 : R) i.val * det n (minorRC A j i)
+
+theorem adj_apply {n : Nat} (A : Mat (n + 1) R) (i j : Fin (n + 1)) :
+    adj A i j = npow (-1 : R) j.val * npow (-1 : R) i.val * det n (minorRC A j i)
+    unfolding adj := rfl
+
+/-- **`A · adj A = det A · I`**. -/
+theorem mul_adj {n : Nat} (A : Mat (n + 1) R) : A * adj A = smul (det (n + 1) A) one := by
+  apply ext
+  intro i k
+  -- replace row `k` by row `i` and expand along row `k`
+  have hL := det_laplace_row (updateRow A k (A i)) k
+  have hm : ∀ j, minorRC (updateRow A k (A i)) k j = minorRC A k j := by
+    intro j
+    funext r c
+    rw [minorRC_apply, minorRC_apply, updateRow_ne A (skip_ne k r)]
+  have hsum : sumFin (n + 1) (fun j => A i j * adj A j k) = det (n + 1) (updateRow A k (A i)) := by
+    rw [hL]
+    apply sumFin_congr
+    intro j
+    rw [adj_apply, updateRow_same, hm]
+    ring
+  rw [mul_apply, smul_apply, one_apply, hsum]
+  by_cases hik : i = k
+  · subst hik
+    rw [updateRow_self, if_pos rfl, Leemath.Ring.mul_one]
+  · rw [if_neg hik, det_alternating (n + 1) _ i k hik
+      (by rw [updateRow_ne A hik, updateRow_same]), mul_zero]
+
+/-! ## Inverses over a field -/
+
+/-- **`det A ≠ 0` ⇒ a right inverse**: `A · ((det A)⁻¹ adj A) = I`. -/
+theorem mul_inv {F : Type} [Field F] {n : Nat} (A : Mat (n + 1) F) (h : det (n + 1) A ≠ 0) :
+    A * smul (Field.inv (det (n + 1) A)) (adj A) = one := by
+  rw [mul_smul, mul_adj, smul_smul, CommRing.mul_comm, Field.mul_inv_cancel _ h, one_smul]
+
+/-- A right inverse ⇒ `det A · det B = 1`, so `det A ≠ 0` (over any commutative ring `det A`
+is a unit). -/
+theorem det_mul_eq_one {n : Nat} {A B : Mat n R} (h : A * B = one) : det n A * det n B = 1 := by
+  rw [← det_mul, h, det_one]
+
+/-- **Invertible ⇔ nonzero determinant** (over a field, right inverses). -/
+theorem exists_right_inv_iff {F : Type} [Field F] {n : Nat} (A : Mat (n + 1) F) :
+    (∃ B, A * B = one) ↔ det (n + 1) A ≠ 0 := by
+  constructor
+  · intro hB h0
+    obtain ⟨B, hB⟩ := hB
+    have h1 := det_mul_eq_one hB
+    rw [h0, zero_mul] at h1
+    exact Leemath.Ring.zero_ne_one h1
+  · intro h
+    exact ⟨_, mul_inv A h⟩
+
+end Matrix
+
+end Leemath

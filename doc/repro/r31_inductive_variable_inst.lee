@@ -1,0 +1,17 @@
+-- An instance binder from `variable` is not available in the constructors of an `inductive`
+-- (or the fields of a `structure`): `def q` below elaborates `c ≠ 0`, but the constructor of `P`
+-- fails with "failed to synthesize instance `OfNat α 0`". Expected: like Lean, the
+-- variables (and their instances) are in scope in the inductive's parameters.
+import Std.Arith
+
+class C (α : Type) where
+  z : α
+
+instance {α : Type} [C α] : OfNat α 0 := ⟨C.z⟩
+
+variable {α : Type} [C α]
+
+def q (c : α) : Prop := c ≠ 0
+
+inductive P : List α → Prop
+  | mk (c : α) (hc : c ≠ 0) : P [c]

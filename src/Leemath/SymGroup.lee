@@ -1,0 +1,815 @@
+/-! # Leemath.SymGroup
+
+**Group theory: the symmetric group, the sign of a permutation is a homomorphism, the
+alternating group.** No new axioms (the sign theorems need none; generation by transpositions
+uses excluded middle `em`). Depends on `QuotGroup` (normality of kernels) and
+`DetMul`/`Transpose` (multiplicativity of `det`, `det Aᵀ = det A`).
+
+- `Perm n`: permutations of `Fin n` (bijections packaged with their inverse), composition as
+  multiplication, forming a group: the **symmetric group** `Sₙ`.
+- `swap a b`: the transposition (exchange `a` and `b`, fix the rest). **Every permutation is a
+  product of transpositions** (`exists_prod_transpositions`): induction on the number of moved
+  points; if `σ a = b ≠ a` then `σ ∘ (a b)` fixes `b` and moves no new point.
+- **The sign** `sign σ` is the determinant of the permutation matrix (an integer matrix,
+  `permMatrix σ i j = [i = σ j]`). Multiplicativity is then almost free:
+  `permMatrix (σ τ) = permMatrix σ · permMatrix τ` plus `det_mul` give
+  **`sign (σ τ) = sign σ · sign τ`** (`sign_mul`); `permMatrix σ⁻¹ = (permMatrix σ)ᵀ` and
+  `det_transpose` give `sign σ · sign σ = 1`, so **`sign σ = ±1`**
+  (`sign_eq_one_or_neg_one`). This avoids the combinatorial parity-of-inversions argument.
+- **A transposition has sign `-1`** (`sign_swap`): its permutation matrix is the identity
+  with two rows swapped (`det_swapRows`).
+- The cycle `cycleOf [a₀, a₁, …, aₖ₋₁]` (`a₀ ↦ a₁ ↦ ⋯ ↦ aₖ₋₁ ↦ a₀`) is a product of `k − 1`
+  transpositions, so **`sign = (-1)^(k-1)`** (`sign_cycleOf`).
+- **The alternating group** `altGroup n` is the kernel of the sign homomorphism
+  `signHom : Sₙ → {±1}`, a **normal subgroup** by `ker_normal` (`altGroup_normal`).
+
+Differences from lean-minilib: Lee has no `CoeFun`, so a permutation is applied with
+`σ.toFun i` (the `_apply` lemmas are stated that way); `Int` is a `Leemath.CommRing` through
+the existing `NumberTheory.intCommRing` instead of a new instance; `support` counts with a
+local Bool-valued `countP` over a local `finList` (Lee core's `List.countP` is defined by
+`filter`, and there is no `List.finRange`), and `countP_le_of_subset`/`countP_lt_of_subset`
+are about that `countP`; `Sign1` is an `abbrev` of the subtype with named operations; powers
+`(-1)^k` are `Leemath.npow (-1) k`; the generalising inductions are recursive theorems.
+-/
+import Leemath.QuotGroup
+import Leemath.Transpose
+import Leemath.NumberTheory
+import Leemath.ListBasic
+import Leemath.Function
+
+namespace Leemath
+
+namespace SymGroup
+
+open Leemath.Group Leemath.Monoid Leemath.GroupHom
+
+variable {n : Nat}
+
+/-! ## Permutations and the symmetric group -/
+
+/-- A permutation of `Fin n`: a bijection packaged with its inverse. -/
+structure Perm (n : Nat) where
+  toFun : Fin n → Fin n
+  invFun : Fin n → Fin n
+  left_inv : ∀ i, invFun (toFun i) = i
+  right_inv : ∀ i, toFun (invFun i) = i
+
+/-- A permutation is determined by its action. -/
+theorem Perm.ext {σ τ : Perm n} (h : ∀ i, σ.toFun i = τ.toFun i) : σ = τ := by
+  cases σ with
+  | mk f fi hl hr =>
+    cases τ with
+    | mk g gi hl' hr' =>
+      have hfg : f = g := funext fun i => h i
+      subst hfg
+      have hgi : fi = gi := by
+        funext i
+        have e1 : fi i = fi (f (gi i)) := by rw [hr']
+        rw [e1, hl]
+      subst hgi
+      rfl
+
+/-- A permutation is injective. -/
+theorem Perm.injective (σ : Perm n) : Function.Injective σ.toFun := by
+  intro i j hij
+  have h := congrArg σ.invFun hij
+  rw [σ.left_inv, σ.left_inv] at h
+  exact h
+
+/-- A permutation is surjective. -/
+theorem Perm.surjective (σ : Perm n) : Function.Surjective σ.toFun :=
+  fun j => ⟨σ.invFun j, σ.right_inv j⟩
+
+/-- Composition: `(σ * τ) i = σ (τ i)` (first `τ`, then `σ`). -/
+def mulPerm (σ τ : Perm n) : Perm n where
+  toFun := fun i => σ.toFun (τ.toFun i)
+  invFun := fun i => τ.invFun (σ.invFun i)
+  left_inv i := by rw [σ.left_inv, τ.left_inv]
+  right_inv i := by rw [τ.right_inv, σ.right_inv]
+
+theorem mulPerm_apply (σ τ : Perm n) (i : Fin n) : (mulPerm σ τ).toFun i = σ.toFun (τ.toFun i)
+    unfolding mulPerm := rfl
+theorem mulPerm_invFun (σ τ : Perm n) (i : Fin n) :
+    (mulPerm σ τ).invFun i = τ.invFun (σ.invFun i) unfolding mulPerm := rfl
+
+/-- The identity permutation. -/
+def onePerm : Perm n where
+  toFun := fun i => i
+  invFun := fun i => i
+  left_inv _ := rfl
+  right_inv _ := rfl
+
+theorem onePerm_apply (i : Fin n) : (onePerm : Perm n).toFun i = i unfolding onePerm := rfl
+
+/-- The inverse permutation. -/
+def invPerm (σ : Perm n) : Perm n where
+  toFun := σ.invFun
+  invFun := σ.toFun
+  left_inv := σ.right_inv
+  right_inv := σ.left_inv
+
+theorem invPerm_apply (σ : Perm n) (i : Fin n) : (invPerm σ).toFun i = σ.invFun i
+    unfolding invPerm := rfl
+
+/-- **The group structure of the symmetric group** `Sₙ`: composition, the identity, the
+inverse permutation. -/
+instance permGroup {n : Nat} : Group (Perm n) where
+  mul := mulPerm
+  one := onePerm
+  inv := invPerm
+  mul_assoc := fun σ τ ρ => Perm.ext fun i => by
+    rw [mulPerm_apply, mulPerm_apply, mulPerm_apply, mulPerm_apply]
+  one_mul := fun σ => Perm.ext fun i => by rw [mulPerm_apply, onePerm_apply]
+  mul_one := fun σ => Perm.ext fun i => by rw [mulPerm_apply, onePerm_apply]
+  mul_left_inv := fun σ => Perm.ext fun i => by
+    rw [mulPerm_apply, invPerm_apply, onePerm_apply, σ.left_inv]
+
+theorem mul_apply (σ τ : Perm n) (i : Fin n) : (σ * τ).toFun i = σ.toFun (τ.toFun i) :=
+  mulPerm_apply σ τ i
+
+theorem one_apply (i : Fin n) : (one : Perm n).toFun i = i := onePerm_apply i
+
+theorem inv_apply (σ : Perm n) (i : Fin n) : (inv σ).toFun i = σ.invFun i := invPerm_apply σ i
+
+/-- `σ (σ⁻¹ i) = i`. -/
+theorem apply_inv_apply (σ : Perm n) (i : Fin n) : σ.toFun ((inv σ).toFun i) = i := by
+  rw [inv_apply, σ.right_inv]
+
+/-- `σ⁻¹ (σ i) = i`. -/
+theorem inv_apply_apply (σ : Perm n) (i : Fin n) : (inv σ).toFun (σ.toFun i) = i := by
+  rw [inv_apply, σ.left_inv]
+
+/-! ## Transpositions -/
+
+/-- The function exchanging `a` and `b`, fixing the rest. -/
+def swapFun (a b : Fin n) (i : Fin n) : Fin n :=
+  if i = a then b else if i = b then a else i
+
+theorem swapFun_def (a b i : Fin n) :
+    swapFun a b i = if i = a then b else if i = b then a else i unfolding swapFun := rfl
+
+theorem swapFun_apply_left (a b : Fin n) : swapFun a b a = b := by
+  rw [swapFun_def, if_pos rfl]
+
+theorem swapFun_apply_right {a b : Fin n} (h : b ≠ a) : swapFun a b b = a := by
+  rw [swapFun_def, if_neg h, if_pos rfl]
+
+theorem swapFun_apply_of_ne {a b i : Fin n} (ha : i ≠ a) (hb : i ≠ b) :
+    swapFun a b i = i := by
+  rw [swapFun_def, if_neg ha, if_neg hb]
+
+/-- `swapFun a b b = a` (unconditional: also when `a = b`). -/
+theorem swapFun_apply_right' (a b : Fin n) : swapFun a b b = a := by
+  cases em (b = a) with
+  | inl h =>
+    rw [h]
+    exact swapFun_apply_left a a
+  | inr h => exact swapFun_apply_right h
+
+/-- Swapping twice is the identity. -/
+theorem swapFun_involutive (a b : Fin n) (i : Fin n) :
+    swapFun a b (swapFun a b i) = i := by
+  cases em (i = a) with
+  | inl ha => rw [ha, swapFun_apply_left, swapFun_apply_right']
+  | inr ha =>
+    cases em (i = b) with
+    | inl hb => rw [hb, swapFun_apply_right', swapFun_apply_left]
+    | inr hb => rw [swapFun_apply_of_ne ha hb, swapFun_apply_of_ne ha hb]
+
+/-- **The transposition** `(a b)`. -/
+def swap (a b : Fin n) : Perm n where
+  toFun := swapFun a b
+  invFun := swapFun a b
+  left_inv := swapFun_involutive a b
+  right_inv := swapFun_involutive a b
+
+theorem swap_toFun (a b : Fin n) (i : Fin n) : (swap a b).toFun i = swapFun a b i
+    unfolding swap := rfl
+theorem swap_invFun (a b : Fin n) (i : Fin n) : (swap a b).invFun i = swapFun a b i
+    unfolding swap := rfl
+
+theorem swap_apply_left (a b : Fin n) : (swap a b).toFun a = b := by
+  rw [swap_toFun, swapFun_apply_left]
+
+theorem swap_apply_right {a b : Fin n} (h : b ≠ a) : (swap a b).toFun b = a := by
+  rw [swap_toFun, swapFun_apply_right h]
+
+theorem swap_apply_of_ne {a b i : Fin n} (ha : i ≠ a) (hb : i ≠ b) :
+    (swap a b).toFun i = i := by
+  rw [swap_toFun, swapFun_apply_of_ne ha hb]
+
+/-- `swap a b b = a` (unconditional). -/
+theorem swap_apply_right' (a b : Fin n) : (swap a b).toFun b = a := by
+  rw [swap_toFun, swapFun_apply_right']
+
+/-- `(a a)` is the identity. -/
+theorem swap_self (a : Fin n) : swap a a = one :=
+  Perm.ext fun i => by
+    cases em (i = a) with
+    | inl hi => rw [hi, swap_apply_left, one_apply]
+    | inr hi => rw [swap_apply_of_ne hi hi, one_apply]
+
+/-- `(a b) = (b a)`. -/
+theorem swap_comm (a b : Fin n) : swap a b = swap b a :=
+  Perm.ext fun i => by
+    cases em (i = a) with
+    | inl ha =>
+      rw [ha]
+      cases em (a = b) with
+      | inl hb => rw [hb]
+      | inr hb => rw [swap_apply_left, swap_apply_right hb]
+    | inr ha =>
+      cases em (i = b) with
+      | inl hb => rw [hb, swap_apply_right', swap_apply_left]
+      | inr hb => rw [swap_apply_of_ne ha hb, swap_apply_of_ne hb ha]
+
+/-- A transposition squared is the identity. -/
+theorem swap_mul_self (a b : Fin n) : swap a b * swap a b = one :=
+  Perm.ext fun i => by rw [mul_apply, swap_toFun, swap_toFun, swapFun_involutive, one_apply]
+
+/-- A transposition is its own inverse. -/
+theorem inv_swap (a b : Fin n) : inv (swap a b) = swap a b :=
+  Perm.ext fun i => by rw [inv_apply, swap_invFun, swap_toFun]
+
+/-- Being a transposition: equal to some `(a b)` with `a ≠ b`. -/
+abbrev IsTransposition (σ : Perm n) : Prop :=
+  ∃ a b, a ≠ b ∧ σ = swap a b
+
+/-! ## Every permutation is a product of transpositions -/
+
+/-- The product of a list of permutations (the leftmost factor acts last). -/
+def prodList : List (Perm n) → Perm n
+  | [] => one
+  | σ :: l => σ * prodList l
+
+theorem prodList_nil : prodList ([] : List (Perm n)) = one unfolding prodList := rfl
+
+theorem prodList_cons (σ : Perm n) (l : List (Perm n)) :
+    prodList (σ :: l) = σ * prodList l unfolding prodList := rfl
+
+/-- The product respects concatenation. -/
+theorem prodList_append : (l₁ l₂ : List (Perm n)) →
+    prodList (l₁ ++ l₂) = prodList l₁ * prodList l₂
+  | [], l₂ => by rw [List.nil_append, prodList_nil, Monoid.one_mul]
+  | σ :: l, l₂ => by
+    rw [List.cons_append, prodList_cons, prodList_cons, prodList_append l l₂, Monoid.mul_assoc]
+
+/-- The number of elements of a list satisfying a Boolean predicate. -/
+def countP {α : Type} (p : α → Bool) : List α → Nat
+  | [] => 0
+  | x :: l => (if p x = true then 1 else 0) + countP p l
+
+theorem countP_nil {α : Type} (p : α → Bool) : countP p [] = 0 unfolding countP := rfl
+theorem countP_cons {α : Type} (p : α → Bool) (x : α) (l : List α) :
+    countP p (x :: l) = (if p x = true then 1 else 0) + countP p l unfolding countP := rfl
+
+/-- Counting is monotone in the predicate. -/
+theorem countP_le_of_subset {α : Type} : (l : List α) → {p q : α → Bool} →
+    (∀ x, p x = true → q x = true) → countP p l ≤ countP q l
+  | [], p, q, _ => by rw [countP_nil, countP_nil]; omega
+  | x :: l, p, q, hsub => by
+    have ih := countP_le_of_subset l hsub
+    rw [countP_cons, countP_cons]
+    cases hp : p x with
+    | true =>
+      rw [if_pos (hsub x hp), if_pos rfl]
+      omega
+    | false =>
+      have hne : ¬(false = true) := by decide
+      rw [if_neg hne]
+      cases hq : q x with
+      | true => omega
+      | false => rw [if_neg hne]; omega
+
+/-- A strict subset counts strictly less: `b` is counted by `q` but not by `p`, and whatever
+`p` counts `q` counts too ⇒ `countP p < countP q`. -/
+theorem countP_lt_of_subset {α : Type} : {l : List α} → l.Nodup →
+    {p q : α → Bool} → (∀ x, p x = true → q x = true) →
+    {b : α} → b ∈ l → q b = true → p b = false → countP p l < countP q l
+  | [], _, _, _, _, b, hb, _, _ => absurd hb (List.not_mem_nil b)
+  | x :: l, hl, p, q, hsub, b, hb, hq, hp => by
+    rw [countP_cons, countP_cons]
+    have hne : ¬(false = true) := by decide
+    cases em (x = b) with
+    | inl hxb =>
+      rw [hxb, hp, hq, if_neg hne, if_pos rfl]
+      have := countP_le_of_subset l hsub
+      omega
+    | inr hxb =>
+      have hb' : b ∈ l := by
+        cases List.mem_cons.mp hb with
+        | inl h => exact absurd h.symm hxb
+        | inr h => exact h
+      have hl' : l.Nodup := (List.nodup_cons.mp hl).2
+      have ih := countP_lt_of_subset hl' hsub hb' hq hp
+      cases hpx : p x with
+      | true =>
+        rw [if_pos (hsub x hpx), if_pos rfl]
+        omega
+      | false =>
+        rw [if_neg hne]
+        cases hqx : q x with
+        | true => omega
+        | false => rw [if_neg hne]; omega
+
+/-- The list `[⟨k-1, _⟩, …, ⟨0, _⟩]` in `Fin m` (`k ≤ m`). -/
+def finUpTo (m : Nat) : (k : Nat) → k ≤ m → List (Fin m)
+  | 0, _ => []
+  | k + 1, h => ⟨k, by omega⟩ :: finUpTo m k (by omega)
+
+theorem finUpTo_zero (m : Nat) (h : 0 ≤ m) : finUpTo m 0 h = [] unfolding finUpTo := rfl
+theorem finUpTo_succ (m k : Nat) (h : k + 1 ≤ m) :
+    finUpTo m (k + 1) h = ⟨k, by omega⟩ :: finUpTo m k (by omega) unfolding finUpTo := rfl
+
+theorem mem_finUpTo_iff (m : Nat) (j : Fin m) : (k : Nat) → (h : k ≤ m) →
+    (j ∈ finUpTo m k h ↔ j.val < k)
+  | 0, h => by
+    rw [finUpTo_zero]
+    constructor
+    · intro hj
+      exact absurd hj (List.not_mem_nil j)
+    · intro hj
+      omega
+  | k + 1, h => by
+    rw [finUpTo_succ]
+    have ih := mem_finUpTo_iff m j k (by omega)
+    constructor
+    · intro hj
+      cases List.mem_cons.mp hj with
+      | inl e =>
+        rw [e]
+        show k < k + 1
+        omega
+      | inr e =>
+        have := ih.mp e
+        omega
+    · intro hj
+      cases em (j.val = k) with
+      | inl e =>
+        have ej : j = ⟨k, by omega⟩ := Fin.ext e
+        rw [ej]
+        exact List.mem_cons_self _ _
+      | inr e => exact List.mem_cons_of_mem _ (ih.mpr (by omega))
+
+theorem nodup_finUpTo (m : Nat) : (k : Nat) → (h : k ≤ m) → (finUpTo m k h).Nodup
+  | 0, h => by
+    rw [finUpTo_zero]
+    exact List.nodup_nil
+  | k + 1, h => by
+    rw [finUpTo_succ]
+    apply List.nodup_cons.mpr
+    constructor
+    · intro hm
+      have := (mem_finUpTo_iff m ⟨k, by omega⟩ k (by omega)).mp hm
+      have hk : k < k := this
+      omega
+    · exact nodup_finUpTo m k (by omega)
+
+/-- All of `Fin m` (Lean core's `List.finRange`, in another order). -/
+def finList (m : Nat) : List (Fin m) := finUpTo m m (Nat.le_refl m)
+
+theorem finList_def (m : Nat) : finList m = finUpTo m m (Nat.le_refl m) unfolding finList := rfl
+
+theorem mem_finList {m : Nat} (j : Fin m) : j ∈ finList m := by
+  rw [finList_def]
+  exact (mem_finUpTo_iff m j m _).mpr j.isLt
+
+theorem nodup_finList (m : Nat) : (finList m).Nodup := by
+  rw [finList_def]
+  exact nodup_finUpTo m m _
+
+/-- The number of points moved by `σ`. -/
+def support (σ : Perm n) : Nat :=
+  countP (fun i => decide (σ.toFun i ≠ i)) (finList n)
+
+theorem support_def (σ : Perm n) :
+    support σ = countP (fun i => decide (σ.toFun i ≠ i)) (finList n) unfolding support := rfl
+
+/-- Induction step and bound: a permutation with at most `k` moved points is a product of
+transpositions. -/
+theorem prod_transpositions_of_support_le : (k : Nat) → (σ : Perm n) → support σ ≤ k →
+    ∃ l : List (Perm n), (∀ τ ∈ l, IsTransposition τ) ∧ prodList l = σ
+  | k, σ, hk => by
+    cases em (∀ i, σ.toFun i = i) with
+    | inl hfix =>
+      refine ⟨[], fun τ hτ => absurd hτ (List.not_mem_nil τ), ?_⟩
+      apply Perm.ext
+      intro i
+      rw [prodList_nil, one_apply]
+      exact (hfix i).symm
+    | inr hfix =>
+      -- a moved point `a`, and `b = σ a`
+      have hexa : ∃ a, σ.toFun a ≠ a := by
+        cases em (∃ a, σ.toFun a ≠ a) with
+        | inl h => exact h
+        | inr h =>
+          exfalso
+          apply hfix
+          intro i
+          cases em (σ.toFun i = i) with
+          | inl hi => exact hi
+          | inr hi => exact absurd ⟨i, hi⟩ h
+      obtain ⟨a, ha⟩ := hexa
+      have hexb : ∃ b, b = σ.toFun a := ⟨σ.toFun a, rfl⟩
+      obtain ⟨b, hb⟩ := hexb
+      have hab : a ≠ b := fun h => ha (by rw [← hb, ← h])
+      -- `σ` moves `b` too (else `σ b = b = σ a` against injectivity)
+      have hσb : σ.toFun b ≠ b := by
+        intro h
+        have hinj := σ.injective b a (by rw [h, hb])
+        exact hab hinj.symm
+      -- `τ = σ ∘ (a b)` fixes `b` and moves strictly fewer points
+      have hexτ : ∃ τ, τ = σ * swap a b := ⟨σ * swap a b, rfl⟩
+      obtain ⟨τ, hτ⟩ := hexτ
+      have hτb : τ.toFun b = b := by
+        rw [hτ, mul_apply, swap_apply_right', ← hb]
+      have hsub : ∀ x, decide (τ.toFun x ≠ x) = true → decide (σ.toFun x ≠ x) = true := by
+        intro x hx
+        have hx' : τ.toFun x ≠ x := of_decide_eq_true hx
+        apply decide_eq_true_of
+        cases em (x = a) with
+        | inl hxa =>
+          rw [hxa]
+          exact ha
+        | inr hxa =>
+          cases em (x = b) with
+          | inl hxb =>
+            rw [hxb] at hx'
+            exact absurd hτb hx'
+          | inr hxb =>
+            have hτx : τ.toFun x = σ.toFun x := by
+              rw [hτ, mul_apply, swap_apply_of_ne hxa hxb]
+            rw [hτx] at hx'
+            exact hx'
+      have hlt : support τ < support σ := by
+        rw [support_def, support_def]
+        exact countP_lt_of_subset (nodup_finList n) hsub (mem_finList b)
+          (decide_eq_true_of hσb) (decide_eq_false_of (fun h => h hτb))
+      have hex := prod_transpositions_of_support_le (support τ) τ (Nat.le_refl _)
+      obtain ⟨l, hl, hprod⟩ := hex
+      refine ⟨l ++ [swap a b], fun ρ hρ => ?_, ?_⟩
+      · cases List.mem_append.mp hρ with
+        | inl h => exact hl ρ h
+        | inr h =>
+          cases List.mem_cons.mp h with
+          | inl e => exact ⟨a, b, hab, e⟩
+          | inr e => exact absurd e (List.not_mem_nil ρ)
+      · rw [prodList_append, hprod, hτ, prodList_cons, prodList_nil, Monoid.mul_one,
+          Monoid.mul_assoc, swap_mul_self, Monoid.mul_one]
+termination_by k σ hk => support σ
+decreasing_by omega
+
+/-- **Every permutation is a product of transpositions**. Strong induction on the number of
+moved points: if `σ a = b ≠ a`, then `τ = σ ∘ (a b)` fixes `b`, and every point moved by `τ` is
+moved by `σ`, so `τ` moves strictly fewer points; by induction `τ` is a product of
+transpositions, and `σ = τ ∘ (a b)`. -/
+theorem exists_prod_transpositions (σ : Perm n) :
+    ∃ l : List (Perm n), (∀ τ ∈ l, IsTransposition τ) ∧ prodList l = σ :=
+  prod_transpositions_of_support_le (support σ) σ (Nat.le_refl _)
+
+/-! ## The sign: the determinant of the permutation matrix -/
+
+/-- The permutation matrix: `(permMatrix σ) i j = [i = σ j]` (column `j` has its `1` in row
+`σ j`). -/
+def permMatrix (σ : Perm n) : Matrix.Mat n Int :=
+  fun i j => if i = σ.toFun j then 1 else 0
+
+theorem permMatrix_apply (σ : Perm n) (i j : Fin n) :
+    permMatrix σ i j = if i = σ.toFun j then 1 else 0 unfolding permMatrix := rfl
+
+/-- **Permutation matrices turn composition into matrix multiplication**:
+`permMatrix (σ τ) = permMatrix σ · permMatrix τ`. -/
+theorem permMatrix_mul (σ τ : Perm n) :
+    permMatrix (σ * τ) = permMatrix σ * permMatrix τ := by
+  apply Matrix.ext
+  intro i j
+  rw [permMatrix_apply, mul_apply, Matrix.mul_apply]
+  have hsum : ∀ k, permMatrix σ i k * permMatrix τ k j
+      = if τ.toFun j = k then permMatrix σ i k else 0 := by
+    intro k
+    rw [permMatrix_apply τ]
+    cases em (k = τ.toFun j) with
+    | inl hk =>
+      rw [if_pos hk, if_pos hk.symm]
+      exact Int.mul_one' _
+    | inr hk =>
+      rw [if_neg hk, if_neg (Ne.symm hk)]
+      exact Int.mul_zero' _
+  rw [Matrix.sumFin_congr n hsum, Matrix.sumFin_ite n (τ.toFun j) (fun k => permMatrix σ i k), permMatrix_apply]
+
+/-- The permutation matrix of the identity is the identity matrix. -/
+theorem permMatrix_one : permMatrix (one : Perm n) = Matrix.one := by
+  apply Matrix.ext
+  intro i j
+  rw [permMatrix_apply, one_apply, Matrix.one_apply]
+
+/-- The permutation matrix of the inverse is the transpose:
+`permMatrix σ⁻¹ = (permMatrix σ)ᵀ`. -/
+theorem permMatrix_inv (σ : Perm n) :
+    permMatrix (inv σ) = Matrix.transpose (permMatrix σ) := by
+  apply Matrix.ext
+  intro i j
+  rw [Matrix.transpose_apply, permMatrix_apply, permMatrix_apply]
+  cases em (i = (inv σ).toFun j) with
+  | inl h =>
+    have hj : j = σ.toFun i := by rw [h, apply_inv_apply]
+    rw [if_pos h, if_pos hj]
+  | inr h =>
+    have hj : ¬(j = σ.toFun i) := by
+      intro hj
+      apply h
+      rw [hj, inv_apply_apply]
+    rw [if_neg h, if_neg hj]
+
+/-- **The sign**: the determinant of the permutation matrix. -/
+def sign (σ : Perm n) : Int := Matrix.det n (permMatrix σ)
+
+theorem sign_def (σ : Perm n) : sign σ = Matrix.det n (permMatrix σ) unfolding sign := rfl
+
+/-- **`sign 1 = 1`**. -/
+theorem sign_one : sign (one : Perm n) = 1 := by
+  rw [sign_def, permMatrix_one, Matrix.det_one]
+  try rfl
+
+/-- **The sign is multiplicative**: `sign (σ τ) = sign σ · sign τ` (multiplicativity of
+permutation matrices + `det_mul`). -/
+theorem sign_mul (σ τ : Perm n) : sign (σ * τ) = sign σ * sign τ := by
+  rw [sign_def, sign_def, sign_def, permMatrix_mul, Matrix.det_mul]
+  try rfl
+
+/-- **`sign σ⁻¹ = sign σ`** (transposing keeps the determinant). -/
+theorem sign_inv (σ : Perm n) : sign (inv σ) = sign σ := by
+  rw [sign_def, sign_def, permMatrix_inv, Matrix.det_transpose]
+
+/-- `sign σ · sign σ = 1`. -/
+theorem sign_mul_self (σ : Perm n) : sign σ * sign σ = 1 := by
+  have h : sign (σ * inv σ) = 1 := by rw [Group.mul_right_inv, sign_one]
+  rw [sign_mul, sign_inv] at h
+  exact h
+
+/-- An integer whose square is `1` is `±1`. -/
+theorem int_eq_one_or_neg_one_of_mul_self {s : Int} (h : s * s = 1) : s = 1 ∨ s = -1 := by
+  cases Int.lt_or_ge 1 s with
+  | inl h2 => exfalso; nlinarith
+  | inr h2 =>
+    cases Int.lt_or_ge s (-1) with
+    | inl h3 => exfalso; nlinarith
+    | inr h3 =>
+      cases Int.lt_or_ge 0 s with
+      | inl h4 => exact Or.inl (by linarith)
+      | inr h4 =>
+        cases Int.lt_or_ge s 0 with
+        | inl h5 => exact Or.inr (by linarith)
+        | inr h5 =>
+          have h0 : s = 0 := by linarith
+          rw [h0] at h
+          exact absurd h (by decide)
+
+/-- **The sign is `±1`**: `sign σ = 1 ∨ sign σ = -1`. -/
+theorem sign_eq_one_or_neg_one (σ : Perm n) : sign σ = 1 ∨ sign σ = -1 :=
+  int_eq_one_or_neg_one_of_mul_self (sign_mul_self σ)
+
+/-- The permutation matrix of a transposition is the identity with rows `a`, `b` swapped. -/
+theorem permMatrix_swap (a b : Fin n) :
+    permMatrix (swap a b) = Matrix.swapRows Matrix.one a b := by
+  apply Matrix.ext
+  intro i j
+  -- `i = swap a b j ⇔ swap a b i = j` (a transposition is an involution)
+  have hiff : (i = (swap a b).toFun j) ↔ ((swap a b).toFun i = j) := by
+    constructor
+    · intro h
+      rw [h, swap_toFun, swap_toFun, swapFun_involutive]
+    · intro h
+      rw [← h, swap_toFun, swap_toFun, swapFun_involutive]
+  rw [permMatrix_apply, Matrix.swapRows_apply]
+  cases em (i = a) with
+  | inl hia =>
+    rw [if_pos hia, Matrix.one_apply]
+    rw [hia, swap_apply_left] at hiff
+    rw [hia]
+    cases em (b = j) with
+    | inl hj =>
+      rw [if_pos (hiff.mpr hj), if_pos hj]
+      try rfl
+    | inr hj =>
+      rw [if_neg (fun h => hj (hiff.mp h)), if_neg hj]
+      try rfl
+  | inr hia =>
+    rw [if_neg hia]
+    cases em (i = b) with
+    | inl hib =>
+      rw [if_pos hib, Matrix.one_apply]
+      rw [hib, swap_apply_right'] at hiff
+      rw [hib]
+      cases em (a = j) with
+      | inl hj =>
+        rw [if_pos (hiff.mpr hj), if_pos hj]
+        try rfl
+      | inr hj =>
+        rw [if_neg (fun h => hj (hiff.mp h)), if_neg hj]
+        try rfl
+    | inr hib =>
+      rw [if_neg hib, Matrix.one_apply]
+      rw [swap_apply_of_ne hia hib] at hiff
+      cases em (i = j) with
+      | inl hj =>
+        rw [if_pos (hiff.mpr hj), if_pos hj]
+        try rfl
+      | inr hj =>
+        rw [if_neg (fun h => hj (hiff.mp h)), if_neg hj]
+        try rfl
+
+/-- **A transposition has sign `-1`** (`a ≠ b`): its permutation matrix is the identity with
+two rows swapped, which changes the sign of the determinant (`det_swapRows`). -/
+theorem sign_swap {a b : Fin n} (h : a ≠ b) : sign (swap a b) = -1 := by
+  rw [sign_def, permMatrix_swap, Matrix.det_swapRows n Matrix.one h, Matrix.det_one]
+  try rfl
+
+/-- The sign of a product of transpositions is `(-1)^(number of transpositions)`. -/
+theorem sign_prodList_transpositions : {l : List (Perm n)} →
+    (∀ τ ∈ l, IsTransposition τ) → sign (prodList l) = npow (-1 : Int) l.length
+  | [], _ => by
+    rw [prodList_nil, sign_one, List.length_nil, npow_zero]
+    try rfl
+  | σ :: l, hl => by
+    have hσ := hl σ (List.mem_cons_self σ l)
+    obtain ⟨a, b, hab, e⟩ := hσ
+    rw [prodList_cons, sign_mul, e, sign_swap hab,
+      sign_prodList_transpositions (fun τ hτ => hl τ (List.mem_cons_of_mem σ hτ)),
+      List.length_cons, npow_succ]
+    exact Int.mul_comm' _ _
+
+/-! ## Cycles -/
+
+/-- The tail of a cycle starting at `a`: `cycleFrom a [b, c, d] = (a b)(b c)(c d)`, sending
+`a ↦ b ↦ c ↦ d ↦ a`. -/
+def cycleFrom : Fin n → List (Fin n) → Perm n
+  | _, [] => one
+  | a, b :: l => swap a b * cycleFrom b l
+
+theorem cycleFrom_nil (a : Fin n) : cycleFrom a [] = one unfolding cycleFrom := rfl
+theorem cycleFrom_cons (a b : Fin n) (l : List (Fin n)) :
+    cycleFrom a (b :: l) = swap a b * cycleFrom b l unfolding cycleFrom := rfl
+
+/-- **The cycle** `cycleOf [a₀, a₁, …, aₖ₋₁]`: `a₀ ↦ a₁ ↦ ⋯ ↦ aₖ₋₁ ↦ a₀`, the product of `k − 1`
+transpositions `(a₀ a₁)(a₁ a₂)⋯(aₖ₋₂ aₖ₋₁)`. -/
+def cycleOf : List (Fin n) → Perm n
+  | [] => one
+  | a :: l => cycleFrom a l
+
+theorem cycleOf_nil : cycleOf ([] : List (Fin n)) = one unfolding cycleOf := rfl
+theorem cycleOf_cons (a : Fin n) (l : List (Fin n)) : cycleOf (a :: l) = cycleFrom a l
+    unfolding cycleOf := rfl
+
+/-- The tail of a cycle fixes points not in the list. -/
+theorem cycleFrom_apply_of_not_mem {a : Fin n} : {b : Fin n} → {l : List (Fin n)} →
+    a ≠ b → ¬(a ∈ l) → (cycleFrom b l).toFun a = a
+  | b, [], _, _ => by rw [cycleFrom_nil, one_apply]
+  | b, c :: l, hab, ha => by
+    have hac : a ≠ c := fun h => ha (by rw [h]; exact List.mem_cons_self c l)
+    have ha' : ¬(a ∈ l) := fun h => ha (List.mem_cons_of_mem c h)
+    rw [cycleFrom_cons, mul_apply, cycleFrom_apply_of_not_mem hac ha',
+      swap_apply_of_ne hab hac]
+
+/-- A cycle sends its first element to the second (distinct elements). -/
+theorem cycleOf_apply_head {a b : Fin n} {l : List (Fin n)}
+    (hl : (a :: b :: l).Nodup) : (cycleOf (a :: b :: l)).toFun a = b := by
+  have hab : a ≠ b := by
+    intro h
+    have hmem : a ∈ b :: l := by rw [h]; exact List.mem_cons_self b l
+    exact (List.nodup_cons.mp hl).1 hmem
+  have ha : ¬(a ∈ l) := fun h => (List.nodup_cons.mp hl).1 (List.mem_cons_of_mem b h)
+  rw [cycleOf_cons, cycleFrom_cons, mul_apply, cycleFrom_apply_of_not_mem hab ha,
+    swap_apply_left]
+
+/-- The sign of a cycle tail: `sign (cycleFrom a l) = (-1)^|l|` (distinct elements). -/
+theorem sign_cycleFrom : {a : Fin n} → {l : List (Fin n)} →
+    (a :: l).Nodup → sign (cycleFrom a l) = npow (-1 : Int) l.length
+  | a, [], _ => by
+    rw [cycleFrom_nil, sign_one, List.length_nil, npow_zero]
+    try rfl
+  | a, b :: l, hl => by
+    have hab : a ≠ b := by
+      intro h
+      have hmem : a ∈ b :: l := by rw [h]; exact List.mem_cons_self b l
+      exact (List.nodup_cons.mp hl).1 hmem
+    have hl' : (b :: l).Nodup := (List.nodup_cons.mp hl).2
+    rw [cycleFrom_cons, sign_mul, sign_swap hab, sign_cycleFrom hl', List.length_cons, npow_succ]
+    exact Int.mul_comm' _ _
+
+/-- **A cycle of length `k` has sign `(-1)^(k-1)`** (distinct elements, `k ≥ 1`). -/
+theorem sign_cycleOf : {l : List (Fin n)} → l.Nodup → l ≠ [] →
+    sign (cycleOf l) = npow (-1 : Int) (l.length - 1)
+  | [], _, hne => absurd rfl hne
+  | a :: l, hl, _ => by
+    rw [cycleOf_cons, sign_cycleFrom hl, List.length_cons]
+    try rfl
+
+/-! ## The sign homomorphism and the alternating group -/
+
+/-- The two-element group `{±1}` (multiplication). -/
+abbrev Sign1 : Type := Subtype (fun x : Int => x = 1 ∨ x = -1)
+
+theorem sign1_ext {x y : Sign1} (h : x.val = y.val) : x = y := by
+  cases x with
+  | mk a ha =>
+    cases y with
+    | mk b hb =>
+      have h' : a = b := h
+      subst h'
+      try rfl
+
+theorem sign1_mul_mem (x y : Sign1) : x.val * y.val = 1 ∨ x.val * y.val = -1 := by
+  cases x.property with
+  | inl hx =>
+    cases y.property with
+    | inl hy => exact Or.inl (by rw [hx, hy]; try decide)
+    | inr hy => exact Or.inr (by rw [hx, hy]; try decide)
+  | inr hx =>
+    cases y.property with
+    | inl hy => exact Or.inr (by rw [hx, hy]; try decide)
+    | inr hy => exact Or.inl (by rw [hx, hy]; try decide)
+
+def sign1Mul (x y : Sign1) : Sign1 := ⟨x.val * y.val, sign1_mul_mem x y⟩
+def sign1One : Sign1 := ⟨1, Or.inl rfl⟩
+
+theorem sign1Mul_val (x y : Sign1) : (sign1Mul x y).val = x.val * y.val unfolding sign1Mul := rfl
+theorem sign1One_val : sign1One.val = 1 unfolding sign1One := rfl
+
+instance sign1Group : Group Sign1 where
+  mul := sign1Mul
+  one := sign1One
+  inv := fun x => x
+  mul_assoc := fun x y z => sign1_ext (by
+    rw [sign1Mul_val, sign1Mul_val, sign1Mul_val, sign1Mul_val]
+    exact Int.mul_assoc' _ _ _)
+  one_mul := fun x => sign1_ext (by rw [sign1Mul_val, sign1One_val]; exact Int.one_mul' _)
+  mul_one := fun x => sign1_ext (by rw [sign1Mul_val, sign1One_val]; exact Int.mul_one' _)
+  mul_left_inv := fun x => sign1_ext (by
+    rw [sign1Mul_val, sign1One_val]
+    cases x.property with
+    | inl hx => rw [hx]; try decide
+    | inr hx => rw [hx]; try decide)
+
+theorem sign1_mul_val (x y : Sign1) : (x * y).val = x.val * y.val := sign1Mul_val x y
+theorem sign1_one_val : (Monoid.one : Sign1).val = 1 := sign1One_val
+
+/-- **The sign homomorphism** `signHom : Sₙ → {±1}`. -/
+def signHom (σ : Perm n) : Sign1 := ⟨sign σ, sign_eq_one_or_neg_one σ⟩
+
+theorem signHom_val (σ : Perm n) : (signHom σ).val = sign σ unfolding signHom := rfl
+
+/-- **The sign is a group homomorphism**: `signHom (σ τ) = signHom σ · signHom τ`. -/
+theorem signHom_hom : IsHom (signHom : Perm n → Sign1) :=
+  fun σ τ => sign1_ext (by rw [sign1_mul_val, signHom_val, signHom_val, signHom_val, sign_mul])
+
+/-- **The alternating group** `Aₙ`: the kernel of the sign homomorphism (even
+permutations). -/
+def altGroup (n : Nat) : Set (Perm n) := ker (signHom : Perm n → Sign1)
+
+theorem altGroup_def (n : Nat) : altGroup n = ker (signHom : Perm n → Sign1)
+    unfolding altGroup := rfl
+
+/-- **The alternating group is a normal subgroup** (normality of kernels, `ker_normal`). -/
+theorem altGroup_normal : IsNormal (altGroup n) := by
+  rw [altGroup_def]
+  exact ker_normal signHom_hom
+
+/-- The elements of the alternating group are exactly the permutations of sign `1`. -/
+theorem mem_altGroup_iff (σ : Perm n) : σ ∈ altGroup n ↔ sign σ = 1 := by
+  rw [altGroup_def]
+  constructor
+  · intro h
+    have h' : signHom σ = Monoid.one := h
+    have hv := congrArg Subtype.val h'
+    rw [signHom_val, sign1_one_val] at hv
+    exact hv
+  · intro h
+    show signHom σ = Monoid.one
+    exact sign1_ext (by rw [signHom_val, sign1_one_val, h])
+
+/-- An even permutation: sign `1`. -/
+abbrev IsEven (σ : Perm n) : Prop := sign σ = 1
+
+/-- An odd permutation: sign `-1`. -/
+abbrev IsOdd (σ : Perm n) : Prop := sign σ = -1
+
+/-- Every permutation is even or odd. -/
+theorem even_or_odd (σ : Perm n) : IsEven σ ∨ IsOdd σ :=
+  sign_eq_one_or_neg_one σ
+
+/-- A transposition is odd. -/
+theorem swap_isOdd {a b : Fin n} (h : a ≠ b) : IsOdd (swap a b) :=
+  sign_swap h
+
+/-- For `n ≥ 2` the sign homomorphism is surjective (a transposition goes to `-1`). -/
+theorem signHom_surjective {a b : Fin n} (h : a ≠ b) :
+    Function.Surjective (signHom : Perm n → Sign1) := by
+  intro y
+  cases y.property with
+  | inl hy => exact ⟨one, sign1_ext (by rw [signHom_val, sign_one, hy])⟩
+  | inr hy => exact ⟨swap a b, sign1_ext (by rw [signHom_val, sign_swap h, hy])⟩
+
+end SymGroup
+
+end Leemath

@@ -1,0 +1,308 @@
+/-! # Leemath.CramerVandermonde
+
+General **Cramer's rule** and the **Vandermonde determinant** (any commutative ring; Cramer
+over a field). No axioms; depends only on `Transpose` (adjugate, column expansion,
+multiplicativity).
+
+- **Cramer's rule** (`cramer`): over a field, `det A ≠ 0` ⇒ `A x = b` has a **unique
+  solution**, and `xⱼ = det(Aⱼ) / det A`, where `Aⱼ` is `A` with column `j` replaced by `b`
+  (`replaceCol A j b`). The key identity `det(Aⱼ) = Σᵢ (adj A)ⱼᵢ bᵢ` (`det_replaceCol_adj`,
+  expansion along column `j`); the solution is `(det A)⁻¹ adj A · b`, unique by
+  `adj A · A = det A · I`. The 2×2 case is `Matrix.cramer2`.
+- **Vandermonde determinant** (`det_vandermonde`): `det (xᵢʲ)ᵢⱼ = Π_{i<j} (xⱼ − xᵢ)`, the
+  right side written recursively as `vandProd` (first `Π_{j>0} (xⱼ − x₀)`, then induction on
+  `x₁, …, xₙ`). Proof: multiply on the right by the upper triangular `T` (ones on the
+  diagonal, `T_{j−1,j} = −x₀`); `det T = 1`, row 0 of `V·T` is `(1, 0, …, 0)` and the other
+  entries are `xᵢ^{j−1}(xᵢ − x₀)`; expanding along row 0, the minor with `(xᵢ − x₀)` taken out
+  of each row is the smaller Vandermonde matrix.
+
+Differences from lean-minilib: `cramer_formula` uses the uniqueness part of `cramer` directly
+instead of `Exists.choose_spec`.
+-/
+import Leemath.Transpose
+
+namespace Leemath
+
+namespace Matrix
+
+open Leemath.Ring Leemath.CommRing
+
+variable {R : Type} [CommRing R]
+
+/-! ## Matrix times vector -/
+
+/-- Matrix times vector: `(A x)ᵢ = Σⱼ Aᵢⱼ xⱼ`. -/
+def matVec {n : Nat} (A : Mat n R) (x : Fin n → R) : Fin n → R :=
+  fun i => sumFin n (fun j => A i j * x j)
+
+theorem matVec_apply {n : Nat} (A : Mat n R) (x : Fin n → R) (i : Fin n) :
+    matVec A x i = sumFin n (fun j => A i j * x j) unfolding matVec := rfl
+
+/-- **`A (B x) = (A B) x`** (swap the order of summation). -/
+theorem matVec_mul {n : Nat} (A B : Mat n R) (x : Fin n → R) :
+    matVec A (matVec B x) = matVec (A * B) x := by
+  funext i
+  rw [matVec_apply, matVec_apply]
+  have e1 : ∀ j, A i j * matVec B x j = sumFin n (fun k => A i j * (B j k * x k)) := by
+    intro j
+    rw [matVec_apply, mul_sumFin]
+  have e2 : ∀ k, (A * B) i k * x k = sumFin n (fun j => A i j * (B j k * x k)) := by
+    intro k
+    rw [mul_apply, sumFin_mul]
+    apply sumFin_congr
+    intro j
+    rw [Leemath.Ring.mul_assoc]
+  rw [sumFin_congr n e1, sumFin_congr n e2, sumFin_comm]
+
+/-- `I x = x`. -/
+theorem matVec_one {n : Nat} (x : Fin n → R) : matVec (one : Mat n R) x = x := by
+  funext i
+  rw [matVec_apply, ← sumFin_ite n i x]
+  apply sumFin_congr
+  intro j
+  rw [one_apply]
+  by_cases h : i = j
+  · rw [if_pos h, if_pos h, Leemath.Ring.one_mul]
+  · rw [if_neg h, if_neg h, zero_mul]
+
+/-! ## Cramer's rule -/
+
+/-- `A` with column `j` replaced by `b` (the `Aⱼ` of Cramer's rule). -/
+def replaceCol {n : Nat} (A : Mat n R) (j : Fin n) (b : Fin n → R) : Mat n R :=
+  updateCol A j b
+
+theorem replaceCol_eq {n : Nat} (A : Mat n R) (j : Fin n) (b : Fin n → R) :
+    replaceCol A j b = updateCol A j b unfolding replaceCol := rfl
+
+/-- **`det(Aⱼ) = Σᵢ (adj A)ⱼᵢ bᵢ`**: the Laplace expansion along column `j`; the cofactors are
+row `j` of the adjugate. -/
+theorem det_replaceCol_adj {n : Nat} (A : Mat (n + 1) R) (b : Fin (n + 1) → R)
+    (j : Fin (n + 1)) :
+    det (n + 1) (replaceCol A j b) = sumFin (n + 1) (fun i => adj A j i * b i) := by
+  rw [replaceCol_eq, det_laplace_col (updateCol A j b) j]
+  apply sumFin_congr
+  intro i
+  have h1 : (updateCol A j b) i j = b i := by
+    rw [updateCol_apply, if_pos rfl]
+  have h2 : minorRC (updateCol A j b) i j = minorRC A i j := by
+    funext r c
+    rw [minorRC_apply, minorRC_apply, updateCol_apply, if_neg (skip_ne j c)]
+  rw [h1, h2, adj_apply]
+  ring
+
+/-- Component `j` of the Cramer solution is `det(Aⱼ)/det A`:
+`((det A)⁻¹ adj A · b)ⱼ = det(Aⱼ) · (det A)⁻¹`. -/
+theorem matVec_inv_adj {F : Type} [Field F] {n : Nat} (A : Mat (n + 1) F)
+    (b : Fin (n + 1) → F) (j : Fin (n + 1)) :
+    matVec (smul (Field.inv (det (n + 1) A)) (adj A)) b j
+      = det (n + 1) (replaceCol A j b) * Field.inv (det (n + 1) A) := by
+  rw [matVec_apply, det_replaceCol_adj, sumFin_mul]
+  apply sumFin_congr
+  intro i
+  rw [smul_apply]
+  ring
+
+/-- `(det A)⁻¹ adj A · b` solves `A x = b`. -/
+theorem cramer_solution {F : Type} [Field F] {n : Nat} (A : Mat (n + 1) F)
+    (b : Fin (n + 1) → F) (h : det (n + 1) A ≠ 0) (i : Fin (n + 1)) :
+    matVec A (matVec (smul (Field.inv (det (n + 1) A)) (adj A)) b) i = b i := by
+  have e : matVec A (matVec (smul (Field.inv (det (n + 1) A)) (adj A)) b)
+      = matVec (A * smul (Field.inv (det (n + 1) A)) (adj A)) b := matVec_mul _ _ _
+  rw [mul_inv A h, matVec_one] at e
+  rw [e]
+
+/-- **Cramer's rule**: over a field, `det A ≠ 0` ⇒ `A x = b` has a unique solution, whose
+component `j` is `det(Aⱼ) / det A`. -/
+theorem cramer {F : Type} [Field F] {n : Nat} (A : Mat (n + 1) F) (b : Fin (n + 1) → F)
+    (h : det (n + 1) A ≠ 0) :
+    ∃ x : Fin (n + 1) → F, (∀ i, matVec A x i = b i)
+      ∧ ∀ y : Fin (n + 1) → F, (∀ i, matVec A y i = b i) → y = x := by
+  refine ⟨matVec (smul (Field.inv (det (n + 1) A)) (adj A)) b, cramer_solution A b h, ?_⟩
+  intro y hy
+  have hleft : smul (Field.inv (det (n + 1) A)) (adj A) * A = one :=
+    mul_eq_one_comm (mul_inv A h)
+  have e : matVec (smul (Field.inv (det (n + 1) A)) (adj A)) (matVec A y)
+      = matVec (smul (Field.inv (det (n + 1) A)) (adj A) * A) y := matVec_mul _ _ _
+  rw [hleft, matVec_one] at e
+  have hb : matVec A y = b := funext hy
+  rw [← e, hb]
+
+/-- **Cramer's formula**: every solution `x` has `xⱼ = det(Aⱼ) / det A`. -/
+theorem cramer_formula {F : Type} [Field F] {n : Nat} (A : Mat (n + 1) F)
+    (b : Fin (n + 1) → F) (h : det (n + 1) A ≠ 0)
+    {x : Fin (n + 1) → F} (hx : ∀ i, matVec A x i = b i) (j : Fin (n + 1)) :
+    x j = det (n + 1) (replaceCol A j b) * Field.inv (det (n + 1) A) := by
+  obtain ⟨x0, _, hu⟩ := cramer A b h
+  have huniq := hu x hx
+  have huniq2 := hu _ (cramer_solution A b h)
+  rw [huniq.trans huniq2.symm]
+  exact matVec_inv_adj A b j
+
+/-- The solution in multiplied-out form: `det A · xⱼ = det(Aⱼ)`. -/
+theorem det_mul_solution {F : Type} [Field F] {n : Nat} (A : Mat (n + 1) F)
+    (b : Fin (n + 1) → F) (h : det (n + 1) A ≠ 0)
+    {x : Fin (n + 1) → F} (hx : ∀ i, matVec A x i = b i) (j : Fin (n + 1)) :
+    det (n + 1) A * x j = det (n + 1) (replaceCol A j b) := by
+  rw [cramer_formula A b h hx j]
+  have e : det (n + 1) A * (det (n + 1) (replaceCol A j b) * Field.inv (det (n + 1) A))
+      = det (n + 1) (replaceCol A j b) * (det (n + 1) A * Field.inv (det (n + 1) A)) := by
+    ring
+  rw [e, Field.mul_inv_cancel _ h, Leemath.Ring.mul_one]
+
+/-! ## The Vandermonde determinant -/
+
+/-- The Vandermonde matrix: row `i` is `1, xᵢ, xᵢ², …, xᵢ^{n−1}`. -/
+def vandermonde {n : Nat} (x : Fin n → R) : Mat n R :=
+  fun i j => npow (x i) j.val
+
+theorem vandermonde_apply {n : Nat} (x : Fin n → R) (i j : Fin n) :
+    vandermonde x i j = npow (x i) j.val unfolding vandermonde := rfl
+
+/-- `Π_{i<j} (xⱼ − xᵢ)`, grouped by the smaller index: first `Π_{j>0} (xⱼ − x₀)`, then
+recursion on `x₁, …, xₙ`. -/
+def vandProd : (n : Nat) → (Fin n → R) → R
+  | 0, _ => 1
+  | n + 1, x => prodFin n (fun i => x i.succ - x 0) * vandProd n (fun i => x i.succ)
+
+theorem vandProd_def0 (x : Fin 0 → R) : vandProd 0 x = 1 unfolding vandProd := rfl
+
+theorem vandProd_defS (n : Nat) (x : Fin (n + 1) → R) :
+    vandProd (n + 1) x = prodFin n (fun i => x i.succ - x 0) * vandProd n (fun i => x i.succ)
+    unfolding vandProd := rfl
+
+/-- The transformation `T`: upper triangular, ones on the diagonal, `T_{j−1,j} = −x₀`, zero
+elsewhere. Multiplying by it on the right subtracts `x₀` times the previous column from each
+column. -/
+def vandTransform {n : Nat} (x : Fin (n + 1) → R) : Mat (n + 1) R :=
+  fun i j => if j = i then 1 else if j.val = i.val + 1 then -x 0 else 0
+
+theorem vandTransform_apply {n : Nat} (x : Fin (n + 1) → R) (i j : Fin (n + 1)) :
+    vandTransform x i j = if j = i then 1 else if j.val = i.val + 1 then -x 0 else 0
+    unfolding vandTransform := rfl
+
+/-- `det T = 1`: upper triangular with ones on the diagonal. -/
+theorem det_vandTransform {n : Nat} (x : Fin (n + 1) → R) :
+    det (n + 1) (vandTransform x) = 1 := by
+  rw [det_upper_triangular _ _ (fun i j hij => by
+    rw [vandTransform_apply, if_neg (Fin.ne_of_val_ne (by omega)), if_neg (by omega)])]
+  rw [prodFin_congr (n + 1) (fun i => by rw [vandTransform_apply, if_pos rfl]), prodFin_one]
+
+/-- The entries of `V·T`: column 0 is all ones; column `j + 1` is `xᵢʲ (xᵢ − x₀)`. -/
+theorem vandermonde_mul_transform {n : Nat} (x : Fin (n + 1) → R)
+    (i : Fin (n + 1)) : ∀ j : Fin (n + 1),
+    (vandermonde x * vandTransform x) i j
+      = if j = 0 then 1 else npow (x i) (j.val - 1) * (x i - x 0) := by
+  intro j
+  rw [mul_apply]
+  -- only term `j` (the diagonal of `T`) and term `j − 1` (above the diagonal) are nonzero
+  have hterm : ∀ k : Fin (n + 1), vandermonde x i k * vandTransform x k j
+      = (if j = k then npow (x i) j.val else 0)
+        + (if j.val = k.val + 1 then npow (x i) k.val * (-x 0) else 0) := by
+    intro k
+    rw [vandermonde_apply, vandTransform_apply]
+    by_cases h1 : j = k
+    · subst h1
+      rw [if_pos rfl, if_pos rfl, if_neg (by omega)]
+      mat_ring R
+    · rw [if_neg h1, if_neg h1]
+      by_cases h2 : j.val = k.val + 1
+      · rw [if_pos h2, if_pos h2]
+        mat_ring R
+      · rw [if_neg h2, if_neg h2]
+        mat_ring R
+  have hs1 : sumFin (n + 1) (fun k => if j = k then npow (x i) j.val else 0) = npow (x i) j.val :=
+    sumFin_ite (n + 1) j (fun _ => npow (x i) j.val)
+  rw [sumFin_congr _ hterm, sumFin_add, hs1]
+  cases Fin.cases' j with
+  | inl hj =>
+    subst hj
+    rw [if_pos rfl]
+    have hz : ∀ k : Fin (n + 1), (if (0 : Fin (n + 1)).val = k.val + 1
+        then npow (x i) k.val * (-x 0) else 0) = 0 := by
+      intro k
+      rw [if_neg (by rw [Fin.val_zero]; omega)]
+    rw [sumFin_congr _ hz, sumFin_zero, Fin.val_zero, npow_zero]
+    show (1 : R) + 0 = 1
+    mat_ring R
+  | inr hj =>
+    obtain ⟨j', hj'⟩ := hj
+    subst hj'
+    rw [if_neg (Fin.succ_ne_zero j')]
+    -- the second sum keeps only the term `k = j − 1`
+    have h2 : sumFin (n + 1) (fun k => if j'.succ.val = k.val + 1
+        then npow (x i) k.val * (-x 0) else 0) = npow (x i) j'.castSucc.val * (-x 0) := by
+      have hi : sumFin (n + 1) (fun k => if j'.castSucc = k then npow (x i) k.val * (-x 0) else 0)
+          = npow (x i) j'.castSucc.val * (-x 0) :=
+        sumFin_ite (n + 1) j'.castSucc (fun k => npow (x i) k.val * (-x 0))
+      rw [← hi]
+      apply sumFin_congr
+      intro k
+      by_cases hk : j'.castSucc = k
+      · subst hk
+        rw [if_pos rfl, if_pos (by rw [Fin.val_succ, Fin.val_castSucc])]
+      · rw [if_neg hk, if_neg]
+        intro h2
+        apply hk
+        apply Fin.ext
+        rw [Fin.val_castSucc]
+        rw [Fin.val_succ] at h2
+        omega
+    rw [h2, Fin.val_succ, Fin.val_castSucc, Nat.add_sub_cancel, npow_succ]
+    ring
+
+/-- The diagonal matrix `diag(d)`. -/
+def diagMat {n : Nat} (d : Fin n → R) : Mat n R :=
+  fun i j => if i = j then d i else 0
+
+theorem diagMat_apply {n : Nat} (d : Fin n → R) (i j : Fin n) :
+    diagMat d i j = if i = j then d i else 0 unfolding diagMat := rfl
+
+/-- `det (diag d) = Πᵢ dᵢ`. -/
+theorem det_diagMat {n : Nat} (d : Fin n → R) :
+    det n (diagMat d) = prodFin n d := by
+  rw [det_lower_triangular _ _ (fun i j hij => by
+    rw [diagMat_apply, if_neg (Fin.ne_of_val_ne (by omega))])]
+  exact prodFin_congr n (fun i => by rw [diagMat_apply, if_pos rfl])
+
+/-- **The Vandermonde determinant**: `det (xᵢʲ) = Π_{i<j} (xⱼ − xᵢ)`. -/
+theorem det_vandermonde : (n : Nat) → (x : Fin n → R) →
+    det n (vandermonde x) = vandProd n x
+  | 0, x => by rw [det_zero, vandProd_def0]
+  | n + 1, x => by
+    -- multiplying by `T` on the right keeps the determinant
+    have hdet : det (n + 1) (vandermonde x * vandTransform x) = det (n + 1) (vandermonde x) := by
+      rw [det_mul, det_vandTransform, Leemath.Ring.mul_one]
+    rw [← hdet, det_succ, sumFin_succ]
+    -- expanding along row 0: only term 0 is nonzero
+    have hz : ∀ j : Fin n, npow (-1 : R) j.succ.val
+        * ((vandermonde x * vandTransform x) 0 j.succ
+          * det n (minor (vandermonde x * vandTransform x) j.succ)) = 0 := by
+      intro j
+      rw [vandermonde_mul_transform x 0 j.succ, if_neg (Fin.succ_ne_zero j), sub_self, mul_zero,
+        zero_mul, mul_zero]
+    rw [sumFin_congr n hz, sumFin_zero, add_zero, vandermonde_mul_transform x 0 0, if_pos rfl,
+      Fin.val_zero, npow_neg_one_zero, Leemath.Ring.one_mul, Leemath.Ring.one_mul]
+    -- the minor is `diag(xᵢ₊₁ − x₀)` times the smaller Vandermonde matrix
+    have hminor : minor (vandermonde x * vandTransform x) 0
+        = diagMat (fun i => x i.succ - x 0) * vandermonde (fun i => x i.succ) := by
+      apply ext
+      intro i j
+      rw [minor_zero_apply, vandermonde_mul_transform x i.succ j.succ,
+        if_neg (Fin.succ_ne_zero j), mul_apply, Fin.val_succ, Nat.add_sub_cancel]
+      have e : ∀ k : Fin n, diagMat (fun i => x i.succ - x 0) i k * vandermonde (fun i => x i.succ) k j
+          = if i = k then (x k.succ - x 0) * npow (x k.succ) j.val else 0 := by
+        intro k
+        rw [diagMat_apply, vandermonde_apply]
+        by_cases hk : i = k
+        · subst hk
+          rw [if_pos rfl, if_pos rfl]
+        · rw [if_neg hk, if_neg hk, zero_mul]
+      have hi : sumFin n (fun k => if i = k then (x k.succ - x 0) * npow (x k.succ) j.val else 0)
+          = (x i.succ - x 0) * npow (x i.succ) j.val :=
+        sumFin_ite n i (fun k => (x k.succ - x 0) * npow (x k.succ) j.val)
+      rw [sumFin_congr n e, hi, CommRing.mul_comm]
+    rw [hminor, det_mul, det_vandermonde n (fun i => x i.succ), det_diagMat, vandProd_defS]
+
+end Matrix
+
+end Leemath

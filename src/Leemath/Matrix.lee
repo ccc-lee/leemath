@@ -1,0 +1,672 @@
+/-! # Leemath.Matrix
+
+**`n×n` matrices** over a commutative ring `R`: `Mat n R := Fin n → Fin n → R`. No axioms.
+
+- Finite sums over `Fin n` (`sumFin`, by recursion on `Fin.castSucc`/`Fin.last`): linearity,
+  swapping the order of summation (`sumFin_comm`), indicator sums (`sumFin_ite`).
+- Matrix addition, multiplication, identity, scalar multiples, transpose; **associativity of
+  multiplication**, distributivity, `IA = AI = A`, `(AB)ᵀ = BᵀAᵀ`; the trace and
+  `tr(AB) = tr(BA)`.
+- Small determinants: for 2×2 **multiplicativity** `det2_mul`, the **adjugate formula**
+  `mul_adj2`, the **inverse** `mul_inv2` (over a field, `det ≠ 0`), `det Aᵀ = det A`,
+  **Cayley–Hamilton** `cayley_hamilton2`; the 3×3 Sarrus formula `det3`, `det3_transpose`,
+  **multiplicativity** `det3_mul`, multilinearity and alternation of `detRows`.
+- **2×2 Cramer's rule** `cramer2` and uniqueness `cramer2_unique`.
+
+Differences from lean-minilib: Lee's core has no `Fin`, so indices are `Leemath.Fin`; this
+module adds the `Fin` operations the matrix files need (`Fin.castSucc`, `Fin.succ`, `Fin.last`,
+numerals `OfNat (Fin (n + 1)) k` as `k % (n + 1)`, decidable equality, and the case splits
+`Fin.lastCases'`, `Fin.cases'`). Ring identities are proved with `ring` (via `mat_ring`, which
+first turns the class's `0`/`1` into casts) instead of `grind`.
+-/
+import Leemath.Finite
+import Leemath.Algebra
+
+namespace Leemath
+
+/-! ## `Fin` operations -/
+
+namespace Fin
+
+/-- Equality on `Fin n` is decidable (by the values). -/
+instance decEqMat {n : Nat} (a b : Fin n) : Decidable (a = b) :=
+  if h : a.val = b.val then .isTrue (Fin.ext h) else .isFalse (fun e => h (by rw [e]))
+
+/-- `i ↦ i` from `Fin n` into `Fin (n + 1)`. -/
+def castSucc {n : Nat} (i : Fin n) : Fin (n + 1) := ⟨i.val, by have := i.isLt; omega⟩
+
+/-- The largest element `n` of `Fin (n + 1)`. -/
+def last (n : Nat) : Fin (n + 1) := ⟨n, Nat.lt_succ_self n⟩
+
+/-- `i ↦ i + 1` from `Fin n` into `Fin (n + 1)`. -/
+def succ {n : Nat} (i : Fin n) : Fin (n + 1) := ⟨i.val + 1, by have := i.isLt; omega⟩
+
+/-- Numerals in `Fin (n + 1)`, taken modulo `n + 1`. -/
+instance instOfNatMat {n k : Nat} : OfNat (Fin (n + 1)) k :=
+  ⟨⟨k % (n + 1), Nat.mod_lt k (n + 1) (Nat.succ_pos n)⟩⟩
+
+theorem val_castSucc {n : Nat} (i : Fin n) : i.castSucc.val = i.val unfolding castSucc := rfl
+
+theorem val_succ {n : Nat} (i : Fin n) : i.succ.val = i.val + 1 unfolding succ := rfl
+
+theorem val_last (n : Nat) : (last n).val = n unfolding last := rfl
+
+theorem val_zero (n : Nat) : (0 : Fin (n + 1)).val = 0 := by decide
+
+theorem val_mk {n : Nat} (v : Nat) (h : v < n) : (Fin.mk v h : Fin n).val = v := rfl
+
+/-- No element of `Fin 0`. -/
+def elim0 {α : Sort _} (i : Fin 0) : α := absurd i.isLt (Nat.not_lt_zero _)
+
+theorem ext_iff' {n : Nat} {a b : Fin n} : a = b ↔ a.val = b.val :=
+  ⟨fun h => by rw [h], fun h => Fin.ext h⟩
+
+theorem ne_of_val_ne {n : Nat} {a b : Fin n} (h : a.val ≠ b.val) : a ≠ b :=
+  fun e => h (by rw [e])
+
+theorem val_ne_of_ne {n : Nat} {a b : Fin n} (h : a ≠ b) : a.val ≠ b.val :=
+  fun e => h (Fin.ext e)
+
+/-- Every `i : Fin (n + 1)` is `last n` or some `j.castSucc`. -/
+theorem lastCases' {n : Nat} (i : Fin (n + 1)) : i = last n ∨ ∃ j : Fin n, i = j.castSucc := by
+  by_cases h : i.val = n
+  · left
+    apply Fin.ext
+    rw [val_last]
+    exact h
+  · right
+    have := i.isLt
+    refine ⟨⟨i.val, by omega⟩, ?_⟩
+    apply Fin.ext
+    rw [val_castSucc]
+
+/-- Every `i : Fin (n + 1)` is `0` or some `j.succ`. -/
+theorem cases' {n : Nat} (i : Fin (n + 1)) : i = 0 ∨ ∃ j : Fin n, i = j.succ := by
+  by_cases h : i.val = 0
+  · left
+    apply Fin.ext
+    rw [val_zero]
+    exact h
+  · right
+    have := i.isLt
+    refine ⟨⟨i.val - 1, by omega⟩, ?_⟩
+    apply Fin.ext
+    rw [val_succ]
+    show i.val = i.val - 1 + 1
+    omega
+
+theorem castSucc_ne_last {n : Nat} (i : Fin n) : i.castSucc ≠ last n := by
+  apply ne_of_val_ne
+  rw [val_castSucc, val_last]
+  have := i.isLt
+  omega
+
+theorem succ_ne_zero {n : Nat} (i : Fin n) : i.succ ≠ 0 := by
+  apply ne_of_val_ne
+  rw [val_succ, val_zero]
+  omega
+
+theorem castSucc_inj {n : Nat} {i j : Fin n} (h : i.castSucc = j.castSucc) : i = j := by
+  apply Fin.ext
+  have := congrArg Fin.val h
+  rw [val_castSucc, val_castSucc] at this
+  exact this
+
+theorem succ_inj {n : Nat} {i j : Fin n} (h : i.succ = j.succ) : i = j := by
+  apply Fin.ext
+  have := congrArg Fin.val h
+  rw [val_succ, val_succ] at this
+  omega
+
+end Fin
+
+namespace Matrix
+
+open Leemath.Ring Leemath.CommRing
+
+/-- `mat_ring R`: `ring` over the Leemath `CommRing` `R`, after beta-reducing the goal and turning
+the class's `0` and `1` into casts. (`R` is explicit: a failing `rw` under `try` would leave its
+instance unsolved.) -/
+macro "mat_ring" r:term : tactic => `(tactic|
+  (try simp only [])
+  (try rw [← CommRing.intCast_zero (R := $r)])
+  (try rw [← CommRing.intCast_one (R := $r)])
+  ring)
+
+variable {R : Type} [CommRing R]
+
+/-! ## Finite sums over `Fin n` -/
+
+/-- `Σ_{i : Fin n} f i`. -/
+def sumFin : (n : Nat) → (Fin n → R) → R
+  | 0, _ => 0
+  | n + 1, f => sumFin n (fun i => f i.castSucc) + f (Fin.last n)
+
+theorem sumFin_def0 (f : Fin 0 → R) : sumFin 0 f = 0 unfolding sumFin := rfl
+
+theorem sumFin_defS (n : Nat) (f : Fin (n + 1) → R) :
+    sumFin (n + 1) f = sumFin n (fun i => f i.castSucc) + f (Fin.last n) unfolding sumFin := rfl
+
+theorem sumFin_add : (n : Nat) → (f g : Fin n → R) →
+    sumFin n (fun i => f i + g i) = sumFin n f + sumFin n g
+  | 0, f, g => by
+    rw [sumFin_def0, sumFin_def0, sumFin_def0, add_zero]
+  | n + 1, f, g => by
+    rw [sumFin_defS, sumFin_defS, sumFin_defS]
+    rw [sumFin_add n (fun i => f i.castSucc) (fun i => g i.castSucc)]
+    ring
+
+theorem mul_sumFin : (n : Nat) → (c : R) → (f : Fin n → R) →
+    c * sumFin n f = sumFin n (fun i => c * f i)
+  | 0, c, f => by
+    rw [sumFin_def0, sumFin_def0, mul_zero]
+  | n + 1, c, f => by
+    rw [sumFin_defS, sumFin_defS, left_distrib, mul_sumFin n c (fun i => f i.castSucc)]
+
+theorem sumFin_congr (n : Nat) {f g : Fin n → R} (h : ∀ i, f i = g i) :
+    sumFin n f = sumFin n g := by
+  have e : f = g := funext h
+  rw [e]
+
+theorem sumFin_mul (n : Nat) (c : R) (f : Fin n → R) :
+    sumFin n f * c = sumFin n (fun i => f i * c) := by
+  rw [CommRing.mul_comm, mul_sumFin]
+  exact sumFin_congr n (fun i => CommRing.mul_comm c (f i))
+
+theorem sumFin_zero : (n : Nat) → sumFin n (fun _ => (0 : R)) = 0
+  | 0 => sumFin_def0 _
+  | n + 1 => by
+    rw [sumFin_defS, sumFin_zero n, add_zero]
+
+/-- **Swapping the order of summation**: `Σᵢ Σⱼ f i j = Σⱼ Σᵢ f i j`. -/
+theorem sumFin_comm : (m n : Nat) → (f : Fin m → Fin n → R) →
+    sumFin m (fun i => sumFin n (fun j => f i j)) = sumFin n (fun j => sumFin m (fun i => f i j))
+  | 0, n, f => by
+    rw [sumFin_def0]
+    have e : ∀ j : Fin n, sumFin 0 (fun i => f i j) = 0 := fun j => sumFin_def0 _
+    rw [sumFin_congr n e, sumFin_zero]
+  | m + 1, n, f => by
+    rw [sumFin_defS]
+    have e : ∀ j : Fin n, sumFin (m + 1) (fun i => f i j)
+        = sumFin m (fun i => f i.castSucc j) + f (Fin.last m) j := fun j => sumFin_defS m _
+    rw [sumFin_congr n e, sumFin_add, sumFin_comm m n (fun i j => f i.castSucc j)]
+
+/-- **Indicator sum**: `Σ_k (if i = k then x k else 0) = x i`. -/
+theorem sumFin_ite : (n : Nat) → (i : Fin n) → (x : Fin n → R) →
+    sumFin n (fun k => if i = k then x k else 0) = x i
+  | 0, i, _ => i.elim0
+  | n + 1, i, x => by
+    rw [sumFin_defS]
+    cases Fin.lastCases' i with
+    | inl h =>
+      subst h
+      have e : ∀ k : Fin n, (if Fin.last n = k.castSucc then x k.castSucc else 0) = 0 :=
+        fun k => if_neg (fun e => Fin.castSucc_ne_last k e.symm)
+      rw [sumFin_congr n e, sumFin_zero, zero_add, if_pos rfl]
+    | inr h =>
+      obtain ⟨j, hj⟩ := h
+      subst hj
+      have e : ∀ k : Fin n, (if j.castSucc = k.castSucc then x k.castSucc else 0)
+          = (if j = k then x k.castSucc else 0) := by
+        intro k
+        by_cases hk : j = k
+        · rw [if_pos hk, if_pos (by rw [hk])]
+        · rw [if_neg hk, if_neg (fun e => hk (Fin.castSucc_inj e))]
+      rw [sumFin_congr n e, sumFin_ite n j (fun k => x k.castSucc),
+        if_neg (Fin.castSucc_ne_last j), add_zero]
+
+/-! ## Matrices and their operations -/
+
+/-- `n×n` matrices: `A i j` is the entry in row `i`, column `j`. -/
+abbrev Mat (n : Nat) (R : Type) := Fin n → Fin n → R
+
+variable {n : Nat}
+
+/-- Extensionality: matrices with equal entries are equal. -/
+theorem ext {A B : Mat n R} (h : ∀ i j, A i j = B i j) : A = B :=
+  funext fun i => funext fun j => h i j
+
+/-- Addition. -/
+def add (A B : Mat n R) : Mat n R := fun i j => A i j + B i j
+
+/-- Multiplication: `(AB)ᵢⱼ = Σₖ Aᵢₖ Bₖⱼ`. -/
+def mul (A B : Mat n R) : Mat n R := fun i j => sumFin n (fun k => A i k * B k j)
+
+/-- The identity matrix. -/
+def one : Mat n R := fun i j => if i = j then 1 else 0
+
+/-- Scalar multiple. -/
+def smul (c : R) (A : Mat n R) : Mat n R := fun i j => c * A i j
+
+/-- Transpose. -/
+def transpose (A : Mat n R) : Mat n R := fun i j => A j i
+
+instance instAddMat : Add (Mat n R) := ⟨add⟩
+instance instMulMat : Mul (Mat n R) := ⟨mul⟩
+
+theorem add_apply (A B : Mat n R) (i j : Fin n) : (A + B) i j = A i j + B i j
+    unfolding add := rfl
+
+theorem mul_apply (A B : Mat n R) (i j : Fin n) :
+    (A * B) i j = sumFin n (fun k => A i k * B k j) unfolding mul := rfl
+
+theorem one_apply (i j : Fin n) : (one : Mat n R) i j = if i = j then 1 else 0 unfolding one := rfl
+
+theorem one_apply_eq (i : Fin n) : (one : Mat n R) i i = 1 := by
+  rw [one_apply, if_pos rfl]
+
+theorem one_apply_ne {i j : Fin n} (h : i ≠ j) : (one : Mat n R) i j = 0 := by
+  rw [one_apply, if_neg h]
+
+theorem smul_apply (c : R) (A : Mat n R) (i j : Fin n) : smul c A i j = c * A i j
+    unfolding smul := rfl
+
+theorem transpose_apply (A : Mat n R) (i j : Fin n) : transpose A i j = A j i
+    unfolding transpose := rfl
+
+/-! ## Laws of matrix algebra -/
+
+/-- **Associativity** `(AB)C = A(BC)` (by swapping the order of summation). -/
+theorem mul_assoc (A B C : Mat n R) : A * B * C = A * (B * C) := by
+  apply ext
+  intro i j
+  rw [mul_apply, mul_apply]
+  have e1 : ∀ l, (A * B) i l * C l j = sumFin n (fun k => A i k * B k l * C l j) := by
+    intro l
+    rw [mul_apply, sumFin_mul]
+  have e2 : ∀ k, A i k * (B * C) k j = sumFin n (fun l => A i k * B k l * C l j) := by
+    intro k
+    rw [mul_apply, mul_sumFin]
+    exact sumFin_congr n (fun l => (Leemath.Ring.mul_assoc _ _ _).symm)
+  rw [sumFin_congr n e1, sumFin_congr n e2, sumFin_comm]
+
+/-- Left distributivity `A(B + C) = AB + AC`. -/
+theorem mul_add (A B C : Mat n R) : A * (B + C) = A * B + A * C := by
+  apply ext
+  intro i j
+  rw [mul_apply, add_apply, mul_apply, mul_apply, ← sumFin_add]
+  apply sumFin_congr
+  intro k
+  rw [add_apply, left_distrib]
+
+/-- Right distributivity `(A + B)C = AC + BC`. -/
+theorem add_mul (A B C : Mat n R) : (A + B) * C = A * C + B * C := by
+  apply ext
+  intro i j
+  rw [mul_apply, add_apply, mul_apply, mul_apply, ← sumFin_add]
+  apply sumFin_congr
+  intro k
+  rw [add_apply, right_distrib]
+
+/-- Commutativity of addition. -/
+theorem add_comm (A B : Mat n R) : A + B = B + A :=
+  ext fun i j => by rw [add_apply, add_apply, Leemath.Ring.add_comm]
+
+/-- **`IA = A`**. -/
+theorem one_mul (A : Mat n R) : one * A = A := by
+  apply ext
+  intro i j
+  rw [mul_apply]
+  have h : ∀ k, one i k * A k j = if i = k then A k j else 0 := by
+    intro k
+    by_cases hk : i = k
+    · rw [one_apply, if_pos hk, if_pos hk, Leemath.Ring.one_mul]
+    · rw [one_apply, if_neg hk, if_neg hk, zero_mul]
+  rw [sumFin_congr n h, sumFin_ite]
+
+/-- **`AI = A`**. -/
+theorem mul_one (A : Mat n R) : A * one = A := by
+  apply ext
+  intro i j
+  rw [mul_apply]
+  have h : ∀ k, A i k * one k j = if j = k then A i k else 0 := by
+    intro k
+    by_cases hk : j = k
+    · rw [one_apply, if_pos hk.symm, if_pos hk, Leemath.Ring.mul_one]
+    · rw [one_apply, if_neg (fun (e : k = j) => hk e.symm), if_neg hk, mul_zero]
+  rw [sumFin_congr n h, sumFin_ite]
+
+/-- The transpose of the transpose is the matrix. -/
+theorem transpose_transpose (A : Mat n R) : transpose (transpose A) = A :=
+  ext fun i j => by rw [transpose_apply, transpose_apply]
+
+/-- **`(AB)ᵀ = BᵀAᵀ`**. -/
+theorem transpose_mul (A B : Mat n R) : transpose (A * B) = transpose B * transpose A := by
+  apply ext
+  intro i j
+  rw [transpose_apply, mul_apply, mul_apply]
+  apply sumFin_congr
+  intro k
+  rw [transpose_apply, transpose_apply, CommRing.mul_comm]
+
+/-- Scalars commute with multiplication: `(cA)B = c(AB)`. -/
+theorem smul_mul (c : R) (A B : Mat n R) : smul c A * B = smul c (A * B) := by
+  apply ext
+  intro i j
+  rw [mul_apply, smul_apply, mul_apply, mul_sumFin]
+  apply sumFin_congr
+  intro k
+  rw [smul_apply, Leemath.Ring.mul_assoc]
+
+/-- Scalars commute with multiplication: `A(cB) = c(AB)`. -/
+theorem mul_smul (c : R) (A B : Mat n R) : A * smul c B = smul c (A * B) := by
+  apply ext
+  intro i j
+  rw [mul_apply, smul_apply, mul_apply, mul_sumFin]
+  apply sumFin_congr
+  intro k
+  rw [smul_apply]
+  ring
+
+/-- `c(dA) = (cd)A`. -/
+theorem smul_smul (c d : R) (A : Mat n R) : smul c (smul d A) = smul (c * d) A :=
+  ext fun i j => by rw [smul_apply, smul_apply, smul_apply, Leemath.Ring.mul_assoc]
+
+/-- `1·A = A`. -/
+theorem one_smul (A : Mat n R) : smul 1 A = A :=
+  ext fun i j => by rw [smul_apply, Leemath.Ring.one_mul]
+
+/-! ## The trace -/
+
+/-- The trace: the sum of the diagonal entries. -/
+def trace (A : Mat n R) : R := sumFin n (fun i => A i i)
+
+theorem trace_def (A : Mat n R) : trace A = sumFin n (fun i => A i i) unfolding trace := rfl
+
+theorem trace_add (A B : Mat n R) : trace (A + B) = trace A + trace B := by
+  rw [trace_def, trace_def, trace_def, ← sumFin_add]
+  exact sumFin_congr n (fun i => add_apply A B i i)
+
+theorem trace_smul (c : R) (A : Mat n R) : trace (smul c A) = c * trace A := by
+  rw [trace_def, trace_def, mul_sumFin]
+  exact sumFin_congr n (fun i => smul_apply c A i i)
+
+theorem trace_transpose (A : Mat n R) : trace (transpose A) = trace A := by
+  rw [trace_def, trace_def]
+  exact sumFin_congr n (fun i => transpose_apply A i i)
+
+/-- **`tr(AB) = tr(BA)`** (swap the order of summation). -/
+theorem trace_mul_comm (A B : Mat n R) : trace (A * B) = trace (B * A) := by
+  rw [trace_def, trace_def]
+  rw [sumFin_congr n (fun i => mul_apply A B i i), sumFin_congr n (fun i => mul_apply B A i i)]
+  rw [sumFin_comm]
+  apply sumFin_congr
+  intro k
+  apply sumFin_congr
+  intro i
+  exact CommRing.mul_comm _ _
+
+/-! ## Small determinants -/
+
+theorem fin_last1 : Fin.last 1 = (1 : Fin 2) := by
+  apply Fin.ext
+  rw [Fin.val_last]
+
+theorem fin_cs_last0 : Fin.castSucc (Fin.last 0) = (0 : Fin 2) := by
+  apply Fin.ext
+  rw [Fin.val_castSucc, Fin.val_last]
+
+theorem fin_cs_cs_last0 : Fin.castSucc (Fin.castSucc (Fin.last 0)) = (0 : Fin 3) := by
+  apply Fin.ext
+  rw [Fin.val_castSucc, Fin.val_castSucc, Fin.val_last]
+
+theorem fin_cs_last1 : Fin.castSucc (Fin.last 1) = (1 : Fin 3) := by
+  apply Fin.ext
+  rw [Fin.val_castSucc, Fin.val_last]
+
+theorem fin_last2 : Fin.last 2 = (2 : Fin 3) := by
+  apply Fin.ext
+  rw [Fin.val_last]
+
+theorem sumFin_two (f : Fin 2 → R) : sumFin 2 f = f 0 + f 1 := by
+  rw [sumFin_defS, sumFin_defS, sumFin_def0, zero_add, fin_cs_last0, fin_last1]
+
+theorem sumFin_three (f : Fin 3 → R) : sumFin 3 f = f 0 + f 1 + f 2 := by
+  rw [sumFin_defS, sumFin_defS, sumFin_defS, sumFin_def0, zero_add, fin_cs_cs_last0, fin_cs_last1,
+    fin_last2]
+
+theorem fin2_cases (i : Fin 2) : i = 0 ∨ i = 1 := by
+  have := i.isLt
+  by_cases h : i.val = 0
+  · left
+    exact Fin.ext h
+  · right
+    apply Fin.ext
+    show i.val = 1
+    omega
+
+/-- The 2×2 determinant `ad − bc`. -/
+def det2 (A : Mat 2 R) : R := A 0 0 * A 1 1 - A 0 1 * A 1 0
+
+theorem det2_def (A : Mat 2 R) : det2 A = A 0 0 * A 1 1 - A 0 1 * A 1 0 unfolding det2 := rfl
+
+theorem mul_apply2 (A B : Mat 2 R) (i j : Fin 2) : (A * B) i j = A i 0 * B 0 j + A i 1 * B 1 j := by
+  rw [mul_apply, sumFin_two]
+
+/-- **Multiplicativity of the 2×2 determinant**: `det(AB) = det A · det B`. -/
+theorem det2_mul (A B : Mat 2 R) : det2 (A * B) = det2 A * det2 B := by
+  rw [det2_def, det2_def, det2_def]
+  rw [mul_apply2, mul_apply2, mul_apply2, mul_apply2]
+  ring
+
+theorem one_00 : (one : Mat 2 R) 0 0 = 1 := one_apply_eq 0
+theorem one_11 : (one : Mat 2 R) 1 1 = 1 := one_apply_eq 1
+theorem one_01 : (one : Mat 2 R) 0 1 = 0 := one_apply_ne (by decide)
+theorem one_10 : (one : Mat 2 R) 1 0 = 0 := one_apply_ne (by decide)
+
+/-- `det I = 1`. -/
+theorem det2_one : det2 (one : Mat 2 R) = 1 := by
+  rw [det2_def, one_00, one_11, one_01, one_10]
+  mat_ring R
+
+/-- The 2×2 adjugate `[[d, −b], [−c, a]]`. -/
+def adj2 (A : Mat 2 R) : Mat 2 R := fun i j =>
+  if i = 0 then (if j = 0 then A 1 1 else -A 0 1) else (if j = 0 then -A 1 0 else A 0 0)
+
+theorem adj2_00 (A : Mat 2 R) : adj2 A 0 0 = A 1 1 unfolding adj2 := rfl
+theorem adj2_01 (A : Mat 2 R) : adj2 A 0 1 = -A 0 1 unfolding adj2 := rfl
+theorem adj2_10 (A : Mat 2 R) : adj2 A 1 0 = -A 1 0 unfolding adj2 := rfl
+theorem adj2_11 (A : Mat 2 R) : adj2 A 1 1 = A 0 0 unfolding adj2 := rfl
+
+/-- Rewrites the entries of `adj2 A` at numerals. -/
+macro "adj2_simp" a:term : tactic => `(tactic|
+  repeat (first | rw [adj2_00 $a] | rw [adj2_01 $a] | rw [adj2_10 $a] | rw [adj2_11 $a]))
+
+/-- **The adjugate formula**: `A · adj(A) = det(A) · I`. -/
+theorem mul_adj2 (A : Mat 2 R) : A * adj2 A = smul (det2 A) one := by
+  apply ext
+  intro i j
+  rw [mul_apply2, smul_apply, det2_def]
+  cases fin2_cases i with
+  | inl hi =>
+    subst hi
+    cases fin2_cases j with
+    | inl hj =>
+      subst hj
+      rw [one_00]
+      adj2_simp A
+      mat_ring R
+    | inr hj =>
+      subst hj
+      rw [one_01]
+      adj2_simp A
+      mat_ring R
+  | inr hi =>
+    subst hi
+    cases fin2_cases j with
+    | inl hj =>
+      subst hj
+      rw [one_10]
+      adj2_simp A
+      mat_ring R
+    | inr hj =>
+      subst hj
+      rw [one_11]
+      adj2_simp A
+      mat_ring R
+
+/-- **2×2 Cayley–Hamilton**: `A² + det(A)·I = tr(A)·A` (that is, `A² − tr(A)A + det(A)I = 0`). -/
+theorem cayley_hamilton2 (A : Mat 2 R) : A * A + smul (det2 A) one = smul (trace A) A := by
+  apply ext
+  intro i j
+  rw [add_apply, mul_apply2, smul_apply, smul_apply, trace_def, sumFin_two, det2_def]
+  cases fin2_cases i with
+  | inl hi =>
+    subst hi
+    cases fin2_cases j with
+    | inl hj =>
+      subst hj
+      rw [one_00]
+      adj2_simp A
+      mat_ring R
+    | inr hj =>
+      subst hj
+      rw [one_01]
+      adj2_simp A
+      mat_ring R
+  | inr hi =>
+    subst hi
+    cases fin2_cases j with
+    | inl hj =>
+      subst hj
+      rw [one_10]
+      adj2_simp A
+      mat_ring R
+    | inr hj =>
+      subst hj
+      rw [one_11]
+      adj2_simp A
+      mat_ring R
+
+/-- The 3×3 determinant (Sarrus' rule). -/
+def det3 (A : Mat 3 R) : R :=
+  A 0 0 * (A 1 1 * A 2 2 - A 1 2 * A 2 1)
+    - A 0 1 * (A 1 0 * A 2 2 - A 1 2 * A 2 0)
+    + A 0 2 * (A 1 0 * A 2 1 - A 1 1 * A 2 0)
+
+theorem det3_def (A : Mat 3 R) : det3 A =
+    A 0 0 * (A 1 1 * A 2 2 - A 1 2 * A 2 1)
+      - A 0 1 * (A 1 0 * A 2 2 - A 1 2 * A 2 0)
+      + A 0 2 * (A 1 0 * A 2 1 - A 1 1 * A 2 0) unfolding det3 := rfl
+
+/-- **`det Aᵀ = det A`** (3×3). -/
+theorem det3_transpose (A : Mat 3 R) : det3 (transpose A) = det3 A := by
+  rw [det3_def, det3_def]
+  repeat rw [transpose_apply A]
+  ring
+
+/-- `det Aᵀ = det A` (2×2). -/
+theorem det2_transpose (A : Mat 2 R) : det2 (transpose A) = det2 A := by
+  rw [det2_def, det2_def]
+  repeat rw [transpose_apply A]
+  ring
+
+/-! ## The 3×3 determinant through rows: multilinear and alternating -/
+
+/-- The 3×3 determinant of the rows `u, v, w` (`det3 A = detRows (A 0) (A 1) (A 2)`). -/
+def detRows (u v w : Fin 3 → R) : R :=
+  u 0 * (v 1 * w 2 - v 2 * w 1) - u 1 * (v 0 * w 2 - v 2 * w 0) + u 2 * (v 0 * w 1 - v 1 * w 0)
+
+theorem detRows_def (u v w : Fin 3 → R) : detRows u v w =
+    u 0 * (v 1 * w 2 - v 2 * w 1) - u 1 * (v 0 * w 2 - v 2 * w 0) + u 2 * (v 0 * w 1 - v 1 * w 0)
+    unfolding detRows := rfl
+
+theorem det3_eq_detRows (A : Mat 3 R) : det3 A = detRows (A 0) (A 1) (A 2) := by
+  rw [det3_def, detRows_def]
+
+/-- The linear combination `a·x + b·y + c·z` of three rows. -/
+def lc3 (a b c : R) (x y z : Fin 3 → R) : Fin 3 → R := fun j => a * x j + b * y j + c * z j
+
+theorem lc3_apply (a b c : R) (x y z : Fin 3 → R) (j : Fin 3) :
+    lc3 a b c x y z j = a * x j + b * y j + c * z j unfolding lc3 := rfl
+
+/-- **Multilinearity** in the first row. -/
+theorem detRows_lc_left (a b c : R) (x y z v w : Fin 3 → R) :
+    detRows (lc3 a b c x y z) v w = a * detRows x v w + b * detRows y v w + c * detRows z v w := by
+  rw [detRows_def, detRows_def, detRows_def, detRows_def, lc3_apply, lc3_apply, lc3_apply]
+  ring
+
+/-- **Alternation**: two equal rows give `0`. -/
+theorem detRows_self_left (u w : Fin 3 → R) : detRows u u w = 0 := by
+  rw [detRows_def]
+  mat_ring R
+
+theorem detRows_self_right (u v : Fin 3 → R) : detRows u v v = 0 := by
+  rw [detRows_def]
+  mat_ring R
+
+theorem detRows_self_outer (u v : Fin 3 → R) : detRows u v u = 0 := by
+  rw [detRows_def]
+  mat_ring R
+
+/-- Swapping two rows changes the sign. -/
+theorem detRows_swap_left (u v w : Fin 3 → R) : detRows v u w = -detRows u v w := by
+  rw [detRows_def, detRows_def]
+  ring
+
+theorem detRows_swap_right (u v w : Fin 3 → R) : detRows u w v = -detRows u v w := by
+  rw [detRows_def, detRows_def]
+  ring
+
+/-- **Multilinearity** in the second row. -/
+theorem detRows_lc_mid (a b c : R) (u x y z w : Fin 3 → R) :
+    detRows u (lc3 a b c x y z) w = a * detRows u x w + b * detRows u y w + c * detRows u z w := by
+  rw [detRows_def, detRows_def, detRows_def, detRows_def, lc3_apply, lc3_apply, lc3_apply]
+  ring
+
+/-- **Multilinearity** in the third row. -/
+theorem detRows_lc_right (a b c : R) (u v x y z : Fin 3 → R) :
+    detRows u v (lc3 a b c x y z) = a * detRows u v x + b * detRows u v y + c * detRows u v z := by
+  rw [detRows_def, detRows_def, detRows_def, detRows_def, lc3_apply, lc3_apply, lc3_apply]
+  ring
+
+/-- Row `i` of `AB` is the combination of the rows of `B` with the coefficients of row `i` of `A`. -/
+theorem mul_row (A B : Mat 3 R) (i : Fin 3) :
+    (A * B) i = lc3 (A i 0) (A i 1) (A i 2) (B 0) (B 1) (B 2) := by
+  funext j
+  rw [mul_apply, sumFin_three, lc3_apply]
+
+theorem mul_apply3 (A B : Mat 3 R) (i j : Fin 3) :
+    (A * B) i j = A i 0 * B 0 j + A i 1 * B 1 j + A i 2 * B 2 j := by
+  rw [mul_apply, sumFin_three]
+
+/-- **Multiplicativity of the 3×3 determinant**: `det(AB) = det A · det B`. -/
+theorem det3_mul (A B : Mat 3 R) : det3 (A * B) = det3 A * det3 B := by
+  rw [det3_def, det3_def, det3_def]
+  repeat rw [mul_apply3 A B]
+  ring
+
+/-- **The 2×2 inverse** (over a field): `det A ≠ 0` ⇒ `A · (det A)⁻¹·adj(A) = I`. -/
+theorem mul_inv2 {F : Type} [Field F] (A : Mat 2 F) (h : det2 A ≠ 0) :
+    A * smul (Field.inv (det2 A)) (adj2 A) = one := by
+  rw [mul_smul, mul_adj2, smul_smul, CommRing.mul_comm, Field.mul_inv_cancel _ h, one_smul]
+
+/-- 2×2 Cramer: `ax + by = e`, `cx + dy = f`, `D = ad − bc ≠ 0` ⇒ `x = (ed − bf)/D`,
+`y = (af − ec)/D` is a solution. -/
+theorem cramer2 {F : Type} [Field F] (a b c d e f : F) (h : a * d - b * c ≠ 0) :
+    a * ((e * d - b * f) * Field.inv (a * d - b * c))
+        + b * ((a * f - e * c) * Field.inv (a * d - b * c)) = e ∧
+      c * ((e * d - b * f) * Field.inv (a * d - b * c))
+        + d * ((a * f - e * c) * Field.inv (a * d - b * c)) = f := by
+  have key : ∀ (p q X Y t : F), p * (X * t) + q * (Y * t) = (p * X + q * Y) * t := by
+    intro p q X Y t
+    ring
+  have h1 : a * (e * d - b * f) + b * (a * f - e * c) = e * (a * d - b * c) := by ring
+  have h2 : c * (e * d - b * f) + d * (a * f - e * c) = f * (a * d - b * c) := by ring
+  refine ⟨?_, ?_⟩
+  · rw [key, h1, Leemath.Ring.mul_assoc, Field.mul_inv_cancel _ h, Leemath.Ring.mul_one]
+  · rw [key, h2, Leemath.Ring.mul_assoc, Field.mul_inv_cancel _ h, Leemath.Ring.mul_one]
+
+/-- Uniqueness: `ax + by = e`, `cx + dy = f` ⇒ `x·D = ed − bf`, `y·D = af − ec`. -/
+theorem cramer2_unique {F : Type} [Field F] (a b c d e f x y : F)
+    (h1 : a * x + b * y = e) (h2 : c * x + d * y = f) :
+    x * (a * d - b * c) = e * d - b * f ∧ y * (a * d - b * c) = a * f - e * c := by
+  subst h1
+  subst h2
+  constructor
+  · ring
+  · ring
+
+end Matrix
+
+end Leemath

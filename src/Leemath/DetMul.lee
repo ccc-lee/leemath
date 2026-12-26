@@ -1,0 +1,562 @@
+/-! # Leemath.DetMul
+
+**Multiplicativity** of the general determinant, `det(AB) = det A · det B`, over any
+commutative ring. No axioms; depends only on `Det`.
+
+- **Multilinear, alternating functions** (`Multilinear`, `Alternating`): linear in each row,
+  `0` when two rows are equal. Consequences: swapping two rows changes the sign
+  (`Multilinear.swap`), row operations change nothing (`Multilinear.add_mul_row`), nor does
+  adding multiples of row 0 to the other rows (`Multilinear.clear_rows`).
+- **Uniqueness** (`eq_det_mul_one`): a multilinear alternating `D` has `D A = det A · D(I)`.
+  Induction on `n`: expand row 0 in the standard basis; when row 0 is `eⱼ`, clear column `j`;
+  what is left is a multilinear alternating function of the minor `M₀ⱼ` (`multilinear_lift`,
+  `alternating_lift`), whose value at `I` is the value at the permutation matrix `moveRow j`,
+  `(−1)ʲ D(I)` (`Multilinear.moveRow_eq`, by `j` swaps).
+- **Multiplicativity** (`det_mul`): `A ↦ det(AB)` is multilinear and alternating, so
+  `det(AB) = det A · det(IB)`.
+
+Not done on purpose: the Leibniz formula over permutations (for the transpose see `Transpose`).
+
+Differences from lean-minilib: `Multilinear` and `Alternating` are `abbrev`s (Lee's `def`s are
+opaque). `updateRow_self`, `updateRow_same`, `updateRow_ne` are in `Det`. `consRow` and
+`moveRow` use `if` on `i.val = 0` instead of `Fin.cases` (Lee has no core `Fin`); the
+`let`-bound matrix of `clear_rows` is the definition `clearN`.
+-/
+import Leemath.Det
+
+namespace Leemath
+
+namespace Matrix
+
+open Leemath.Ring Leemath.CommRing
+
+variable {R : Type} [CommRing R]
+
+/-! ## Multilinear, alternating functions -/
+
+/-- `D` is linear in every row. -/
+abbrev Multilinear {n : Nat} (D : Mat n R → R) : Prop :=
+  ∀ (A : Mat n R) (r : Fin n) (c : R) (u v : Fin n → R),
+    D (updateRow A r (fun k => c * u k + v k)) = c * D (updateRow A r u) + D (updateRow A r v)
+
+/-- `D` is alternating: two equal rows give `0`. -/
+abbrev Alternating {n : Nat} (D : Mat n R → R) : Prop :=
+  ∀ (A : Mat n R) (p q : Fin n), p ≠ q → A p = A q → D A = 0
+
+theorem Multilinear.add {n : Nat} {D : Mat n R → R} (hD : Multilinear D) (A : Mat n R) (r : Fin n)
+    (u v : Fin n → R) :
+    D (updateRow A r (fun k => u k + v k)) = D (updateRow A r u) + D (updateRow A r v) := by
+  have h : D (updateRow A r (fun k => 1 * u k + v k))
+      = 1 * D (updateRow A r u) + D (updateRow A r v) := hD A r 1 u v
+  have e : (fun k => (1 : R) * u k + v k) = (fun k => u k + v k) := by
+    funext k
+    rw [Leemath.Ring.one_mul]
+  rw [e, Leemath.Ring.one_mul] at h
+  exact h
+
+theorem Multilinear.zero {n : Nat} {D : Mat n R → R} (hD : Multilinear D) (A : Mat n R)
+    (r : Fin n) : D (updateRow A r (fun _ => 0)) = 0 := by
+  have h : D (updateRow A r (fun _ => (0 : R) + 0))
+      = D (updateRow A r (fun _ => 0)) + D (updateRow A r (fun _ => 0)) :=
+    Multilinear.add hD A r (fun _ => 0) (fun _ => 0)
+  rw [add_zero] at h
+  apply Eq.symm
+  apply add_left_cancel (D (updateRow A r (fun _ => 0)))
+  rw [add_zero]
+  exact h
+
+theorem Multilinear.smul {n : Nat} {D : Mat n R → R} (hD : Multilinear D) (A : Mat n R) (r : Fin n)
+    (c : R) (u : Fin n → R) : D (updateRow A r (fun k => c * u k)) = c * D (updateRow A r u) := by
+  have h : D (updateRow A r (fun k => c * u k + 0))
+      = c * D (updateRow A r u) + D (updateRow A r (fun _ => 0)) := hD A r c u (fun _ => 0)
+  have e : (fun k => c * u k + 0) = (fun k => c * u k) := by
+    funext k
+    rw [add_zero]
+  rw [e, Multilinear.zero hD, add_zero] at h
+  exact h
+
+/-- A row equal to `Σⱼ cⱼ uⱼ` ⇒ `D` is `Σⱼ cⱼ D(…uⱼ…)`. -/
+theorem Multilinear.sum {n : Nat} {D : Mat n R → R} (hD : Multilinear D) (A : Mat n R)
+    (r : Fin n) : (m : Nat) → (c : Fin m → R) → (u : Fin m → Fin n → R) →
+    D (updateRow A r (fun k => sumFin m (fun j => c j * u j k)))
+      = sumFin m (fun j => c j * D (updateRow A r (u j)))
+  | 0, c, u => by
+    have e : (fun k => sumFin 0 (fun j => c j * u j k)) = (fun _ => (0 : R)) := by
+      funext k
+      rw [sumFin_def0]
+    rw [e, sumFin_def0, Multilinear.zero hD]
+  | m + 1, c, u => by
+    have e : (fun k => sumFin (m + 1) (fun j => c j * u j k))
+        = (fun k => sumFin m (fun j => c j.castSucc * u j.castSucc k)
+          + c (Fin.last m) * u (Fin.last m) k) := by
+      funext k
+      rw [sumFin_defS]
+    have h1 : D (updateRow A r (fun k => sumFin m (fun j => c j.castSucc * u j.castSucc k)
+          + c (Fin.last m) * u (Fin.last m) k))
+        = D (updateRow A r (fun k => sumFin m (fun j => c j.castSucc * u j.castSucc k)))
+          + D (updateRow A r (fun k => c (Fin.last m) * u (Fin.last m) k)) :=
+      Multilinear.add hD A r (fun k => sumFin m (fun j => c j.castSucc * u j.castSucc k))
+        (fun k => c (Fin.last m) * u (Fin.last m) k)
+    have ih : D (updateRow A r (fun k => sumFin m (fun j => c j.castSucc * u j.castSucc k)))
+        = sumFin m (fun j => c j.castSucc * D (updateRow A r (u j.castSucc))) :=
+      Multilinear.sum hD A r m (fun j => c j.castSucc) (fun j => u j.castSucc)
+    rw [e, h1, ih, Multilinear.smul hD, sumFin_defS]
+
+/-- Row operation: adding `c` times row `q` to row `p` leaves `D` unchanged. -/
+theorem Multilinear.add_mul_row {n : Nat} {D : Mat n R → R} (hD : Multilinear D)
+    (hA : Alternating D) (A : Mat n R) {p q : Fin n} (h : p ≠ q) (c : R) :
+    D (updateRow A p (fun k => c * A q k + A p k)) = D A := by
+  rw [hD A p c (A q) (A p), hA _ p q h (by rw [updateRow_same, updateRow_ne A (Ne.symm h)]),
+    updateRow_self, mul_zero, zero_add]
+
+/-- Alternating ⇒ swapping two rows changes the sign. -/
+theorem Multilinear.swap {n : Nat} {D : Mat n R → R} (hD : Multilinear D) (hA : Alternating D)
+    (B : Mat n R) {p q : Fin n} (h : p ≠ q) : D (swapRows B p q) = -D B := by
+  have hE : ∀ w, D (updateRow (updateRow B p w) q w) = 0 := fun w =>
+    hA _ p q h (by rw [updateRow_ne _ h, updateRow_same, updateRow_same])
+  have hl1 : ∀ w x y : Fin n → R, D (updateRow (updateRow B p w) q (fun k => x k + y k))
+      = D (updateRow (updateRow B p w) q x) + D (updateRow (updateRow B p w) q y) :=
+    fun w x y => Multilinear.add hD _ q x y
+  have hl2 : ∀ w x y : Fin n → R, D (updateRow (updateRow B p (fun k => w k + x k)) q y)
+      = D (updateRow (updateRow B p w) q y) + D (updateRow (updateRow B p x) q y) := by
+    intro w x y
+    rw [updateRow_comm B h, updateRow_comm B h, updateRow_comm B h, Multilinear.add hD]
+  have hB : D (updateRow (updateRow B p (B p)) q (B q)) = D B := by
+    rw [updateRow_self, updateRow_self]
+  have hS : D (updateRow (updateRow B p (B q)) q (B p)) = D (swapRows B p q) := by
+    have e : updateRow (updateRow B p (B q)) q (B p) = swapRows B p q := by
+      funext i
+      rw [swapRows_apply]
+      by_cases hq : i = q
+      · subst hq
+        rw [updateRow_same, if_neg (Ne.symm h), if_pos rfl]
+      · rw [updateRow_ne _ hq, if_neg hq]
+        by_cases hp : i = p
+        · subst hp
+          rw [updateRow_same, if_pos rfl]
+        · rw [updateRow_ne _ hp, if_neg hp]
+    rw [e]
+  have hs := hE (fun k => B p k + B q k)
+  rw [hl1 (fun k => B p k + B q k) (B p) (B q), hl2 (B p) (B q) (B p),
+    hl2 (B p) (B q) (B q), hE (B p), hE (B q), hB, hS] at hs
+  have e : D (swapRows B p q) = (0 + D (swapRows B p q) + (D B + 0)) + -D B := by
+    mat_ring R
+  rw [e, hs]
+  mat_ring R
+
+/-! ## Expanding row 0, clearing a column -/
+
+/-- A row vector in the standard basis: `v = Σⱼ vⱼ eⱼ`. -/
+theorem row_eq_sum {n : Nat} (v : Fin n → R) :
+    v = fun k => sumFin n (fun j => v j * (one : Mat n R) j k) := by
+  funext k
+  rw [← sumFin_ite n k v]
+  apply sumFin_congr
+  intro j
+  rw [one_apply]
+  by_cases h : k = j
+  · subst h
+    rw [if_pos rfl, if_pos rfl, Leemath.Ring.mul_one]
+  · rw [if_neg h, if_neg (Ne.symm h), mul_zero]
+
+/-- The first `k` rows of `M` with `a i` times row 0 added. -/
+def clearN {m : Nat} (M : Mat (m + 1) R) (a : Fin (m + 1) → R) (k : Nat) : Mat (m + 1) R :=
+  fun i l => if i.val < k then M i l + a i * M 0 l else M i l
+
+theorem clearN_apply {m : Nat} (M : Mat (m + 1) R) (a : Fin (m + 1) → R) (k : Nat)
+    (i l : Fin (m + 1)) :
+    clearN M a k i l = if i.val < k then M i l + a i * M 0 l else M i l unfolding clearN := rfl
+
+/-- Adding multiples of row 0 to the other rows (coefficients `a i`, `a 0 = 0`) leaves `D`
+unchanged. -/
+theorem Multilinear.clear_rows {m : Nat} {D : Mat (m + 1) R → R} (hD : Multilinear D)
+    (hA : Alternating D) (M : Mat (m + 1) R) (a : Fin (m + 1) → R) (ha : a 0 = 0) :
+    D (fun i l => M i l + a i * M 0 l) = D M := by
+  have hN0 : ∀ k l, clearN M a k 0 l = M 0 l := by
+    intro k l
+    rw [clearN_apply]
+    by_cases h : (0 : Fin (m + 1)).val < k
+    · rw [if_pos h, ha]
+      mat_ring R
+    · rw [if_neg h]
+  -- the first `k` rows done: induction on `k`
+  have key : ∀ k, k ≤ m + 1 → D (clearN M a k) = D M := by
+    intro k
+    induction k with
+    | zero =>
+      intro _
+      have e : clearN M a 0 = M := by
+        funext i l
+        rw [clearN_apply, if_neg (Nat.not_lt_zero _)]
+      rw [e]
+    | succ k ih =>
+      intro hk
+      rw [← ih (by omega)]
+      by_cases hk0 : k = 0
+      · subst hk0
+        have e : clearN M a 1 = clearN M a 0 := by
+          funext i l
+          rw [clearN_apply, clearN_apply, if_neg (Nat.not_lt_zero _)]
+          by_cases hi : i.val < 1
+          · rw [if_pos hi]
+            have e0 : i = 0 := Fin.ext (by rw [Fin.val_zero]; omega)
+            subst e0
+            rw [ha]
+            mat_ring R
+          · rw [if_neg hi]
+        rw [e]
+      · have hex : ∃ p : Fin (m + 1), p.val = k := ⟨⟨k, by omega⟩, rfl⟩
+        obtain ⟨p, hp⟩ := hex
+        have hne : p ≠ 0 := Fin.ne_of_val_ne (by rw [Fin.val_zero, hp]; exact hk0)
+        rw [← Multilinear.add_mul_row hD hA (clearN M a k) hne (a p)]
+        apply congrArg D
+        funext i l
+        rw [updateRow_apply]
+        by_cases hi : i = p
+        · subst hi
+          rw [if_pos rfl]
+          try simp only []
+          rw [hN0, clearN_apply, clearN_apply, if_pos (by omega), if_neg (by omega)]
+          mat_ring R
+        · rw [if_neg hi, clearN_apply, clearN_apply]
+          have hv : i.val ≠ k := fun h => hi (Fin.ext (by rw [h, hp]))
+          by_cases h : i.val < k
+          · rw [if_pos h, if_pos (by omega)]
+          · rw [if_neg h, if_neg (by omega)]
+  have e : (fun i l => M i l + a i * M 0 l) = clearN M a (m + 1) := by
+    funext i l
+    rw [clearN_apply, if_pos i.isLt]
+  rw [e]
+  exact key (m + 1) (Nat.le_refl _)
+
+/-! ## Lifting minors back, and permutation matrices -/
+
+theorem skip_unskip {n : Nat} {j l : Fin (n + 2)} (h : l ≠ j) : skip j (unskip j l) = l := by
+  have hv := Fin.val_ne_of_ne h
+  apply Fin.ext
+  rcases unskip_val_spec j l with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;>
+    rcases skip_val_spec j (unskip j l) with ⟨b1, b2⟩ | ⟨b1, b2⟩ <;> omega
+
+/-- Lift a row of length `n + 1` to length `n + 2`: entry `j` is `0`. -/
+def liftRow {n : Nat} (j : Fin (n + 2)) (v : Fin (n + 1) → R) : Fin (n + 2) → R :=
+  fun l => if l = j then 0 else v (unskip j l)
+
+theorem liftRow_apply {n : Nat} (j : Fin (n + 2)) (v : Fin (n + 1) → R) (l : Fin (n + 2)) :
+    liftRow j v l = if l = j then 0 else v (unskip j l) unfolding liftRow := rfl
+
+/-- The matrix with row 0 equal to `e` and row `i + 1` equal to `N i`. -/
+def consRow {n : Nat} (e : Fin (n + 1) → R) (N : Fin n → Fin (n + 1) → R) : Mat (n + 1) R :=
+  fun i => if h : i.val = 0 then e else N ⟨i.val - 1, by have := i.isLt; omega⟩
+
+theorem consRow_zero {n : Nat} (e : Fin (n + 1) → R) (N : Fin n → Fin (n + 1) → R) :
+    consRow e N 0 = e := by
+  unfold consRow
+  rw [dif_pos (Fin.val_zero n)]
+
+theorem consRow_succ {n : Nat} (e : Fin (n + 1) → R) (N : Fin n → Fin (n + 1) → R) (i : Fin n) :
+    consRow e N i.succ = N i := by
+  unfold consRow
+  rw [dif_neg (by rw [Fin.val_succ]; omega)]
+  apply congrArg N
+  apply Fin.ext
+  show i.succ.val - 1 = i.val
+  rw [Fin.val_succ]
+
+theorem consRow_updateRow {n : Nat} (e : Fin (n + 1) → R) (N : Fin n → Fin (n + 1) → R)
+    (r : Fin n) (w : Fin (n + 1) → R) :
+    consRow e (fun i => if i = r then w else N i) = updateRow (consRow e N) r.succ w := by
+  funext i
+  cases Fin.cases' i with
+  | inl hi =>
+    subst hi
+    rw [consRow_zero, updateRow_ne _ (Ne.symm (Fin.succ_ne_zero r)), consRow_zero]
+  | inr hi =>
+    obtain ⟨i', hi'⟩ := hi
+    subst hi'
+    rw [consRow_succ, updateRow_apply, consRow_succ]
+    by_cases h : i' = r
+    · subst h
+      rw [if_pos rfl, if_pos rfl]
+    · rw [if_neg h, if_neg (fun (e : i'.succ = r.succ) => h (Fin.succ_inj e))]
+
+/-- `G N = D(eⱼ; N lifted)` is still multilinear. -/
+theorem multilinear_lift {n : Nat} {D : Mat (n + 2) R → R} (hD : Multilinear D)
+    (j : Fin (n + 2)) :
+    Multilinear (fun N : Mat (n + 1) R =>
+      D (consRow ((one : Mat (n + 2) R) j) (fun i => liftRow j (N i)))) := by
+  intro A r c u v
+  try simp only []
+  have e : ∀ w : Fin (n + 1) → R, (fun i => liftRow j (updateRow A r w i))
+      = fun i => if i = r then liftRow j w else liftRow j (A i) := fun w => by
+    funext i
+    rw [updateRow_apply]
+    by_cases h : i = r
+    · rw [if_pos h, if_pos h]
+    · rw [if_neg h, if_neg h]
+  rw [e, e, e, consRow_updateRow, consRow_updateRow, consRow_updateRow]
+  have hl : liftRow j (fun k => c * u k + v k) = fun l => c * liftRow j u l + liftRow j v l := by
+    funext l
+    rw [liftRow_apply, liftRow_apply, liftRow_apply]
+    by_cases h : l = j
+    · rw [if_pos h, if_pos h, if_pos h]
+      mat_ring R
+    · rw [if_neg h, if_neg h, if_neg h]
+  rw [hl]
+  exact hD _ _ c _ _
+
+/-- … and alternating. -/
+theorem alternating_lift {n : Nat} {D : Mat (n + 2) R → R} (hA : Alternating D)
+    (j : Fin (n + 2)) :
+    Alternating (fun N : Mat (n + 1) R =>
+      D (consRow ((one : Mat (n + 2) R) j) (fun i => liftRow j (N i)))) := by
+  intro N p q h e
+  try simp only []
+  apply hA _ p.succ q.succ (fun (h' : p.succ = q.succ) => h (Fin.succ_inj h'))
+  rw [consRow_succ, consRow_succ, e]
+
+/-- The row index of `moveRow j`: `0 ↦ j`, `i + 1 ↦ skip j i`. -/
+def moveIdx {n : Nat} (j : Fin (n + 2)) (i : Fin (n + 2)) : Fin (n + 2) :=
+  if h : i.val = 0 then j else skip j ⟨i.val - 1, by have := i.isLt; omega⟩
+
+theorem moveIdx_zero {n : Nat} (j : Fin (n + 2)) : moveIdx j 0 = j := by
+  unfold moveIdx
+  rw [dif_pos (Fin.val_zero _)]
+
+theorem moveIdx_succ {n : Nat} (j : Fin (n + 2)) (i : Fin (n + 1)) : moveIdx j i.succ = skip j i := by
+  unfold moveIdx
+  rw [dif_neg (by rw [Fin.val_succ]; omega)]
+  apply congrArg (skip j)
+  apply Fin.ext
+  show i.succ.val - 1 = i.val
+  rw [Fin.val_succ]
+
+/-- The permutation matrix with row 0 equal to `eⱼ` and row `i + 1` equal to `e_{skip j i}`
+(row `j` of `I` moved to the top). -/
+def moveRow {n : Nat} (j : Fin (n + 2)) : Mat (n + 2) R :=
+  fun i => (one : Mat (n + 2) R) (moveIdx j i)
+
+theorem moveRow_apply {n : Nat} (j : Fin (n + 2)) (i : Fin (n + 2)) :
+    moveRow (R := R) j i = (one : Mat (n + 2) R) (moveIdx j i) unfolding moveRow := rfl
+
+/-- The value of `moveIdx` on `Nat`. -/
+theorem moveIdx_val_spec {n : Nat} (j i : Fin (n + 2)) :
+    (i.val = 0 ∧ (moveIdx j i).val = j.val)
+      ∨ (i.val ≠ 0 ∧ i.val - 1 < j.val ∧ (moveIdx j i).val = i.val - 1)
+      ∨ (i.val ≠ 0 ∧ j.val ≤ i.val - 1 ∧ (moveIdx j i).val = i.val) := by
+  cases Fin.cases' i with
+  | inl hi =>
+    subst hi
+    rw [moveIdx_zero, Fin.val_zero]
+    exact Or.inl ⟨rfl, rfl⟩
+  | inr hi =>
+    obtain ⟨i', hi'⟩ := hi
+    subst hi'
+    rw [moveIdx_succ, Fin.val_succ]
+    rcases skip_val_spec j i' with ⟨h1, h2⟩ | ⟨h1, h2⟩
+    · exact Or.inr (Or.inl ⟨by omega, by omega, by omega⟩)
+    · exact Or.inr (Or.inr ⟨by omega, by omega, by omega⟩)
+
+theorem moveRow_congr {n : Nat} {j j' i i' : Fin (n + 2)}
+    (h : (moveIdx j i).val = (moveIdx j' i').val) : moveRow (R := R) j i = moveRow j' i' := by
+  rw [moveRow_apply, moveRow_apply, Fin.ext h]
+
+/-- **`D(moveRow j) = (−1)ʲ D(I)`**: swapping rows 0 and `k + 1` of `moveRow (k + 1)` gives
+`moveRow k`. -/
+theorem Multilinear.moveRow_eq {n : Nat} {D : Mat (n + 2) R → R} (hD : Multilinear D)
+    (hA : Alternating D) : (k : Nat) → (hk : k < n + 2) →
+    D (moveRow ⟨k, hk⟩) = npow (-1 : R) k * D one
+  | 0, hk => by
+    rw [npow_neg_one_zero, Leemath.Ring.one_mul]
+    apply congrArg D
+    funext i
+    have e : moveIdx ⟨0, hk⟩ i = i := by
+      apply Fin.ext
+      have hv0 : (Fin.mk 0 hk : Fin (n + 2)).val = 0 := rfl
+      rcases moveIdx_val_spec ⟨0, hk⟩ i with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;> omega
+    rw [moveRow_apply, e]
+  | k + 1, hk => by
+    have hvk : (Fin.mk (k + 1) hk : Fin (n + 2)).val = k + 1 := rfl
+    have hex : ∃ q : Fin (n + 2), q.val = k := ⟨⟨k, by omega⟩, rfl⟩
+    obtain ⟨q, hq⟩ := hex
+    have z := Fin.val_zero (n + 1)
+    have hsw : swapRows (moveRow (R := R) ⟨k + 1, hk⟩) 0 ⟨k + 1, hk⟩ = moveRow q := by
+      funext i
+      rw [swapRows_apply]
+      by_cases h0 : i = 0
+      · subst h0
+        rw [if_pos rfl]
+        apply moveRow_congr
+        rcases moveIdx_val_spec ⟨k + 1, hk⟩ ⟨k + 1, hk⟩ with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;>
+          rcases moveIdx_val_spec q 0 with ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ | ⟨b1, b2, b3⟩ <;>
+          omega
+      · rw [if_neg h0]
+        by_cases h1 : i = ⟨k + 1, hk⟩
+        · subst h1
+          rw [if_pos rfl]
+          apply moveRow_congr
+          rcases moveIdx_val_spec ⟨k + 1, hk⟩ 0 with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;>
+            rcases moveIdx_val_spec q ⟨k + 1, hk⟩ with ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ | ⟨b1, b2, b3⟩ <;>
+            omega
+        · rw [if_neg h1]
+          apply moveRow_congr
+          have v0 : i.val ≠ 0 := fun e => h0 (Fin.ext (by rw [Fin.val_zero]; exact e))
+          have v1 : i.val ≠ k + 1 := fun e => h1 (Fin.ext e)
+          rcases moveIdx_val_spec ⟨k + 1, hk⟩ i with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;>
+            rcases moveIdx_val_spec q i with ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ | ⟨b1, b2, b3⟩ <;>
+            omega
+    have hne : (0 : Fin (n + 2)) ≠ ⟨k + 1, hk⟩ := Fin.ne_of_val_ne (by omega)
+    have hs := Multilinear.swap hD hA (moveRow (R := R) ⟨k + 1, hk⟩) hne
+    have ihq : D (moveRow q) = npow (-1 : R) k * D one := by
+      have eq : q = ⟨k, by omega⟩ := Fin.ext hq
+      rw [eq]
+      exact Multilinear.moveRow_eq hD hA k (by omega)
+    rw [hsw, ihq] at hs
+    rw [npow_neg_one_succ]
+    have e : D (moveRow ⟨k + 1, hk⟩) = -(-D (moveRow ⟨k + 1, hk⟩)) := (neg_neg _).symm
+    rw [e, ← hs]
+    ring
+
+/-! ## Uniqueness and multiplicativity -/
+
+/-- **A multilinear alternating function is determined by `D(I)`**: `D A = det A · D(I)`.
+Induction on `n`: expand row 0 in the standard basis; when row 0 is `eⱼ`, clear column `j` by
+row operations; what is left is a multilinear alternating function of the minor `M₀ⱼ`
+(induction hypothesis), whose value at `I` is `D(moveRow j) = (−1)ʲ D(I)`. -/
+theorem eq_det_mul_one : (n : Nat) → (D : Mat n R → R) → Multilinear D → Alternating D →
+    ∀ A : Mat n R, D A = det n A * D one
+  | 0, D, _, _, A => by
+    have e : A = one := funext fun i => i.elim0
+    rw [e, det_zero, Leemath.Ring.one_mul]
+  | 1, D, hD, _, A => by
+    have hA1 : A = updateRow one 0 (fun k => A 0 0 * (one : Mat 1 R) 0 k) := by
+      funext i k
+      have hi : i = 0 := Fin.ext (by have := i.isLt; rw [Fin.val_zero]; omega)
+      have hk : k = 0 := Fin.ext (by have := k.isLt; rw [Fin.val_zero]; omega)
+      subst hi
+      subst hk
+      rw [updateRow_same]
+      try simp only []
+      rw [one_apply_eq, Leemath.Ring.mul_one]
+    have h1 : D (updateRow one 0 (fun k => A 0 0 * (one : Mat 1 R) 0 k))
+        = A 0 0 * D (updateRow one 0 ((one : Mat 1 R) 0)) :=
+      Multilinear.smul hD one 0 (A 0 0) ((one : Mat 1 R) 0)
+    rw [updateRow_self] at h1
+    rw [det_one_size]
+    exact (congrArg D hA1).trans h1
+  | m + 2, D, hD, hA, A => by
+    -- expand row 0 in the standard basis
+    have h1 : D A = sumFin (m + 2)
+        (fun j => A 0 j * D (updateRow A 0 ((one : Mat (m + 2) R) j))) := by
+      have hs : D (updateRow A 0 (fun k => sumFin (m + 2) (fun j => A 0 j * (one : Mat (m + 2) R) j k)))
+          = sumFin (m + 2) (fun j => A 0 j * D (updateRow A 0 ((one : Mat (m + 2) R) j))) :=
+        Multilinear.sum hD A 0 (m + 2) (fun j => A 0 j) (fun j => (one : Mat (m + 2) R) j)
+      rw [← hs, ← row_eq_sum (A 0), updateRow_self]
+    -- row 0 is `eⱼ`: clear column `j`; the minor is left
+    have h2 : ∀ j, D (updateRow A 0 ((one : Mat (m + 2) R) j))
+        = npow (-1 : R) j.val * det (m + 1) (minor A j) * D one := by
+      intro j
+      have hT : D (updateRow A 0 ((one : Mat (m + 2) R) j))
+          = D (consRow ((one : Mat (m + 2) R) j) (fun i => liftRow j (minor A j i))) := by
+        have hc := Multilinear.clear_rows hD hA (updateRow A 0 ((one : Mat (m + 2) R) j))
+          (fun i => if i = 0 then 0 else -A i j) (by rw [if_pos rfl])
+        rw [← hc]
+        apply congrArg D
+        funext i l
+        try simp only []
+        cases Fin.cases' i with
+        | inl hi =>
+          subst hi
+          rw [if_pos rfl, consRow_zero, updateRow_same]
+          mat_ring R
+        | inr hi =>
+          obtain ⟨i', hi'⟩ := hi
+          subst hi'
+          rw [updateRow_ne A (Fin.succ_ne_zero i'), updateRow_same, consRow_succ,
+            if_neg (Fin.succ_ne_zero i'), liftRow_apply, one_apply]
+          by_cases hl : l = j
+          · subst hl
+            rw [if_pos rfl, if_pos rfl]
+            mat_ring R
+          · rw [if_neg hl, if_neg (Ne.symm hl), minor_apply, skip_unskip hl]
+            mat_ring R
+      have hG : D (consRow ((one : Mat (m + 2) R) j) (fun i => liftRow j (minor A j i)))
+          = det (m + 1) (minor A j)
+            * D (consRow ((one : Mat (m + 2) R) j) (fun i => liftRow j ((one : Mat (m + 1) R) i))) :=
+        eq_det_mul_one (m + 1) _ (multilinear_lift hD j) (alternating_lift hA j) (minor A j)
+      have hP : consRow ((one : Mat (m + 2) R) j) (fun i => liftRow j ((one : Mat (m + 1) R) i))
+          = moveRow j := by
+        funext i l
+        rw [moveRow_apply]
+        cases Fin.cases' i with
+        | inl hi =>
+          subst hi
+          rw [consRow_zero, moveIdx_zero]
+        | inr hi =>
+          obtain ⟨i', hi'⟩ := hi
+          subst hi'
+          rw [consRow_succ, moveIdx_succ, liftRow_apply, one_apply, one_apply]
+          by_cases hl : l = j
+          · subst hl
+            rw [if_pos rfl, if_neg (skip_ne l i')]
+          · rw [if_neg hl]
+            by_cases h : skip j i' = l
+            · subst h
+              rw [if_pos (unskip_skip j i').symm, if_pos rfl]
+            · rw [if_neg h, if_neg]
+              intro e
+              apply h
+              rw [e, skip_unskip hl]
+      have hM := Multilinear.moveRow_eq hD hA j.val j.isLt
+      have ej : (⟨j.val, j.isLt⟩ : Fin (m + 2)) = j := Fin.ext rfl
+      rw [ej] at hM
+      rw [hT, hG, hP, hM]
+      ring
+    rw [h1, det_succ, sumFin_mul]
+    apply sumFin_congr
+    intro j
+    rw [h2]
+    ring
+
+/-- A row of a product: `(AB)ᵢ = (Σₗ Aᵢₗ Bₗₖ)ₖ`. -/
+theorem mul_row_eq {n : Nat} (A B : Mat n R) (i : Fin n) :
+    (A * B) i = fun k => sumFin n (fun l => A i l * B l k) := by
+  funext k
+  rw [mul_apply]
+
+/-- **Multiplicativity of the determinant** `det(AB) = det A · det B` (any `n`, any
+commutative ring). `A ↦ det(AB)` is multilinear and alternating in the rows of `A`, so it is
+`det A · det(IB)`. -/
+theorem det_mul (n : Nat) (A B : Mat n R) : det n (A * B) = det n A * det n B := by
+  have hupd : ∀ (A : Mat n R) (r : Fin n) (w : Fin n → R),
+      updateRow A r w * B = updateRow (A * B) r (fun k => sumFin n (fun l => w l * B l k)) := by
+    intro A r w
+    funext i k
+    rw [mul_apply, updateRow_apply, updateRow_apply]
+    by_cases h : i = r
+    · rw [if_pos h, if_pos h]
+    · rw [if_neg h, if_neg h, mul_apply]
+  have hlin : Multilinear (fun A : Mat n R => det n (A * B)) := by
+    intro A r c u v
+    try simp only []
+    rw [hupd, hupd, hupd]
+    have e : (fun k => sumFin n (fun l => (c * u l + v l) * B l k))
+        = (fun k => c * sumFin n (fun l => u l * B l k) + sumFin n (fun l => v l * B l k)) := by
+      funext k
+      rw [mul_sumFin, ← sumFin_add]
+      apply sumFin_congr
+      intro l
+      ring
+    rw [e]
+    exact det_update_row n (A * B) r c _ _
+  have halt : Alternating (fun A : Mat n R => det n (A * B)) := by
+    intro A p q h e
+    try simp only []
+    apply det_eq_zero_of_rows_eq n _ p q h
+    rw [mul_row_eq, mul_row_eq, e]
+  have h := eq_det_mul_one n _ hlin halt A
+  try simp only [] at h
+  rw [h, one_mul]
+
+end Matrix
+
+end Leemath

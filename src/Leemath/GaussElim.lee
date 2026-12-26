@@ -1,0 +1,1014 @@
+/-! # Leemath.GaussElim
+
+**Linear algebra: Gaussian elimination, echelon form, rank and rank–nullity (concrete form).**
+No new axioms (only `em` and `Classical.choice`); depends on `Matrix` (and `Det` for
+`sumFin_succ`).
+
+The matrices of this library are square matrices over a commutative ring, and there is no
+vector space or dimension theory; so this module uses the smallest representation of
+**rectangular systems**: `Sys n F` is a list of rows, each row `Row n F = (Fin n → F) × F` is
+"coefficient vector × right-hand side", the unknowns are `x : Fin n → F`, and an equation is
+`dot a x = b` (`F` a field).
+
+- **Row operations** `RowOp`: any permutation, scaling a row by a nonzero scalar, and "keep
+  the pivot row, add a multiple of it to every other row" (one elimination step).
+  **Row operations and their transitive closure `RowEquiv` keep the solution set**
+  (`RowEquiv.sol_iff`), and the homogeneous solution set (`RowEquiv.homSol_iff`).
+- **Echelon form** `Echelon n r sys` (an inductive predicate, `r` the number of pivots): column
+  by column, either the column is all 0 and is skipped (a free variable), or the first row is a
+  pivot row (pivot 1, the other rows 0 in that column) and the tails of the other rows are in
+  echelon form. **Echelon forms exist** (`echelon_exists`): every system is row equivalent to
+  one, with `r ≤ n` pivots. This is induction on the number of columns, the correctness
+  statement of Gaussian elimination; not an executable algorithm (`a = 0` is not decidable in
+  an abstract field; cases use classical logic).
+- **Rank** `rank sys`: the number of pivots of a chosen echelon form (`Classical.choose`).
+  **Honest scope**: this module does **not** prove that the rank is independent of the choice
+  (that needs invariance of dimension, which the library does not have).
+- **Rank–nullity (free-variable form)** (`rank_nullity`): there are `k` and an **injective**
+  linear parametrisation `φ : (Fin k → F) → (Fin n → F)` with `k + rank sys = n` whose image is
+  exactly the homogeneous solutions.
+- **Solvability and the general solution** (`gauss_elimination`): the system is solvable ⇔ the
+  echelon form has no row "all coefficients 0, right side ≠ 0"; then the general solution is
+  "a particular solution + the homogeneous parametrisation".
+- Consequences: `rank sys = n` ⇒ the only homogeneous solution is 0
+  (`homSol_eq_zero_of_rank_eq`), so a solution, if any, is unique (`sol_unique_of_rank_eq`).
+
+Differences from lean-minilib: `Sol`, `HomSol` and `Param` are `abbrev`s (Lee's `def`s are
+opaque); `consVec` tests `i.val = 0`; permutations are `List.Perm` from `Leemath.ListBasic`
+(with `perm_middle`, `perm_map` proved here); `vtail_vadd`-style facts that were `rfl` are
+lemmas.
+-/
+import Leemath.Det
+import Leemath.ListBasic
+import Leemath.Function
+import Leemath.Logic
+
+namespace Leemath
+
+namespace GaussElim
+
+open Leemath.Ring Leemath.CommRing Leemath.Matrix
+
+/-! ## List helpers -/
+
+theorem perm_middle {α : Type} (p : α) (post : List α) : (pre : List α) →
+    List.Perm (pre ++ p :: post) (p :: (pre ++ post))
+  | [] => by
+    rw [List.nil_append, List.nil_append]
+    exact List.Perm.refl _
+  | x :: pre => by
+    rw [List.cons_append, List.cons_append]
+    exact List.Perm.trans (List.Perm.cons x (perm_middle p post pre)) (List.Perm.swap p x _)
+
+theorem perm_map {α β : Type} (f : α → β) {l₁ l₂ : List α} (h : List.Perm l₁ l₂) :
+    List.Perm (l₁.map f) (l₂.map f) := by
+  induction h with
+  | nil => exact List.Perm.refl _
+  | cons x _ ih =>
+    rw [List.map_cons, List.map_cons]
+    exact List.Perm.cons _ ih
+  | swap x y l =>
+    rw [List.map_cons, List.map_cons, List.map_cons, List.map_cons]
+    exact List.Perm.swap _ _ _
+  | trans _ _ ih1 ih2 => exact List.Perm.trans ih1 ih2
+
+theorem append_of_mem {α : Type} {a : α} : {l : List α} → a ∈ l → ∃ s t, l = s ++ a :: t
+  | [], h => absurd h (List.not_mem_nil a)
+  | b :: l, h => by
+    cases List.mem_cons.mp h with
+    | inl e =>
+      subst e
+      exact ⟨[], l, (List.nil_append _).symm⟩
+    | inr hm =>
+      obtain ⟨s, t, e⟩ := append_of_mem hm
+      refine ⟨b :: s, t, ?_⟩
+      rw [List.cons_append, e]
+
+theorem mem_mid_cases {α : Type} {x r : α} {pre post : List α} (h : x ∈ pre ++ r :: post) :
+    x ∈ pre ∨ x = r ∨ x ∈ post := by
+  cases List.mem_append.mp h with
+  | inl h1 => exact Or.inl h1
+  | inr h2 =>
+    cases List.mem_cons.mp h2 with
+    | inl e => exact Or.inr (Or.inl e)
+    | inr h3 => exact Or.inr (Or.inr h3)
+
+theorem mem_mid_left {α : Type} {x r : α} {pre post : List α} (h : x ∈ pre) :
+    x ∈ pre ++ r :: post := List.mem_append.mpr (Or.inl h)
+
+theorem mem_mid_self {α : Type} (r : α) (pre post : List α) : r ∈ pre ++ r :: post :=
+  List.mem_append.mpr (Or.inr (List.mem_cons_self r post))
+
+theorem mem_mid_right {α : Type} {x r : α} {pre post : List α} (h : x ∈ post) :
+    x ∈ pre ++ r :: post := List.mem_append.mpr (Or.inr (List.mem_cons_of_mem r h))
+
+variable {F : Type} [Field F] {n : Nat}
+
+/-! ## Vectors, rows, systems -/
+
+/-- Pointwise addition. -/
+def vadd (x y : Fin n → F) : Fin n → F := fun j => x j + y j
+
+/-- Pointwise scalar multiple. -/
+def vsmul (c : F) (x : Fin n → F) : Fin n → F := fun j => c * x j
+
+/-- The zero vector. -/
+def vzero : Fin n → F := fun _ => 0
+
+/-- The dot product `Σⱼ aⱼ xⱼ` (by `Matrix.sumFin`). -/
+def dot (a x : Fin n → F) : F := sumFin n (fun j => a j * x j)
+
+theorem vadd_apply (x y : Fin n → F) (j : Fin n) : vadd x y j = x j + y j unfolding vadd := rfl
+theorem vsmul_apply (c : F) (x : Fin n → F) (j : Fin n) : vsmul c x j = c * x j
+    unfolding vsmul := rfl
+theorem vzero_apply (j : Fin n) : (vzero : Fin n → F) j = 0 unfolding vzero := rfl
+theorem dot_def (a x : Fin n → F) : dot a x = sumFin n (fun j => a j * x j) unfolding dot := rfl
+
+/-- One equation: coefficient vector and right-hand side. -/
+abbrev Row (n : Nat) (F : Type) := (Fin n → F) × F
+
+/-- A rectangular system: a list of rows (any number of rows, `n` unknowns). -/
+abbrev Sys (n : Nat) (F : Type) := List (Row n F)
+
+/-- `x` solves the system: `dot a x = b` for every row. -/
+abbrev Sol (sys : Sys n F) (x : Fin n → F) : Prop :=
+  ∀ row ∈ sys, dot row.1 x = row.2
+
+/-- `x` is a homogeneous solution: `dot a x = 0` for every row. -/
+abbrev HomSol (sys : Sys n F) (x : Fin n → F) : Prop :=
+  ∀ row ∈ sys, dot row.1 x = 0
+
+theorem rowExt {r s : Row n F} (h1 : r.1 = s.1) (h2 : r.2 = s.2) : r = s := by
+  cases r with
+  | mk a b =>
+    cases s with
+    | mk c d =>
+      have e1 : a = c := h1
+      have e2 : b = d := h2
+      subst e1
+      subst e2
+      rfl
+
+/-! ## `sumFin` split at the head, linearity of `dot` -/
+
+/-- **Splitting off the head**: `Σ_{i : Fin (n+1)} f i = f 0 + Σ_{i : Fin n} f (i+1)`. -/
+theorem sumFin_head (f : Fin (n + 1) → F) :
+    sumFin (n + 1) f = f 0 + sumFin n (fun i => f i.succ) := sumFin_succ n f
+
+/-- The tail of a vector: drop component 0. -/
+def vtail (x : Fin (n + 1) → F) : Fin n → F := fun i => x i.succ
+
+theorem vtail_apply (x : Fin (n + 1) → F) (i : Fin n) : vtail x i = x i.succ unfolding vtail := rfl
+
+/-- A head followed by a tail (Lee has no `Fin.cons`). -/
+def consVec (a : F) (v : Fin n → F) : Fin (n + 1) → F :=
+  fun i => if h : i.val = 0 then a else v ⟨i.val - 1, by have := i.isLt; omega⟩
+
+theorem consVec_zero (a : F) (v : Fin n → F) : consVec a v 0 = a := by
+  unfold consVec
+  rw [dif_pos (Fin.val_zero n)]
+
+theorem consVec_succ (a : F) (v : Fin n → F) (i : Fin n) :
+    consVec a v i.succ = v i := by
+  unfold consVec
+  rw [dif_neg (by rw [Fin.val_succ]; omega)]
+  apply congrArg v
+  apply Fin.ext
+  show i.succ.val - 1 = i.val
+  rw [Fin.val_succ]
+
+/-- A vector is determined by its head and tail. -/
+theorem consVec_ext {x y : Fin (n + 1) → F} (h0 : x 0 = y 0)
+    (ht : vtail x = vtail y) : x = y := by
+  funext i
+  cases Fin.cases' i with
+  | inl hi =>
+    subst hi
+    exact h0
+  | inr hi =>
+    obtain ⟨i', hi'⟩ := hi
+    subst hi'
+    have := congrFun ht i'
+    rw [vtail_apply, vtail_apply] at this
+    exact this
+
+/-- `x = consVec (x 0) (vtail x)`. -/
+theorem consVec_self (x : Fin (n + 1) → F) : consVec (x 0) (vtail x) = x :=
+  consVec_ext (consVec_zero _ _) (funext fun i => by rw [vtail_apply, consVec_succ, vtail_apply])
+
+/-- **Splitting `dot` at the head**: `dot a x = a₀x₀ + dot (tail a) (tail x)`. -/
+theorem dot_cons (a x : Fin (n + 1) → F) :
+    dot a x = a 0 * x 0 + dot (vtail a) (vtail x) := by
+  rw [dot_def, dot_def, sumFin_head]
+  have e : ∀ i : Fin n, a i.succ * x i.succ = vtail a i * vtail x i := fun i => by
+    rw [vtail_apply, vtail_apply]
+  rw [sumFin_congr n e]
+
+/-- `dot` is additive in the right argument. -/
+theorem dot_vadd (a x y : Fin n → F) :
+    dot a (vadd x y) = dot a x + dot a y := by
+  rw [dot_def, dot_def, dot_def, ← sumFin_add]
+  apply sumFin_congr
+  intro j
+  rw [vadd_apply]
+  ring
+
+/-- `dot` is homogeneous in the right argument. -/
+theorem dot_vsmul (a : Fin n → F) (c : F) (x : Fin n → F) :
+    dot a (vsmul c x) = c * dot a x := by
+  rw [dot_def, dot_def, mul_sumFin]
+  apply sumFin_congr
+  intro j
+  rw [vsmul_apply]
+  ring
+
+theorem dot_vzero (a : Fin n → F) : dot a vzero = 0 := by
+  rw [dot_def]
+  have e : ∀ j, a j * (vzero : Fin n → F) j = 0 := fun j => by rw [vzero_apply, mul_zero]
+  rw [sumFin_congr n e, sumFin_zero]
+
+/-! ## Row operations -/
+
+/-- Scale a row (coefficients and right side). -/
+def rowScale (c : F) (r : Row n F) : Row n F :=
+  (fun j => c * r.1 j, c * r.2)
+
+/-- Row `s` plus `c` times row `r`. -/
+def rowAddMul (c : F) (r s : Row n F) : Row n F :=
+  (fun j => s.1 j + c * r.1 j, s.2 + c * r.2)
+
+theorem rowScale_fst (c : F) (r : Row n F) (j : Fin n) : (rowScale c r).1 j = c * r.1 j
+    unfolding rowScale := rfl
+theorem rowScale_snd (c : F) (r : Row n F) : (rowScale c r).2 = c * r.2 unfolding rowScale := rfl
+theorem rowAddMul_fst (c : F) (r s : Row n F) (j : Fin n) :
+    (rowAddMul c r s).1 j = s.1 j + c * r.1 j unfolding rowAddMul := rfl
+theorem rowAddMul_snd (c : F) (r s : Row n F) : (rowAddMul c r s).2 = s.2 + c * r.2
+    unfolding rowAddMul := rfl
+
+theorem dot_rowScale (c : F) (r : Row n F) (x : Fin n → F) :
+    dot (rowScale c r).1 x = c * dot r.1 x := by
+  rw [dot_def, dot_def, mul_sumFin]
+  apply sumFin_congr
+  intro j
+  rw [rowScale_fst]
+  ring
+
+theorem dot_rowAddMul (c : F) (r s : Row n F) (x : Fin n → F) :
+    dot (rowAddMul c r s).1 x = dot s.1 x + c * dot r.1 x := by
+  rw [dot_def, dot_def, dot_def, mul_sumFin, ← sumFin_add]
+  apply sumFin_congr
+  intro j
+  rw [rowAddMul_fst]
+  ring
+
+/-! ## Row operations keep the solutions -/
+
+/-- **Row operations**: a permutation, scaling a row by a nonzero scalar, or one elimination
+step (the pivot row `p` stays, every other row gets a multiple of `p` added, the multiple may
+differ from row to row). -/
+inductive RowOp {F : Type} [Field F] {n : Nat} : Sys n F → Sys n F → Prop
+  | perm {sys sys' : Sys n F} (h : List.Perm sys sys') : RowOp sys sys'
+  | scale (pre post : Sys n F) (r : Row n F) (c : F) (hc : c ≠ 0) :
+      RowOp (pre ++ r :: post) (pre ++ rowScale c r :: post)
+  | addMul (pre : Sys n F) (p : Row n F) (rest : Sys n F) (coeff : Row n F → F) :
+      RowOp (pre ++ p :: rest) (pre ++ p :: rest.map (fun s => rowAddMul (coeff s) p s))
+
+/-- The transitive closure of row operations: `sys` becomes `sys'` in finitely many steps. -/
+inductive RowEquiv {F : Type} [Field F] {n : Nat} : Sys n F → Sys n F → Prop
+  | refl (sys : Sys n F) : RowEquiv sys sys
+  | step {sys sys' sys'' : Sys n F} (h : RowOp sys sys') :
+      RowEquiv sys' sys'' → RowEquiv sys sys''
+
+theorem RowEquiv.trans {sys sys' sys'' : Sys n F}
+    (h1 : RowEquiv sys sys') (h2 : RowEquiv sys' sys'') : RowEquiv sys sys'' := by
+  induction h1 with
+  | refl s => exact h2
+  | step h _ ih => exact RowEquiv.step h (ih h2)
+
+theorem RowEquiv.of_op {sys sys' : Sys n F} (h : RowOp sys sys') : RowEquiv sys sys' :=
+  RowEquiv.step h (RowEquiv.refl _)
+
+/-- Row operations keep equations of the form "`dot a x = g row` for every row" (when `g` is
+linear for row operations; `g = Prod.snd` gives `Sol`, `g = 0` gives `HomSol`). -/
+theorem RowOp.preserves {sys sys' : Sys n F} (h : RowOp sys sys')
+    (x : Fin n → F) (g : Row n F → F)
+    (hgScale : ∀ c r, g (rowScale c r) = c * g r)
+    (hgAdd : ∀ c r s, g (rowAddMul c r s) = g s + c * g r) :
+    (∀ row ∈ sys, dot row.1 x = g row) ↔ ∀ row ∈ sys', dot row.1 x = g row := by
+  cases h with
+  | perm hperm =>
+    constructor
+    · intro h row hrow
+      exact h row ((List.Perm.mem_iff hperm).mpr hrow)
+    · intro h row hrow
+      exact h row ((List.Perm.mem_iff hperm).mp hrow)
+  | scale pre post r c hc =>
+    constructor
+    · intro h row hrow
+      rcases mem_mid_cases hrow with h1 | e | h3
+      · exact h row (mem_mid_left h1)
+      · subst e
+        rw [dot_rowScale, hgScale, h r (mem_mid_self r pre post)]
+      · exact h row (mem_mid_right h3)
+    · intro h row hrow
+      rcases mem_mid_cases hrow with h1 | e | h3
+      · exact h row (mem_mid_left h1)
+      · subst e
+        have hs := h (rowScale c row) (mem_mid_self _ pre post)
+        rw [dot_rowScale, hgScale] at hs
+        exact Field.mul_left_cancel _ hc _ _ hs
+      · exact h row (mem_mid_right h3)
+  | addMul pre p rest coeff =>
+    constructor
+    · intro h row hrow
+      rcases mem_mid_cases hrow with h1 | e | h3
+      · exact h row (mem_mid_left h1)
+      · subst e
+        exact h row (mem_mid_self row pre rest)
+      · obtain ⟨s, hs, e⟩ := List.mem_map.mp h3
+        subst e
+        try simp only []
+        rw [dot_rowAddMul, hgAdd, h s (mem_mid_right hs), h p (mem_mid_self p pre rest)]
+    · intro h row hrow
+      rcases mem_mid_cases hrow with h1 | e | h3
+      · exact h row (mem_mid_left h1)
+      · subst e
+        exact h row (mem_mid_self row pre _)
+      · have hp := h p (mem_mid_self p pre _)
+        have hs := h (rowAddMul (coeff row) p row)
+          (mem_mid_right (List.mem_map.mpr ⟨row, h3, rfl⟩))
+        rw [dot_rowAddMul, hgAdd, hp] at hs
+        exact add_right_cancel _ _ _ hs
+
+/-- **Row operations keep the solution set**. -/
+theorem RowOp.sol_iff {sys sys' : Sys n F} (h : RowOp sys sys') (x : Fin n → F) :
+    Sol sys x ↔ Sol sys' x :=
+  RowOp.preserves h x Prod.snd (fun c r => rowScale_snd c r) (fun c r s => rowAddMul_snd c r s)
+
+/-- **Row operations keep the homogeneous solution set**. -/
+theorem RowOp.homSol_iff {sys sys' : Sys n F} (h : RowOp sys sys') (x : Fin n → F) :
+    HomSol sys x ↔ HomSol sys' x :=
+  RowOp.preserves h x (fun _ => 0) (fun c _ => (mul_zero c).symm)
+    (fun c _ _ => by mat_ring F)
+
+/-- **Sequences of row operations keep the solution set**. -/
+theorem RowEquiv.sol_iff {sys sys' : Sys n F} (h : RowEquiv sys sys') (x : Fin n → F) :
+    Sol sys x ↔ Sol sys' x := by
+  induction h with
+  | refl s => exact Iff.rfl
+  | step hstep _ ih => exact (RowOp.sol_iff hstep x).trans ih
+
+/-- **Sequences of row operations keep the homogeneous solution set**. -/
+theorem RowEquiv.homSol_iff {sys sys' : Sys n F} (h : RowEquiv sys sys') (x : Fin n → F) :
+    HomSol sys x ↔ HomSol sys' x := by
+  induction h with
+  | refl s => exact Iff.rfl
+  | step hstep _ ih => exact (RowOp.homSol_iff hstep x).trans ih
+
+/-- A row operation with one more row in front is still a sequence of row operations. -/
+theorem RowOp.cons (p : Row n F) {sys sys' : Sys n F} (h : RowOp sys sys') :
+    RowEquiv (p :: sys) (p :: sys') := by
+  cases h with
+  | perm hperm => exact RowEquiv.of_op (RowOp.perm (List.Perm.cons p hperm))
+  | scale pre post r c hc =>
+    have h := RowOp.scale (p :: pre) post r c hc
+    rw [List.cons_append, List.cons_append] at h
+    exact RowEquiv.of_op h
+  | addMul pre pv rest coeff =>
+    have h := RowOp.addMul (p :: pre) pv rest coeff
+    rw [List.cons_append p pre (pv :: rest),
+      List.cons_append p pre (pv :: rest.map (fun s => rowAddMul (coeff s) pv s))] at h
+    exact RowEquiv.of_op h
+
+/-- A sequence of row operations with one more row in front. -/
+theorem RowEquiv.cons (p : Row n F) {sys sys' : Sys n F}
+    (h : RowEquiv sys sys') : RowEquiv (p :: sys) (p :: sys') := by
+  induction h with
+  | refl s => exact RowEquiv.refl _
+  | step hstep _ ih => exact RowEquiv.trans (RowOp.cons p hstep) ih
+
+/-! ## Tails and lifts: recursion on the columns -/
+
+/-- The tail of a row: drop the coefficient of column 0. -/
+def tailRow (r : Row (n + 1) F) : Row n F := (vtail r.1, r.2)
+
+/-- The lift of a row: coefficient 0 in column 0. -/
+def liftRow (r : Row n F) : Row (n + 1) F := (consVec 0 r.1, r.2)
+
+/-- The tail of a system. -/
+def tailSys (sys : Sys (n + 1) F) : Sys n F := sys.map tailRow
+
+/-- The lift of a system (column 0 of every row is 0). -/
+def liftSys (sys : Sys n F) : Sys (n + 1) F := sys.map liftRow
+
+theorem tailRow_fst (r : Row (n + 1) F) : (tailRow r).1 = vtail r.1 unfolding tailRow := rfl
+theorem tailRow_snd (r : Row (n + 1) F) : (tailRow r).2 = r.2 unfolding tailRow := rfl
+theorem liftRow_fst (r : Row n F) : (liftRow r).1 = consVec 0 r.1 unfolding liftRow := rfl
+theorem liftRow_snd (r : Row n F) : (liftRow r).2 = r.2 unfolding liftRow := rfl
+theorem tailSys_def (sys : Sys (n + 1) F) : tailSys sys = sys.map tailRow unfolding tailSys := rfl
+theorem liftSys_def (sys : Sys n F) : liftSys sys = sys.map liftRow unfolding liftSys := rfl
+
+theorem vtail_consVec (a : F) (v : Fin n → F) : vtail (consVec a v) = v :=
+  funext fun i => by rw [vtail_apply, consVec_succ]
+
+theorem tailRow_liftRow (r : Row n F) : tailRow (liftRow r) = r :=
+  rowExt (by rw [tailRow_fst, liftRow_fst, vtail_consVec]) (by rw [tailRow_snd, liftRow_snd])
+
+theorem liftRow_tailRow {r : Row (n + 1) F} (h : r.1 0 = 0) : liftRow (tailRow r) = r := by
+  apply rowExt
+  · rw [liftRow_fst, tailRow_fst]
+    exact consVec_ext (by rw [consVec_zero, h]) (vtail_consVec _ _)
+  · rw [liftRow_snd, tailRow_snd]
+
+theorem tailSys_liftSys (sys : Sys n F) : tailSys (liftSys sys) = sys := by
+  rw [tailSys_def, liftSys_def, List.map_map]
+  have e : List.map (fun a => tailRow (liftRow a)) sys = List.map (fun a => a) sys :=
+    List.map_congr_left sys (fun a _ => tailRow_liftRow a)
+  rw [e, List.map_id]
+
+theorem liftSys_tailSys : {sys : Sys (n + 1) F} → (∀ row ∈ sys, row.1 0 = 0) →
+    liftSys (tailSys sys) = sys
+  | [], _ => by rw [tailSys_def, liftSys_def, List.map_nil, List.map_nil]
+  | row :: rest, h => by
+    have hrow : row.1 0 = 0 := h row (List.mem_cons_self row rest)
+    have hrest : ∀ r ∈ rest, r.1 0 = 0 := fun r hr => h r (List.mem_cons_of_mem row hr)
+    have ih := liftSys_tailSys hrest
+    rw [tailSys_def, liftSys_def, List.map_cons, List.map_cons, liftRow_tailRow hrow]
+    rw [tailSys_def, liftSys_def] at ih
+    rw [ih]
+
+theorem liftRow_rowScale (c : F) (r : Row n F) :
+    liftRow (rowScale c r) = rowScale c (liftRow r) := by
+  apply rowExt
+  · rw [liftRow_fst]
+    apply consVec_ext
+    · rw [consVec_zero, rowScale_fst, liftRow_fst, consVec_zero, mul_zero]
+    · funext i
+      rw [vtail_apply, vtail_apply, consVec_succ, rowScale_fst, rowScale_fst, liftRow_fst,
+        consVec_succ]
+  · rw [liftRow_snd, rowScale_snd, rowScale_snd, liftRow_snd]
+
+theorem liftRow_rowAddMul (c : F) (r s : Row n F) :
+    liftRow (rowAddMul c r s) = rowAddMul c (liftRow r) (liftRow s) := by
+  apply rowExt
+  · rw [liftRow_fst]
+    apply consVec_ext
+    · rw [consVec_zero, rowAddMul_fst, liftRow_fst, liftRow_fst, consVec_zero, consVec_zero]
+      mat_ring F
+    · funext i
+      rw [vtail_apply, vtail_apply, consVec_succ, rowAddMul_fst, rowAddMul_fst, liftRow_fst,
+        liftRow_fst, consVec_succ, consVec_succ]
+  · rw [liftRow_snd, rowAddMul_snd, rowAddMul_snd, liftRow_snd, liftRow_snd]
+
+theorem liftSys_mid (pre : Sys n F) (r : Row n F) (post : Sys n F) :
+    liftSys (pre ++ r :: post) = liftSys pre ++ liftRow r :: liftSys post := by
+  rw [liftSys_def, liftSys_def, liftSys_def, List.map_append, List.map_cons]
+
+/-- Sequences of row operations lift to one more column (column 0 all zero). -/
+theorem RowEquiv.lift {sys sys' : Sys n F} (h : RowEquiv sys sys') :
+    RowEquiv (liftSys sys) (liftSys sys') := by
+  induction h with
+  | refl s => exact RowEquiv.refl _
+  | step hstep _ ih =>
+    refine RowEquiv.trans ?_ ih
+    cases hstep with
+    | perm hperm =>
+      rw [liftSys_def, liftSys_def]
+      exact RowEquiv.of_op (RowOp.perm (perm_map liftRow hperm))
+    | scale pre post r c hc =>
+      rw [liftSys_mid, liftSys_mid, liftRow_rowScale]
+      exact RowEquiv.of_op (RowOp.scale _ _ _ c hc)
+    | addMul pre pv rest coeff =>
+      have e3 : liftSys (rest.map (fun s => rowAddMul (coeff s) pv s))
+          = (liftSys rest).map (fun s' => rowAddMul (coeff (tailRow s')) (liftRow pv) s') := by
+        rw [liftSys_def, liftSys_def, List.map_map, List.map_map]
+        apply List.map_congr_left
+        intro s _
+        try simp only []
+        rw [tailRow_liftRow, liftRow_rowAddMul]
+      rw [liftSys_mid, liftSys_mid, e3]
+      exact RowEquiv.of_op (RowOp.addMul _ _ _ _)
+
+/-! ## Echelon form and its existence -/
+
+/-- **Echelon form** (with `r` pivots), by recursion on the columns: column 0 all zero is
+skipped (a free variable); or the first row is a pivot row (pivot `1`, column 0 of the other
+rows `0`) and the tails of the other rows are in echelon form with `r` pivots. -/
+inductive Echelon {F : Type} [Field F] : (n r : Nat) → Sys n F → Prop
+  | zero (sys : Sys 0 F) : Echelon 0 0 sys
+  | skip {n r : Nat} {sys : Sys (n + 1) F}
+      (hhead : ∀ row ∈ sys, row.1 0 = 0)
+      (h : Echelon n r (tailSys sys)) : Echelon (n + 1) r sys
+  | pivot {n r : Nat} {p : Row (n + 1) F} {rest : Sys (n + 1) F}
+      (hp : p.1 0 = 1) (hhead : ∀ row ∈ rest, row.1 0 = 0)
+      (h : Echelon n r (tailSys rest)) : Echelon (n + 1) (r + 1) (p :: rest)
+
+theorem liftSys_head (ech : Sys n F) : ∀ row ∈ liftSys ech, row.1 0 = 0 := by
+  intro row hrow
+  rw [liftSys_def] at hrow
+  obtain ⟨s, _, e⟩ := List.mem_map.mp hrow
+  subst e
+  rw [liftRow_fst, consVec_zero]
+
+/-- **Echelon forms exist (Gaussian elimination)**: every system is row equivalent to one in
+echelon form, with at most `n` pivots. Induction on the columns: find a pivot, normalise it,
+clear the column in the other rows, recurse on the tail; with no pivot the column is a free
+variable, recurse directly. -/
+theorem echelon_exists : (m : Nat) → (sys : Sys m F) →
+    ∃ r sys', RowEquiv sys sys' ∧ Echelon m r sys' ∧ r ≤ m
+  | 0, sys => ⟨0, sys, RowEquiv.refl sys, Echelon.zero sys, Nat.le_refl 0⟩
+  | m + 1, sys => by
+    cases em (∃ p ∈ sys, p.1 0 ≠ 0) with
+    | inl hex =>
+      obtain ⟨p, hp, hp0⟩ := hex
+      obtain ⟨pre, post, e⟩ := append_of_mem hp
+      subst e
+      -- normalise the pivot row (pivot 1) and clear column 0 of the other rows
+      have hp' : (rowScale (Field.inv (p.1 0)) p).1 0 = 1 := by
+        rw [rowScale_fst]
+        exact Field.inv_mul_cancel _ hp0
+      have hheads : ∀ row ∈ (pre ++ post).map
+            (fun s => rowAddMul (-(s.1 0)) (rowScale (Field.inv (p.1 0)) p) s),
+          row.1 0 = 0 := by
+        intro row hrow
+        obtain ⟨s, _, e⟩ := List.mem_map.mp hrow
+        subst e
+        try simp only []
+        rw [rowAddMul_fst, hp']
+        mat_ring F
+      obtain ⟨r, ech, hequiv, hechelon, hr⟩ := echelon_exists m
+        (tailSys ((pre ++ post).map
+          (fun s => rowAddMul (-(s.1 0)) (rowScale (Field.inv (p.1 0)) p) s)))
+      have hlift : RowEquiv ((pre ++ post).map
+            (fun s => rowAddMul (-(s.1 0)) (rowScale (Field.inv (p.1 0)) p) s))
+          (liftSys ech) := by
+        have h := RowEquiv.lift hequiv
+        rw [liftSys_tailSys hheads] at h
+        exact h
+      refine ⟨r + 1, rowScale (Field.inv (p.1 0)) p :: liftSys ech, ?_, ?_, by omega⟩
+      · -- the chain: move the pivot to the top, normalise, clear, recurse on the tail
+        refine RowEquiv.trans (RowEquiv.of_op (RowOp.perm (perm_middle p post pre))) ?_
+        have h1 := RowOp.scale [] (pre ++ post) p (Field.inv (p.1 0)) (Field.inv_ne_zero _ hp0)
+        rw [List.nil_append, List.nil_append] at h1
+        refine RowEquiv.trans (RowEquiv.of_op h1) ?_
+        have h2 := RowOp.addMul [] (rowScale (Field.inv (p.1 0)) p) (pre ++ post)
+          (fun s => -(s.1 0))
+        rw [List.nil_append (rowScale (Field.inv (p.1 0)) p :: (pre ++ post)),
+          List.nil_append (rowScale (Field.inv (p.1 0)) p :: (pre ++ post).map
+            (fun s => rowAddMul (-(s.1 0)) (rowScale (Field.inv (p.1 0)) p) s))] at h2
+        refine RowEquiv.trans (RowEquiv.of_op h2) ?_
+        exact RowEquiv.cons _ hlift
+      · refine Echelon.pivot hp' (liftSys_head ech) ?_
+        rw [tailSys_liftSys]
+        exact hechelon
+    | inr hnone =>
+      have hheads : ∀ row ∈ sys, row.1 0 = 0 := by
+        intro row hrow
+        cases em (row.1 0 = 0) with
+        | inl h0 => exact h0
+        | inr h0 => exact absurd ⟨row, hrow, h0⟩ hnone
+      obtain ⟨r, ech, hequiv, hechelon, hr⟩ := echelon_exists m (tailSys sys)
+      refine ⟨r, liftSys ech, ?_, ?_, by omega⟩
+      · have h := RowEquiv.lift hequiv
+        rw [liftSys_tailSys hheads] at h
+        exact h
+      · refine Echelon.skip (liftSys_head ech) ?_
+        rw [tailSys_liftSys]
+        exact hechelon
+
+/-! ## Parametrising by the free variables -/
+
+theorem vadd_consVec (a b : F) (u v : Fin m → F) :
+    vadd (consVec a u) (consVec b v) = consVec (a + b) (vadd u v) :=
+  consVec_ext (by rw [vadd_apply, consVec_zero, consVec_zero, consVec_zero])
+    (funext fun i => by
+      rw [vtail_apply, vtail_apply, vadd_apply, consVec_succ, consVec_succ, consVec_succ,
+        vadd_apply])
+
+theorem vsmul_consVec (c a : F) (u : Fin n → F) :
+    vsmul c (consVec a u) = consVec (c * a) (vsmul c u) :=
+  consVec_ext (by rw [vsmul_apply, consVec_zero, consVec_zero])
+    (funext fun i => by
+      rw [vtail_apply, vtail_apply, vsmul_apply, consVec_succ, consVec_succ, vsmul_apply])
+
+/-- Pointwise subtraction. -/
+def vsub (x y : Fin n → F) : Fin n → F := fun j => x j - y j
+
+theorem vsub_apply (x y : Fin n → F) (j : Fin n) : vsub x y j = x j - y j unfolding vsub := rfl
+
+theorem dot_vsub (a x y : Fin n → F) :
+    dot a (vsub x y) = dot a x - dot a y := by
+  have h : dot a x = dot a (vsub x y) + dot a y := by
+    rw [dot_def, dot_def, dot_def, ← sumFin_add]
+    apply sumFin_congr
+    intro j
+    rw [vsub_apply]
+    ring
+  rw [h]
+  ring
+
+theorem vtail_vadd (t t' : Fin (n + 1) → F) : vtail (vadd t t') = vadd (vtail t) (vtail t') :=
+  funext fun i => by rw [vtail_apply, vadd_apply, vadd_apply, vtail_apply, vtail_apply]
+
+theorem vtail_vsmul (c : F) (t : Fin (n + 1) → F) : vtail (vsmul c t) = vsmul c (vtail t) :=
+  funext fun i => by rw [vtail_apply, vsmul_apply, vsmul_apply, vtail_apply]
+
+/-- Homogeneous solutions restrict to the tail (when column 0 is all zero). -/
+theorem homSol_tail {sys : Sys (n + 1) F} {x : Fin (n + 1) → F}
+    (hx : HomSol sys x) (hhead : ∀ row ∈ sys, row.1 0 = 0) :
+    HomSol (tailSys sys) (vtail x) := by
+  intro row hrow
+  rw [tailSys_def] at hrow
+  obtain ⟨row₀, hrow₀, e⟩ := List.mem_map.mp hrow
+  subst e
+  have h := hx row₀ hrow₀
+  rw [dot_cons, hhead row₀ hrow₀, zero_mul, zero_add] at h
+  rw [tailRow_fst]
+  exact h
+
+/-- Homogeneous solutions of the tail lift back (when column 0 is all zero; any head). -/
+theorem homSol_of_tail {sys : Sys (n + 1) F} {x : Fin (n + 1) → F}
+    (hx : HomSol (tailSys sys) (vtail x))
+    (hhead : ∀ row ∈ sys, row.1 0 = 0) : HomSol sys x := by
+  intro row hrow
+  rw [dot_cons, hhead row hrow, zero_mul, zero_add]
+  have h := hx (tailRow row) (by rw [tailSys_def]; exact List.mem_map.mpr ⟨row, hrow, rfl⟩)
+  rw [tailRow_fst] at h
+  exact h
+
+/-- Solutions restrict to the tail (when column 0 is all zero). -/
+theorem sol_tail {sys : Sys (n + 1) F} {x : Fin (n + 1) → F}
+    (hx : Sol sys x) (hhead : ∀ row ∈ sys, row.1 0 = 0) :
+    Sol (tailSys sys) (vtail x) := by
+  intro row hrow
+  rw [tailSys_def] at hrow
+  obtain ⟨row₀, hrow₀, e⟩ := List.mem_map.mp hrow
+  subst e
+  have h := hx row₀ hrow₀
+  rw [dot_cons, hhead row₀ hrow₀, zero_mul, zero_add] at h
+  rw [tailRow_fst, tailRow_snd]
+  exact h
+
+/-- Solutions of the tail lift back (when column 0 is all zero; any head). -/
+theorem sol_of_tail {sys : Sys (n + 1) F} {x : Fin (n + 1) → F}
+    (hx : Sol (tailSys sys) (vtail x))
+    (hhead : ∀ row ∈ sys, row.1 0 = 0) : Sol sys x := by
+  intro row hrow
+  rw [dot_cons, hhead row hrow, zero_mul, zero_add]
+  have h := hx (tailRow row) (by rw [tailSys_def]; exact List.mem_map.mpr ⟨row, hrow, rfl⟩)
+  rw [tailRow_fst, tailRow_snd] at h
+  exact h
+
+/-- With a particular solution, the general solution is the particular one plus the
+homogeneous parametrisation. -/
+theorem sol_iff_of_param {sys : Sys n F} {k : Nat}
+    (φ : (Fin k → F) → (Fin n → F))
+    (hhom : ∀ x, HomSol sys x ↔ ∃ t, x = φ t)
+    {x0 : Fin n → F} (hx0 : Sol sys x0) :
+    ∀ x, Sol sys x ↔ ∃ t, x = vadd x0 (φ t) := by
+  intro x
+  constructor
+  · intro hx
+    have hsub : HomSol sys (vsub x x0) := by
+      intro row hrow
+      rw [dot_vsub, hx row hrow, hx0 row hrow, sub_self]
+    obtain ⟨t, ht⟩ := (hhom _).mp hsub
+    refine ⟨t, funext fun j => ?_⟩
+    have hj := congrFun ht j
+    rw [vsub_apply] at hj
+    rw [vadd_apply, ← hj]
+    ring
+  · intro ht
+    obtain ⟨t, e⟩ := ht
+    subst e
+    intro row hrow
+    rw [dot_vadd, hx0 row hrow, (hhom (φ t)).mpr ⟨t, rfl⟩ row hrow, add_zero]
+
+/-- The free-variable parametrisation, packaged: `k` free variables, `k + r = n`, an injective
+linear `φ` whose image is the homogeneous solutions; with no contradictory row, also a
+particular solution and the general solution. -/
+abbrev Param (sys : Sys n F) (r : Nat) : Prop :=
+  ∃ k, ∃ φ : (Fin k → F) → (Fin n → F), k + r = n ∧ Function.Injective φ
+    ∧ (∀ t t', φ (vadd t t') = vadd (φ t) (φ t'))
+    ∧ (∀ c t, φ (vsmul c t) = vsmul c (φ t))
+    ∧ (∀ x, HomSol sys x ↔ ∃ t, x = φ t)
+    ∧ ((∀ row ∈ sys, (∀ j, row.1 j = 0) → row.2 = 0) →
+        ∃ x0, Sol sys x0 ∧ ∀ x, Sol sys x ↔ ∃ t, x = vadd x0 (φ t))
+
+/-- Base case: with no unknowns there are no free variables. -/
+theorem param_zero (sys : Sys 0 F) : Param sys 0 := by
+  have hz : ∀ (x : Fin 0 → F), x = vzero := fun x => funext fun i => i.elim0
+  have hhom : ∀ x, HomSol sys x ↔ ∃ t : Fin 0 → F, x = (fun (_ : Fin 0 → F) => (vzero : Fin 0 → F)) t := by
+    intro x
+    constructor
+    · intro _
+      exact ⟨vzero, hz x⟩
+    · intro ht
+      obtain ⟨t, e⟩ := ht
+      subst e
+      intro row _
+      exact dot_vzero row.1
+  refine ⟨0, fun (_ : Fin 0 → F) => (vzero : Fin 0 → F), rfl, ?_, ?_, ?_, hhom, ?_⟩
+  · intro t t' _
+    rw [hz t, hz t']
+  · intro t t'
+    exact (hz _).trans (hz _).symm
+  · intro c t
+    exact (hz _).trans (hz _).symm
+  · intro hcons
+    have hx0 : Sol sys vzero := by
+      intro row hrow
+      rw [dot_vzero]
+      exact (hcons row hrow (fun j => j.elim0)).symm
+    exact ⟨vzero, hx0, sol_iff_of_param (fun (_ : Fin 0 → F) => (vzero : Fin 0 → F)) hhom hx0⟩
+
+theorem consVec_zero_apply_heads {row : Row (n + 1) F} (h0 : row.1 0 = 0)
+    (hcoeff : ∀ j, (tailRow row).1 j = 0) : ∀ j, row.1 j = 0 := by
+  intro j
+  cases Fin.cases' j with
+  | inl hj =>
+    subst hj
+    exact h0
+  | inr hj =>
+    obtain ⟨i, hi⟩ := hj
+    subst hi
+    have := hcoeff i
+    rw [tailRow_fst, vtail_apply] at this
+    exact this
+
+/-- Skip step: when column 0 is all zero, it is a free variable. -/
+theorem param_skip {r : Nat} {sys : Sys (n + 1) F}
+    (hhead : ∀ row ∈ sys, row.1 0 = 0) (ih : Param (tailSys sys) r) :
+    Param sys r := by
+  obtain ⟨k, φ, hk, hinj, hadd, hsmul, hhom, hpart⟩ := ih
+  have hhom' : ∀ x, HomSol sys x ↔
+      ∃ t, x = (fun t : Fin (k + 1) → F => consVec (t 0) (φ (vtail t))) t := by
+    intro x
+    constructor
+    · intro hx
+      obtain ⟨t', ht'⟩ := (hhom (vtail x)).mp (homSol_tail hx hhead)
+      refine ⟨consVec (x 0) t', ?_⟩
+      try simp only []
+      apply consVec_ext
+      · rw [consVec_zero, consVec_zero]
+      · rw [vtail_consVec, vtail_consVec]
+        exact ht'
+    · intro ht
+      obtain ⟨t, e⟩ := ht
+      subst e
+      try simp only []
+      refine homSol_of_tail ?_ hhead
+      rw [vtail_consVec]
+      exact (hhom _).mpr ⟨vtail t, rfl⟩
+  refine ⟨k + 1, fun t => consVec (t 0) (φ (vtail t)), by omega, ?_, ?_, ?_, hhom', ?_⟩
+  · intro t t' h
+    try simp only [] at h
+    have h0 : t 0 = t' 0 := by
+      have h00 := congrFun h 0
+      rw [consVec_zero, consVec_zero] at h00
+      exact h00
+    have ht : vtail t = vtail t' := by
+      apply hinj
+      have h1 := congrArg vtail h
+      rw [vtail_consVec, vtail_consVec] at h1
+      exact h1
+    exact consVec_ext h0 ht
+  · intro t t'
+    try simp only []
+    rw [vtail_vadd, hadd, vadd_consVec, vadd_apply]
+  · intro c t
+    try simp only []
+    rw [vtail_vsmul, hsmul, vsmul_consVec, vsmul_apply]
+  · intro hcons
+    have hcons' : ∀ row ∈ tailSys sys, (∀ j, row.1 j = 0) → row.2 = 0 := by
+      intro row hrow hcoeff
+      rw [tailSys_def] at hrow
+      obtain ⟨row₀, hrow₀, e⟩ := List.mem_map.mp hrow
+      subst e
+      rw [tailRow_snd]
+      exact hcons row₀ hrow₀ (consVec_zero_apply_heads (hhead row₀ hrow₀) hcoeff)
+    obtain ⟨x0', hx0', _⟩ := hpart hcons'
+    have hx0 : Sol sys (consVec 0 x0') :=
+      sol_of_tail (by rw [vtail_consVec]; exact hx0') hhead
+    exact ⟨consVec 0 x0', hx0, sol_iff_of_param (fun t : Fin (k + 1) → F => consVec (t 0) (φ (vtail t))) hhom' hx0⟩
+
+/-- Pivot step: the pivot column is determined by the other variables; the number of free
+variables stays. -/
+theorem param_pivot {r : Nat} {p : Row (n + 1) F} {rest : Sys (n + 1) F}
+    (hp : p.1 0 = 1) (hhead : ∀ row ∈ rest, row.1 0 = 0)
+    (ih : Param (tailSys rest) r) : Param (p :: rest) (r + 1) := by
+  obtain ⟨k, φ, hk, hinj, hadd, hsmul, hhom, hpart⟩ := ih
+  have hrest : ∀ t, ∀ row ∈ rest, dot (vtail row.1) (φ t) = 0 := by
+    intro t row hrow
+    have h := (hhom (φ t)).mpr ⟨t, rfl⟩ (tailRow row)
+      (by rw [tailSys_def]; exact List.mem_map.mpr ⟨row, hrow, rfl⟩)
+    rw [tailRow_fst] at h
+    exact h
+  have hhom' : ∀ x, HomSol (p :: rest) x ↔
+      ∃ t, x = (fun t => consVec (-(dot (vtail p.1) (φ t))) (φ t)) t := by
+    intro x
+    constructor
+    · intro hx
+      have htail : HomSol (tailSys rest) (vtail x) :=
+        homSol_tail (fun row hrow => hx row (List.mem_cons_of_mem _ hrow)) hhead
+      obtain ⟨t, ht⟩ := (hhom (vtail x)).mp htail
+      refine ⟨t, ?_⟩
+      try simp only []
+      apply consVec_ext
+      · have hpx := hx p (List.mem_cons_self p rest)
+        rw [dot_cons, hp] at hpx
+        rw [consVec_zero, ← ht]
+        have e : x 0 = 1 * x 0 + dot (vtail p.1) (vtail x) + -dot (vtail p.1) (vtail x) := by
+          mat_ring F
+        rw [e, hpx]
+        mat_ring F
+      · rw [vtail_consVec]
+        exact ht
+    · intro ht
+      obtain ⟨t, e⟩ := ht
+      subst e
+      try simp only []
+      intro row hrow
+      cases List.mem_cons.mp hrow with
+      | inl e =>
+        subst e
+        rw [dot_cons, hp, consVec_zero, vtail_consVec]
+        mat_ring F
+      | inr hrow =>
+        rw [dot_cons, hhead row hrow, vtail_consVec, hrest t row hrow]
+        mat_ring F
+  refine ⟨k, fun t => consVec (-(dot (vtail p.1) (φ t))) (φ t), by omega, ?_, ?_, ?_, hhom', ?_⟩
+  · intro t t' h
+    try simp only [] at h
+    apply hinj
+    have h1 := congrArg vtail h
+    rw [vtail_consVec, vtail_consVec] at h1
+    exact h1
+  · intro t t'
+    try simp only []
+    rw [hadd, dot_vadd, vadd_consVec]
+    have e : -(dot (vtail p.1) (φ t) + dot (vtail p.1) (φ t'))
+        = -dot (vtail p.1) (φ t) + -dot (vtail p.1) (φ t') := by ring
+    rw [e]
+  · intro c t
+    try simp only []
+    rw [hsmul, dot_vsmul, vsmul_consVec]
+    have e : -(c * dot (vtail p.1) (φ t)) = c * -dot (vtail p.1) (φ t) := by ring
+    rw [e]
+  · intro hcons
+    have hcons' : ∀ row ∈ tailSys rest, (∀ j, row.1 j = 0) → row.2 = 0 := by
+      intro row hrow hcoeff
+      rw [tailSys_def] at hrow
+      obtain ⟨row₀, hrow₀, e⟩ := List.mem_map.mp hrow
+      subst e
+      rw [tailRow_snd]
+      exact hcons row₀ (List.mem_cons_of_mem _ hrow₀)
+        (consVec_zero_apply_heads (hhead row₀ hrow₀) hcoeff)
+    obtain ⟨x0', hx0', _⟩ := hpart hcons'
+    have hx0 : Sol (p :: rest) (consVec (p.2 - dot (vtail p.1) x0') x0') := by
+      intro row hrow
+      cases List.mem_cons.mp hrow with
+      | inl e =>
+        subst e
+        rw [dot_cons, hp, consVec_zero, vtail_consVec]
+        mat_ring F
+      | inr hrow =>
+        rw [dot_cons, hhead row hrow, vtail_consVec]
+        have h := hx0' (tailRow row)
+          (by rw [tailSys_def]; exact List.mem_map.mpr ⟨row, hrow, rfl⟩)
+        rw [tailRow_fst, tailRow_snd] at h
+        rw [h]
+        mat_ring F
+    exact ⟨_, hx0, sol_iff_of_param (fun t => consVec (-(dot (vtail p.1) (φ t))) (φ t)) hhom' hx0⟩
+
+/-- **The free-variable parametrisation of an echelon form**: an echelon form with `r` pivots
+has `k` free variables, `k + r = n`, and the homogeneous solutions are exactly the image of an
+injective linear `φ`; with no contradictory row there is a particular solution and the general
+solution is it plus the image of `φ`. Induction on the echelon derivation: skipped columns are
+free variables, pivot columns are determined by the others. -/
+theorem echelon_param {n r : Nat} {sys : Sys n F} (h : Echelon n r sys) : Param sys r := by
+  induction h with
+  | zero sys => exact param_zero sys
+  | skip hhead _ ih => exact param_skip hhead ih
+  | pivot hp hhead _ ih => exact param_pivot hp hhead ih
+
+/-! ## Main theorems: elimination, rank, rank–nullity -/
+
+/-- **Gaussian elimination**: every system is row equivalent to an echelon form `sys'` (with
+`r` pivots); the homogeneous solutions are an injective linear parametrisation by `k = n - r`
+free variables; the system is solvable ⇔ the echelon form has no contradictory row; then the
+general solution is a particular solution plus the homogeneous parametrisation. -/
+theorem gauss_elimination (sys : Sys n F) :
+    ∃ r sys' k, ∃ φ : (Fin k → F) → (Fin n → F),
+      RowEquiv sys sys' ∧ Echelon n r sys' ∧ k + r = n
+      ∧ Function.Injective φ
+      ∧ (∀ t t', φ (vadd t t') = vadd (φ t) (φ t'))
+      ∧ (∀ c t, φ (vsmul c t) = vsmul c (φ t))
+      ∧ (∀ x, HomSol sys x ↔ ∃ t, x = φ t)
+      ∧ ((∃ x, Sol sys x)
+          ↔ ∀ row ∈ sys', (∀ j, row.1 j = 0) → row.2 = 0)
+      ∧ ((∀ row ∈ sys', (∀ j, row.1 j = 0) → row.2 = 0) →
+          ∃ x0, Sol sys x0 ∧ ∀ x, Sol sys x ↔ ∃ t, x = vadd x0 (φ t)) := by
+  have hex : ∃ (r : Nat) (sys' : Sys n F), RowEquiv sys sys' ∧ Echelon n r sys' ∧ r ≤ n :=
+    echelon_exists n sys
+  obtain ⟨r, sys', hequiv, hechelon, _⟩ := hex
+  obtain ⟨k, φ, hk, hinj, hadd, hsmul, hhom, hpart⟩ := echelon_param hechelon
+  refine ⟨r, sys', k, φ, hequiv, hechelon, hk, hinj, hadd, hsmul,
+    fun x => (RowEquiv.homSol_iff hequiv x).trans (hhom x), ?_, ?_⟩
+  · constructor
+    · intro hx row hrow hcoeff
+      obtain ⟨x, hx⟩ := hx
+      have hx' := (RowEquiv.sol_iff hequiv x).mp hx row hrow
+      have hdot : dot row.1 x = 0 := by
+        rw [dot_def]
+        have e : ∀ j, row.1 j * x j = 0 := fun j => by rw [hcoeff j, zero_mul]
+        rw [sumFin_congr n e, sumFin_zero]
+      rw [hdot] at hx'
+      exact hx'.symm
+    · intro hcons
+      obtain ⟨x0, hx0, _⟩ := hpart hcons
+      exact ⟨x0, (RowEquiv.sol_iff hequiv x0).mpr hx0⟩
+  · intro hcons
+    obtain ⟨x0, hx0, hsol⟩ := hpart hcons
+    exact ⟨x0, (RowEquiv.sol_iff hequiv x0).mpr hx0,
+      fun x => (RowEquiv.sol_iff hequiv x).trans (hsol x)⟩
+
+/-- **The rank**: the number of pivots of a chosen echelon form. This module does not prove
+that it is independent of the choice (see the module doc). -/
+noncomputable def rank (sys : Sys n F) : Nat :=
+  Classical.choose (echelon_exists n sys)
+
+theorem rank_def (sys : Sys n F) : rank sys = Classical.choose (echelon_exists n sys)
+    unfolding rank := rfl
+
+/-- The echelon form of the rank: an echelon form with exactly `rank sys` pivots, and
+`rank sys ≤ n`. -/
+theorem rank_spec (sys : Sys n F) :
+    ∃ sys', RowEquiv sys sys' ∧ Echelon n (rank sys) sys' ∧ rank sys ≤ n := by
+  have h := Classical.choose_spec (echelon_exists n sys)
+  obtain ⟨sys', h1, h2, h3⟩ := h
+  rw [rank_def]
+  exact ⟨sys', h1, h2, h3⟩
+
+/-- **The rank is at most the number of unknowns**. -/
+theorem rank_le (sys : Sys n F) : rank sys ≤ n := by
+  obtain ⟨_, _, _, h⟩ := rank_spec sys
+  exact h
+
+/-- **Rank–nullity (free-variable form)**: there are `k` and an injective linear
+parametrisation `φ : (Fin k → F) → (Fin n → F)` with **`k + rank sys = n`** whose image is
+exactly the homogeneous solutions: the number of free variables (the nullity) plus the rank is
+the number of unknowns. -/
+theorem rank_nullity (sys : Sys n F) :
+    ∃ k, ∃ φ : (Fin k → F) → (Fin n → F),
+      k + rank sys = n ∧ Function.Injective φ
+      ∧ (∀ t t', φ (vadd t t') = vadd (φ t) (φ t'))
+      ∧ (∀ c t, φ (vsmul c t) = vsmul c (φ t))
+      ∧ (∀ x, HomSol sys x ↔ ∃ t, x = φ t) := by
+  obtain ⟨sys', hequiv, hechelon, _⟩ := rank_spec sys
+  obtain ⟨k, φ, hk, hinj, hadd, hsmul, hhom, _⟩ := echelon_param hechelon
+  exact ⟨k, φ, hk, hinj, hadd, hsmul,
+    fun x => (RowEquiv.homSol_iff hequiv x).trans (hhom x)⟩
+
+/-- A linear parametrisation sends zero to zero. -/
+theorem phi_zero {k : Nat} {φ : (Fin k → F) → (Fin n → F)}
+    (hadd : ∀ t t', φ (vadd t t') = vadd (φ t) (φ t')) :
+    φ vzero = vzero := by
+  have h := hadd vzero vzero
+  have hv : vadd (vzero : Fin k → F) vzero = vzero :=
+    funext fun j => by rw [vadd_apply, vzero_apply, add_zero]
+  rw [hv] at h
+  funext j
+  have hj := congrFun h j
+  rw [vadd_apply] at hj
+  rw [vzero_apply]
+  have e : φ vzero j = (φ vzero j + φ vzero j) + -φ vzero j := by ring
+  rw [e, ← hj]
+  mat_ring F
+
+/-- **Rank equal to the number of unknowns ⇒ the only homogeneous solution is zero**. -/
+theorem homSol_eq_zero_of_rank_eq {sys : Sys n F} (hr : rank sys = n)
+    {x : Fin n → F} (hx : HomSol sys x) : x = vzero := by
+  obtain ⟨k, φ, hk, _, hadd, _, hhom⟩ := rank_nullity sys
+  have hk0 : k = 0 := by omega
+  obtain ⟨t, e⟩ := (hhom x).mp hx
+  subst e
+  subst hk0
+  have ht : t = vzero := funext fun i => i.elim0
+  rw [ht, phi_zero hadd]
+
+/-- **Rank equal to the number of unknowns ⇒ a solution, if any, is unique**. -/
+theorem sol_unique_of_rank_eq {sys : Sys n F} (hr : rank sys = n)
+    {x y : Fin n → F} (hx : Sol sys x) (hy : Sol sys y) : x = y := by
+  have hsub : HomSol sys (vsub x y) := by
+    intro row hrow
+    rw [dot_vsub, hx row hrow, hy row hrow, sub_self]
+  have h0 := homSol_eq_zero_of_rank_eq hr hsub
+  funext j
+  have hj := congrFun h0 j
+  rw [vsub_apply, vzero_apply] at hj
+  exact sub_eq_zero hj
+
+end GaussElim
+
+end Leemath

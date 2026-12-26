@@ -1,0 +1,386 @@
+/-! # Leemath.Transpose
+
+**Invariance of the determinant under transpose** and **expansion along columns** (any
+commutative ring). No axioms; depends only on `Adjugate`.
+
+- **Linear in each column** (`det_updateCol`): expand along row 0, induction on `n` (the
+  corresponding column of each minor is the same linear function).
+- **Two equal adjacent columns give 0** (`det_eq_zero_of_adj_cols`) and **swapping adjacent
+  columns changes the sign** (`det_swapCols_adj`): induction on `n`; the other terms by the
+  induction hypothesis, the terms `p`, `p + 1` cancel or swap (no `2S = 0 ⇒ S = 0`). Moving the
+  equal columns next to each other step by step gives **two equal columns give 0**
+  (`det_eq_zero_of_cols_eq`).
+- **`det Aᵀ = det A`** (`det_transpose`): `A ↦ det Aᵀ` is multilinear and alternating in the
+  rows of `A`; use the uniqueness of `DetMul`.
+- Consequences: swapping any two columns changes the sign (`det_swapCols`), **expansion along
+  any column** (`det_laplace_col`), **`adj A · A = det A · I`** (`adj_mul`), and over a field
+  **a right inverse is a left inverse** (`mul_eq_one_comm`).
+
+Differences from lean-minilib: none in the statements.
+-/
+import Leemath.Adjugate
+
+namespace Leemath
+
+namespace Matrix
+
+open Leemath.Ring Leemath.CommRing
+
+variable {R : Type} [CommRing R]
+
+/-! ## Column operations -/
+
+/-- Replace column `c` by `u`. -/
+def updateCol {n : Nat} (A : Mat n R) (c : Fin n) (u : Fin n → R) : Mat n R :=
+  fun i k => if k = c then u i else A i k
+
+theorem updateCol_apply {n : Nat} (A : Mat n R) (c : Fin n) (u : Fin n → R) (i k : Fin n) :
+    updateCol A c u i k = if k = c then u i else A i k unfolding updateCol := rfl
+
+/-- Swap columns `p` and `q`. -/
+def swapCols {n : Nat} (A : Mat n R) (p q : Fin n) : Mat n R :=
+  fun i k => if k = p then A i q else if k = q then A i p else A i k
+
+theorem swapCols_apply {n : Nat} (A : Mat n R) (p q i k : Fin n) :
+    swapCols A p q i k = if k = p then A i q else if k = q then A i p else A i k
+    unfolding swapCols := rfl
+
+theorem minor_updateCol_same {n : Nat} (A : Mat (n + 1) R) (c : Fin (n + 1))
+    (w : Fin (n + 1) → R) : minor (updateCol A c w) c = minor A c := by
+  funext i m
+  rw [minor_apply, minor_apply, updateCol_apply, if_neg (skip_ne c m)]
+
+theorem minor_updateCol {n : Nat} (A : Mat (n + 2) R) {c k : Fin (n + 2)} (h : k ≠ c)
+    (w : Fin (n + 2) → R) :
+    minor (updateCol A c w) k = updateCol (minor A k) (unskip k c) (fun i => w i.succ) := by
+  funext i m
+  rw [minor_apply, updateCol_apply, updateCol_apply]
+  by_cases hm : m = unskip k c
+  · subst hm
+    rw [skip_unskip (Ne.symm h), if_pos rfl, if_pos rfl]
+  · have e : skip k m ≠ c := fun e => hm (by rw [← e, unskip_skip])
+    rw [if_neg e, if_neg hm, minor_apply]
+
+/-- **The determinant is linear in each column** (expand along row 0, induction on `n`). -/
+theorem det_updateCol : ∀ (n : Nat) (A : Mat n R) (c : Fin n) (x : R) (u v : Fin n → R),
+    det n (updateCol A c (fun i => x * u i + v i))
+      = x * det n (updateCol A c u) + det n (updateCol A c v)
+  | 0, _, c, _, _, _ => c.elim0
+  | 1, A, c, x, u, v => by
+    have hc : c = 0 := Fin.ext (by have := c.isLt; rw [Fin.val_zero]; omega)
+    subst hc
+    rw [det_one_size, det_one_size, det_one_size, updateCol_apply, updateCol_apply,
+      updateCol_apply, if_pos rfl, if_pos rfl, if_pos rfl]
+  | m + 2, A, c, x, u, v => by
+    rw [det_succ, det_succ, det_succ, mul_sumFin, ← sumFin_add]
+    apply sumFin_congr
+    intro k
+    by_cases hk : k = c
+    · subst hk
+      rw [minor_updateCol_same, minor_updateCol_same, minor_updateCol_same, updateCol_apply,
+        updateCol_apply, updateCol_apply, if_pos rfl, if_pos rfl, if_pos rfl]
+      mat_ring R
+    · rw [minor_updateCol A hk, minor_updateCol A hk, minor_updateCol A hk, updateCol_apply,
+        updateCol_apply, updateCol_apply, if_neg hk, if_neg hk, if_neg hk]
+      have ih : det (m + 1) (updateCol (minor A k) (unskip k c) (fun i => x * u i.succ + v i.succ))
+          = x * det (m + 1) (updateCol (minor A k) (unskip k c) (fun i => u i.succ))
+            + det (m + 1) (updateCol (minor A k) (unskip k c) (fun i => v i.succ)) :=
+        det_updateCol (m + 1) (minor A k) (unskip k c) x (fun i => u i.succ) (fun i => v i.succ)
+      rw [ih]
+      ring
+
+/-- Splitting off two terms: `Σ t = t p + t q + Σ (the others)`. -/
+theorem sumFin_split2 (n : Nat) (t : Fin (n + 2) → R) {p q : Fin (n + 2)} (h : p ≠ q) :
+    sumFin (n + 2) t = t p + (t q + sumFin n (fun s => t (skip p (skip (unskip p q) s)))) := by
+  rw [sumFin_skip (n + 1) p t, sumFin_skip n (unskip p q) (fun r => t (skip p r)),
+    skip_unskip (Ne.symm h)]
+
+theorem skip_skip_ne {n : Nat} (p q : Fin (n + 2)) (s : Fin n) :
+    skip p (skip (unskip p q) s) ≠ q := fun e => by
+  have h := congrArg (unskip p) e
+  rw [unskip_skip] at h
+  exact skip_ne (unskip p q) s h
+
+/-- Dropping a column `k ∉ {p, p + 1}` keeps the two columns adjacent. -/
+theorem unskip_adj {n : Nat} {p q k : Fin (n + 2)} (hpq : q.val = p.val + 1) (hkp : k ≠ p)
+    (hkq : k ≠ q) : (unskip k q).val = (unskip k p).val + 1 := by
+  have h1 := Fin.val_ne_of_ne hkp
+  have h2 := Fin.val_ne_of_ne hkq
+  rcases unskip_val_spec k q with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;>
+    rcases unskip_val_spec k p with ⟨b1, b2⟩ | ⟨b1, b2⟩ <;> omega
+
+/-- **Equal adjacent columns give determinant zero** (induction on `n`; the terms `p` and
+`p + 1` cancel). -/
+theorem det_eq_zero_of_adj_cols : ∀ (n : Nat) (A : Mat n R) (p q : Fin n), q.val = p.val + 1 →
+    (∀ i, A i p = A i q) → det n A = 0
+  | 0, _, p, _, _, _ => p.elim0
+  | 1, _, p, q, hpq, _ => absurd hpq (by have := q.isLt; omega)
+  | m + 2, A, p, q, hpq, h => by
+    have hne : p ≠ q := Fin.ne_of_val_ne (by omega)
+    have hrest : ∀ k, k ≠ p → k ≠ q → det (m + 1) (minor A k) = 0 := fun k hkp hkq =>
+      det_eq_zero_of_adj_cols (m + 1) _ (unskip k p) (unskip k q) (unskip_adj hpq hkp hkq)
+        (fun i => by
+          rw [minor_apply, minor_apply, skip_unskip (Ne.symm hkp), skip_unskip (Ne.symm hkq)]
+          exact h _)
+    have hm : minor A p = minor A q := by
+      funext i c
+      rw [minor_apply, minor_apply]
+      by_cases hc : c.val = p.val
+      · have e1 : skip p c = q := by
+          apply Fin.ext
+          rcases skip_val_spec p c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+        have e2 : skip q c = p := by
+          apply Fin.ext
+          rcases skip_val_spec q c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+        rw [e1, e2, h]
+      · have e : skip p c = skip q c := by
+          apply Fin.ext
+          rcases skip_val_spec p c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;>
+            rcases skip_val_spec q c with ⟨b1, b2⟩ | ⟨b1, b2⟩ <;> omega
+        rw [e]
+    have hs : npow (-1 : R) q.val = -npow (-1 : R) p.val := by
+      rw [hpq, npow_neg_one_succ]
+    rw [det_succ, sumFin_split2 m _ hne]
+    try simp only []
+    have hz : ∀ s : Fin m, npow (-1 : R) (skip p (skip (unskip p q) s)).val
+        * (A 0 (skip p (skip (unskip p q) s))
+          * det (m + 1) (minor A (skip p (skip (unskip p q) s)))) = 0 := by
+      intro s
+      rw [hrest _ (skip_ne _ _) (skip_skip_ne p q s), mul_zero, mul_zero]
+    rw [sumFin_congr m hz, sumFin_zero, hm, hs, h 0]
+    mat_ring R
+
+/-- **Swapping adjacent columns changes the sign**. -/
+theorem det_swapCols_adj : ∀ (n : Nat) (A : Mat n R) (p q : Fin n), q.val = p.val + 1 →
+    det n (swapCols A p q) = -det n A
+  | 0, _, p, _, _ => p.elim0
+  | 1, _, p, q, hpq => absurd hpq (by have := q.isLt; omega)
+  | m + 2, A, p, q, hpq => by
+    have hne : p ≠ q := Fin.ne_of_val_ne (by omega)
+    -- the other minors: two adjacent columns swapped
+    have hmk : ∀ k, k ≠ p → k ≠ q →
+        minor (swapCols A p q) k = swapCols (minor A k) (unskip k p) (unskip k q) := by
+      intro k hkp hkq
+      have hu : unskip k q ≠ unskip k p := fun e => by
+        have := unskip_adj hpq hkp hkq
+        rw [e] at this
+        omega
+      funext i c
+      rw [minor_apply, swapCols_apply, swapCols_apply]
+      by_cases h1 : c = unskip k p
+      · subst h1
+        rw [skip_unskip (Ne.symm hkp), if_pos rfl, if_pos rfl, minor_apply,
+          skip_unskip (Ne.symm hkq)]
+      · by_cases h2 : c = unskip k q
+        · subst h2
+          rw [skip_unskip (Ne.symm hkq), if_neg (Ne.symm hne), if_pos rfl, if_neg hu, if_pos rfl,
+            minor_apply, skip_unskip (Ne.symm hkp)]
+        · have e1 : skip k c ≠ p := fun e => h1 (by rw [← e, unskip_skip])
+          have e2 : skip k c ≠ q := fun e => h2 (by rw [← e, unskip_skip])
+          rw [if_neg e1, if_neg e2, if_neg h1, if_neg h2, minor_apply]
+    have hrest : ∀ k, k ≠ p → k ≠ q →
+        det (m + 1) (minor (swapCols A p q) k) = -det (m + 1) (minor A k) := by
+      intro k hkp hkq
+      rw [hmk k hkp hkq]
+      exact det_swapCols_adj (m + 1) _ _ _ (unskip_adj hpq hkp hkq)
+    -- the terms `p` and `q` trade places
+    have hmp : minor (swapCols A p q) p = minor A q := by
+      funext i c
+      rw [minor_apply, minor_apply, swapCols_apply, if_neg (skip_ne p c)]
+      by_cases hc : c.val = p.val
+      · have e1 : skip p c = q := by
+          apply Fin.ext
+          rcases skip_val_spec p c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+        have e2 : skip q c = p := by
+          apply Fin.ext
+          rcases skip_val_spec q c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+        rw [e1, e2, if_pos rfl]
+      · have e2 : skip p c ≠ q := by
+          apply Fin.ne_of_val_ne
+          rcases skip_val_spec p c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+        have e3 : skip p c = skip q c := by
+          apply Fin.ext
+          rcases skip_val_spec p c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;>
+            rcases skip_val_spec q c with ⟨b1, b2⟩ | ⟨b1, b2⟩ <;> omega
+        rw [if_neg e2, e3]
+    have hmq : minor (swapCols A p q) q = minor A p := by
+      funext i c
+      rw [minor_apply, minor_apply, swapCols_apply]
+      by_cases hc : c.val = p.val
+      · have e1 : skip p c = q := by
+          apply Fin.ext
+          rcases skip_val_spec p c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+        have e2 : skip q c = p := by
+          apply Fin.ext
+          rcases skip_val_spec q c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+        rw [e1, e2, if_pos rfl]
+      · have e1 : skip q c ≠ p := by
+          apply Fin.ne_of_val_ne
+          rcases skip_val_spec q c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+        have e3 : skip q c = skip p c := by
+          apply Fin.ext
+          rcases skip_val_spec p c with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;>
+            rcases skip_val_spec q c with ⟨b1, b2⟩ | ⟨b1, b2⟩ <;> omega
+        rw [if_neg e1, if_neg (skip_ne q c), e3]
+    have hBp : swapCols A p q 0 p = A 0 q := by
+      rw [swapCols_apply, if_pos rfl]
+    have hBq : swapCols A p q 0 q = A 0 p := by
+      rw [swapCols_apply, if_neg (Ne.symm hne), if_pos rfl]
+    have hs : npow (-1 : R) q.val = -npow (-1 : R) p.val := by
+      rw [hpq, npow_neg_one_succ]
+    rw [det_succ, det_succ, sumFin_split2 m _ hne, sumFin_split2 m _ hne]
+    try simp only []
+    have hz : ∀ s : Fin m, npow (-1 : R) (skip p (skip (unskip p q) s)).val
+        * (swapCols A p q 0 (skip p (skip (unskip p q) s))
+          * det (m + 1) (minor (swapCols A p q) (skip p (skip (unskip p q) s))))
+        = -(npow (-1 : R) (skip p (skip (unskip p q) s)).val
+          * (A 0 (skip p (skip (unskip p q) s))
+            * det (m + 1) (minor A (skip p (skip (unskip p q) s))))) := by
+      intro s
+      have hk1 := skip_ne p (skip (unskip p q) s)
+      have hk2 := skip_skip_ne p q s
+      rw [hrest _ hk1 hk2, swapCols_apply, if_neg hk1, if_neg hk2]
+      ring
+    have hn : sumFin m (fun s => -(npow (-1 : R) (skip p (skip (unskip p q) s)).val
+          * (A 0 (skip p (skip (unskip p q) s))
+            * det (m + 1) (minor A (skip p (skip (unskip p q) s))))))
+        = -sumFin m (fun s => npow (-1 : R) (skip p (skip (unskip p q) s)).val
+          * (A 0 (skip p (skip (unskip p q) s))
+            * det (m + 1) (minor A (skip p (skip (unskip p q) s))))) :=
+      (neg_sumFin m _).symm
+    rw [sumFin_congr m hz, hn, hmp, hmq, hBp, hBq, hs]
+    ring
+
+/-- Two equal columns (`q = p + d + 1`) give 0: swap column `q` with its left neighbour,
+`d` drops by one. -/
+theorem det_eq_zero_of_cols_lt (n : Nat) : (d : Nat) → (A : Mat n R) → (p q : Fin n) →
+    q.val = p.val + d + 1 → (∀ i, A i p = A i q) → det n A = 0
+  | 0, A, p, q, hpq, h => det_eq_zero_of_adj_cols n A p q hpq h
+  | d + 1, A, p, q, hpq, h => by
+    have hex : ∃ q' : Fin n, q'.val = q.val - 1 := ⟨⟨q.val - 1, by have := q.isLt; omega⟩, rfl⟩
+    obtain ⟨q', hq'⟩ := hex
+    have hq'q : q.val = q'.val + 1 := by omega
+    have hpq' : p ≠ q' := Fin.ne_of_val_ne (by omega)
+    have hpq2 : p ≠ q := Fin.ne_of_val_ne (by omega)
+    have h0 := det_eq_zero_of_cols_lt n d (swapCols A q' q) p q' (by omega)
+      (fun i => by
+        rw [swapCols_apply, swapCols_apply, if_neg hpq', if_neg hpq2, if_pos rfl]
+        exact h i)
+    rw [det_swapCols_adj n A q' q hq'q] at h0
+    rw [← neg_neg (det n A), h0, neg_zero]
+
+/-- **Two equal columns give determinant zero**. -/
+theorem det_eq_zero_of_cols_eq (n : Nat) (A : Mat n R) {p q : Fin n} (hpq : p ≠ q)
+    (h : ∀ i, A i p = A i q) : det n A = 0 := by
+  have hv := Fin.val_ne_of_ne hpq
+  by_cases hlt : p.val < q.val
+  · exact det_eq_zero_of_cols_lt n (q.val - p.val - 1) A p q (by omega) h
+  · exact det_eq_zero_of_cols_lt n (p.val - q.val - 1) A q p (by omega) (fun i => (h i).symm)
+
+/-! ## Invariance under transpose -/
+
+theorem transpose_updateRow {n : Nat} (A : Mat n R) (r : Fin n) (w : Fin n → R) :
+    transpose (updateRow A r w) = updateCol (transpose A) r w := by
+  funext i k
+  rw [transpose_apply, updateRow_apply, updateCol_apply]
+  by_cases h : k = r
+  · rw [if_pos h, if_pos h]
+  · rw [if_neg h, if_neg h, transpose_apply]
+
+theorem transpose_one {n : Nat} : transpose (one : Mat n R) = one := by
+  funext i j
+  rw [transpose_apply, one_apply, one_apply]
+  by_cases h : i = j
+  · subst h
+    rfl
+  · rw [if_neg (Ne.symm h), if_neg h]
+
+/-- **`det Aᵀ = det A`**: `A ↦ det Aᵀ` is multilinear and alternating in the rows of `A`
+(the columns of `Aᵀ`), so by uniqueness it is `det A · det Iᵀ`. -/
+theorem det_transpose (n : Nat) (A : Mat n R) : det n (transpose A) = det n A := by
+  have hlin : Multilinear (fun A : Mat n R => det n (transpose A)) := by
+    intro A r c u v
+    try simp only []
+    rw [transpose_updateRow, transpose_updateRow, transpose_updateRow]
+    exact det_updateCol n _ r c u v
+  have halt : Alternating (fun A : Mat n R => det n (transpose A)) := by
+    intro A p q hpq h
+    try simp only []
+    exact det_eq_zero_of_cols_eq n _ hpq (fun i => by rw [transpose_apply, transpose_apply, h])
+  have e := eq_det_mul_one n _ hlin halt A
+  try simp only [] at e
+  rw [e, transpose_one, det_one, Leemath.Ring.mul_one]
+
+/-- **Swapping two columns changes the sign** (any two columns). -/
+theorem det_swapCols (n : Nat) (A : Mat n R) {p q : Fin n} (h : p ≠ q) :
+    det n (swapCols A p q) = -det n A := by
+  rw [← det_transpose n (swapCols A p q), ← det_transpose n A]
+  have e : transpose (swapCols A p q) = swapRows (transpose A) p q := by
+    funext i k
+    rw [transpose_apply, swapCols_apply, swapRows_apply]
+    by_cases hp : i = p
+    · rw [if_pos hp, if_pos hp, transpose_apply]
+    · rw [if_neg hp, if_neg hp]
+      by_cases hq : i = q
+      · rw [if_pos hq, if_pos hq, transpose_apply]
+      · rw [if_neg hq, if_neg hq, transpose_apply]
+  rw [e]
+  exact det_swapRows n _ h
+
+/-! ## Expansion along columns and `adj A · A` -/
+
+theorem minorRC_transpose {n : Nat} (A : Mat (n + 1) R) (i j : Fin (n + 1)) :
+    minorRC (transpose A) j i = transpose (minorRC A i j) := by
+  funext r c
+  rw [minorRC_apply, transpose_apply, transpose_apply, minorRC_apply]
+
+/-- **Laplace expansion along column `j`**: `det A = Σᵢ (−1)^{i+j} Aᵢⱼ det(Mᵢⱼ)`. -/
+theorem det_laplace_col {n : Nat} (A : Mat (n + 1) R) (j : Fin (n + 1)) :
+    det (n + 1) A = sumFin (n + 1)
+      (fun i => npow (-1 : R) i.val * npow (-1 : R) j.val * (A i j * det n (minorRC A i j))) := by
+  rw [← det_transpose (n + 1) A, det_laplace_row (transpose A) j]
+  apply sumFin_congr
+  intro i
+  rw [minorRC_transpose, det_transpose, transpose_apply]
+  ring
+
+theorem adj_transpose {n : Nat} (A : Mat (n + 1) R) : adj (transpose A) = transpose (adj A) := by
+  funext i j
+  rw [adj_apply, transpose_apply, adj_apply, minorRC_transpose, det_transpose]
+  ring
+
+/-- **`adj A · A = det A · I`** (transpose it into `Aᵀ · adj Aᵀ`). -/
+theorem adj_mul {n : Nat} (A : Mat (n + 1) R) : adj A * A = smul (det (n + 1) A) one := by
+  have h := mul_adj (transpose A)
+  rw [adj_transpose, ← transpose_mul, det_transpose] at h
+  have h2 := congrArg transpose h
+  rw [transpose_transpose] at h2
+  rw [h2]
+  apply ext
+  intro i j
+  rw [transpose_apply, smul_apply, smul_apply, one_apply, one_apply]
+  by_cases hij : i = j
+  · subst hij
+    rfl
+  · rw [if_neg (Ne.symm hij), if_neg hij]
+
+/-- Over a field: **a right inverse is also a left inverse** (`AB = I ⇒ BA = I`). -/
+theorem mul_eq_one_comm {F : Type} [Field F] {n : Nat} {A B : Mat (n + 1) F} (h : A * B = one) :
+    B * A = one := by
+  have hd : det (n + 1) A ≠ 0 := (exists_right_inv_iff A).mp ⟨B, h⟩
+  -- `det A · B = adj A`
+  have hB : smul (det (n + 1) A) B = adj A := by
+    have h1 := congrArg (fun M => adj A * M) h
+    try simp only [] at h1
+    rw [← Matrix.mul_assoc, adj_mul, smul_mul, Matrix.one_mul, Matrix.mul_one] at h1
+    exact h1
+  have h2 : smul (det (n + 1) A) (B * A) = smul (det (n + 1) A) one := by
+    rw [← smul_mul, hB, adj_mul]
+  have h3 := congrArg (smul (Field.inv (det (n + 1) A))) h2
+  rw [smul_smul, smul_smul, CommRing.mul_comm (Field.inv (det (n + 1) A)) (det (n + 1) A),
+    Field.mul_inv_cancel _ hd, one_smul, one_smul] at h3
+  exact h3
+
+end Matrix
+
+end Leemath

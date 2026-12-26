@@ -57,6 +57,15 @@ import Leemath.QuadReciprocityPrep
 import Leemath.QuadReciprocity
 import Leemath.BertrandPrep
 import Leemath.Bertrand
+import Leemath.Matrix
+import Leemath.Det
+import Leemath.DetMul
+import Leemath.Adjugate
+import Leemath.Transpose
+import Leemath.CramerVandermonde
+import Leemath.GaussElim
+import Leemath.FieldExt
+import Leemath.SymGroup
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

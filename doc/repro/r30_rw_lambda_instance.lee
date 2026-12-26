@@ -1,0 +1,19 @@
+-- `rw ... at h` fails with "could not infer every argument of the rule" when `h` was produced by
+-- `have h := P.mk ...` and its type contains a lambda whose body uses an instance
+-- (`fun s => g s`, `g` needs `[C α]`). The rule `List.nil_append` itself is fine; giving its
+-- argument explicitly works (`rw [List.nil_append (List.map (fun s => g s) l)] at h`).
+import Std.Arith
+import Std.List
+
+class C (α : Type) where
+  op : α → α
+
+def g {α : Type} [C α] (a : α) : α := C.op a
+
+inductive P {α : Type} [C α] : List α → List α → Prop
+  | mk (pre l : List α) : P (pre ++ l) (pre ++ l.map (fun s => g s))
+
+theorem t {α : Type} [C α] (l : List α) : P l (l.map (fun s => g s)) := by
+  have h := P.mk [] l
+  rw [List.nil_append, List.nil_append] at h
+  exact h

@@ -1,0 +1,747 @@
+/-! # Leemath.Det
+
+The general **`n×n` determinant** over a commutative ring. No axioms.
+
+- Definition (`det`): **Laplace expansion** along the first row,
+  `det A = Σⱼ (−1)ʲ A₀ⱼ det(M₀ⱼ)`, where the minor `M₀ⱼ` drops row 0 and column `j`
+  (`skip j` skips column `j`).
+- **Linear in every row** (`det_update_row`): replacing row `r` by `c·u + v` gives
+  `c·det(…u…) + det(…v…)`; hence a zero row gives determinant 0.
+- **Lower triangular matrices**: the determinant is the product of the diagonal
+  (`det_lower_triangular`), so `det I = 1`.
+- A zero first column gives 0 (`det_first_col_zero`); **upper triangular** matrices
+  (`det_upper_triangular`); scaling a row by `c` scales the determinant (`det_scale_row`).
+- **Alternation**: **two equal rows give 0** (`det_eq_zero_of_rows_eq`), **swapping two rows
+  changes the sign** (`det_swapRows`), adding a multiple of one row to another changes nothing
+  (`det_add_mul_row`). The key case is equal rows 0 and 1 (`det_eq_zero_of_row01`): expanding
+  along rows 0 and 1 gives a double sum `Σⱼ Σₗ F j l` with `F` antisymmetric and zero on the
+  diagonal, which cancels in pairs (`sumFin_sumFin_antisymm`), not by `2S = 0 ⇒ S = 0`, so it
+  also holds in characteristic 2.
+- Agreement with the small formulas: `det 2 A = det2 A`, `det 3 A = det3 A`.
+
+`det(AB) = det A · det B` for general `n` is in `DetMul`; invariance under transpose is in
+`Transpose`.
+
+Differences from lean-minilib: indices are `Leemath.Fin` (see `Matrix`); this module adds the
+`Fin` facts it needs (`Fin.castSucc_succ`, …). `updateRow_same`, `updateRow_ne` and
+`updateRow_self` (stated in minilib's `DetMul`) are proved here already, since the proofs below
+use them. The `let`-bound helpers of the original (`F`, `D`) are top-level definitions
+(`pairTerm`) or written out.
+-/
+import Leemath.Matrix
+
+namespace Leemath
+
+namespace Fin
+
+theorem castSucc_zero {n : Nat} : (0 : Fin (n + 1)).castSucc = (0 : Fin (n + 2)) := by
+  apply Fin.ext
+  rw [val_castSucc, val_zero, val_zero]
+
+theorem castSucc_succ {n : Nat} (j : Fin n) : j.succ.castSucc = j.castSucc.succ := by
+  apply Fin.ext
+  rw [val_castSucc, val_succ, val_succ, val_castSucc]
+
+theorem last_succ (n : Nat) : last (n + 1) = (last n).succ := by
+  apply Fin.ext
+  rw [val_last, val_succ, val_last]
+
+theorem last_zero : last 0 = (0 : Fin 1) := by
+  apply Fin.ext
+  rw [val_last, val_zero]
+
+end Fin
+
+namespace Matrix
+
+open Leemath.Ring Leemath.CommRing
+
+variable {R : Type} [CommRing R]
+
+/-! ## Sums and products split at the first term -/
+
+/-- Split off the first term: `Σ_{j : Fin (n+1)} f j = f 0 + Σ_{j : Fin n} f (j + 1)`. -/
+theorem sumFin_succ : (n : Nat) → (f : Fin (n + 1) → R) →
+    sumFin (n + 1) f = f 0 + sumFin n (fun j => f j.succ)
+  | 0, f => by
+    rw [sumFin_defS, sumFin_def0, sumFin_def0, Fin.last_zero, zero_add, add_zero]
+  | n + 1, f => by
+    rw [sumFin_defS, sumFin_succ n (fun i => f i.castSucc)]
+    rw [sumFin_defS n (fun j => f j.succ)]
+    rw [Fin.castSucc_zero]
+    have e : ∀ j : Fin n, f j.succ.castSucc = f j.castSucc.succ := fun j => by
+      rw [Fin.castSucc_succ]
+    rw [sumFin_congr n e, Fin.last_succ, Leemath.Ring.add_assoc]
+
+theorem sumFin_one (f : Fin 1 → R) : sumFin 1 f = f 0 := by
+  rw [sumFin_defS, sumFin_def0, zero_add, Fin.last_zero]
+
+theorem neg_sumFin : (n : Nat) → (f : Fin n → R) → -sumFin n f = sumFin n (fun i => -f i)
+  | 0, f => by
+    rw [sumFin_def0, sumFin_def0, neg_zero]
+  | n + 1, f => by
+    rw [sumFin_defS, sumFin_defS, neg_add, neg_sumFin n (fun i => f i.castSucc)]
+
+/-- `Π_{i : Fin n} f i` (recursion on the first term). -/
+def prodFin : (n : Nat) → (Fin n → R) → R
+  | 0, _ => 1
+  | n + 1, f => f 0 * prodFin n (fun i => f i.succ)
+
+theorem prodFin_def0 (f : Fin 0 → R) : prodFin 0 f = 1 unfolding prodFin := rfl
+
+theorem prodFin_defS (n : Nat) (f : Fin (n + 1) → R) :
+    prodFin (n + 1) f = f 0 * prodFin n (fun i => f i.succ) unfolding prodFin := rfl
+
+theorem prodFin_congr (n : Nat) {f g : Fin n → R} (h : ∀ i, f i = g i) :
+    prodFin n f = prodFin n g := by
+  have e : f = g := funext h
+  rw [e]
+
+/-! ## Definition -/
+
+/-- Column numbers skipping column `j`: `k` if `k < j`, else `k + 1` (Mathlib's `Fin.succAbove`). -/
+def skip {n : Nat} (j : Fin (n + 1)) (k : Fin n) : Fin (n + 1) :=
+  if k.val < j.val then k.castSucc else k.succ
+
+/-- The minor dropping row 0 and column `j`. -/
+def minor {n : Nat} (A : Mat (n + 1) R) (j : Fin (n + 1)) : Mat n R :=
+  fun i k => A i.succ (skip j k)
+
+theorem minor_apply {n : Nat} (A : Mat (n + 1) R) (j : Fin (n + 1)) (i k : Fin n) :
+    minor A j i k = A i.succ (skip j k) unfolding minor := rfl
+
+/-- **The determinant**: Laplace expansion along the first row. -/
+def det : (n : Nat) → Mat n R → R
+  | 0, _ => 1
+  | n + 1, A => sumFin (n + 1) (fun j => npow (-1 : R) j.val * (A 0 j * det n (minor A j)))
+
+theorem det_zero (A : Mat 0 R) : det 0 A = 1 unfolding det := rfl
+
+theorem det_succ (n : Nat) (A : Mat (n + 1) R) :
+    det (n + 1) A = sumFin (n + 1) (fun j => npow (-1 : R) j.val * (A 0 j * det n (minor A j)))
+    unfolding det := rfl
+
+/-- Replace row `r` by `u`. -/
+def updateRow {n : Nat} (A : Mat n R) (r : Fin n) (u : Fin n → R) : Mat n R :=
+  fun i => if i = r then u else A i
+
+theorem updateRow_apply {n : Nat} (A : Mat n R) (r : Fin n) (u : Fin n → R) (i : Fin n) :
+    updateRow A r u i = if i = r then u else A i unfolding updateRow := rfl
+
+theorem updateRow_same {n : Nat} (A : Mat n R) (r : Fin n) (u : Fin n → R) :
+    updateRow A r u r = u := by
+  rw [updateRow_apply, if_pos rfl]
+
+theorem updateRow_ne {n : Nat} (A : Mat n R) {r i : Fin n} (h : i ≠ r) (u : Fin n → R) :
+    updateRow A r u i = A i := by
+  rw [updateRow_apply, if_neg h]
+
+theorem updateRow_self {n : Nat} (A : Mat n R) (r : Fin n) : updateRow A r (A r) = A := by
+  funext i
+  by_cases h : i = r
+  · rw [h, updateRow_same]
+  · rw [updateRow_ne A h]
+
+/-! ## Linear in every row -/
+
+/-- **The determinant is linear in every row**:
+`det(…, c·u + v, …) = c·det(…, u, …) + det(…, v, …)`. -/
+theorem det_update_row : ∀ (n : Nat) (A : Mat n R) (r : Fin n) (c : R) (u v : Fin n → R),
+    det n (updateRow A r (fun k => c * u k + v k))
+      = c * det n (updateRow A r u) + det n (updateRow A r v)
+  | 0, _, r, _, _, _ => r.elim0
+  | n + 1, A, r, c, u, v => by
+    rw [det_succ, det_succ, det_succ, mul_sumFin, ← sumFin_add]
+    apply sumFin_congr
+    intro j
+    cases Fin.cases' r with
+    | inl hr =>
+      subst hr
+      -- changing row 0 leaves the minors alone
+      have hm : ∀ w : Fin (n + 1) → R, minor (updateRow A 0 w) j = minor A j := fun w => by
+        funext i k
+        rw [minor_apply, minor_apply, updateRow_ne A (Fin.succ_ne_zero i)]
+      rw [hm, hm, hm, updateRow_same, updateRow_same, updateRow_same]
+      mat_ring R
+    | inr hr =>
+      obtain ⟨r', hr'⟩ := hr
+      subst hr'
+      -- changing row `r' + 1` keeps row 0 and changes row `r'` of each minor
+      have h0 : ∀ w : Fin (n + 1) → R, updateRow A r'.succ w 0 = A 0 := fun w =>
+        updateRow_ne A (Ne.symm (Fin.succ_ne_zero r')) w
+      have hm : ∀ w : Fin (n + 1) → R,
+          minor (updateRow A r'.succ w) j = updateRow (minor A j) r' (fun k => w (skip j k)) := by
+        intro w
+        funext i k
+        rw [minor_apply, updateRow_apply, updateRow_apply]
+        by_cases h : i = r'
+        · rw [if_pos (by rw [h]), if_pos h]
+        · rw [if_neg (fun (e : i.succ = r'.succ) => h (Fin.succ_inj e)), if_neg h, minor_apply]
+      rw [h0, h0, h0, hm, hm, hm]
+      have ih : det n (updateRow (minor A j) r' (fun k => c * u (skip j k) + v (skip j k)))
+          = c * det n (updateRow (minor A j) r' (fun k => u (skip j k)))
+            + det n (updateRow (minor A j) r' (fun k => v (skip j k))) :=
+        det_update_row n (minor A j) r' c (fun k => u (skip j k)) (fun k => v (skip j k))
+      rw [ih]
+      ring
+
+/-- **A zero row gives determinant zero**. -/
+theorem det_zero_row (n : Nat) (A : Mat n R) (r : Fin n) :
+    det n (updateRow A r (fun _ => 0)) = 0 := by
+  have h : det n (updateRow A r (fun _ => (1 : R) * 0 + 0))
+      = 1 * det n (updateRow A r (fun _ => 0)) + det n (updateRow A r (fun _ => 0)) :=
+    det_update_row n A r 1 (fun _ => 0) (fun _ => 0)
+  rw [mul_zero, add_zero, Leemath.Ring.one_mul] at h
+  apply Eq.symm
+  apply add_left_cancel (det n (updateRow A r (fun _ => 0)))
+  rw [add_zero]
+  exact h
+
+/-! ## Triangular matrices -/
+
+theorem skip_zero {n : Nat} (k : Fin n) : skip 0 k = k.succ := by
+  unfold skip
+  rw [if_neg (by rw [Fin.val_zero]; omega)]
+
+theorem minor_zero_apply {n : Nat} (A : Mat (n + 1) R) (i k : Fin n) :
+    minor A 0 i k = A i.succ k.succ := by
+  rw [minor_apply, skip_zero]
+
+/-- **The determinant of a lower triangular matrix is the product of the diagonal**. -/
+theorem det_lower_triangular : ∀ (n : Nat) (A : Mat n R),
+    (∀ i j : Fin n, i.val < j.val → A i j = 0) → det n A = prodFin n (fun i => A i i)
+  | 0, A, _ => by rw [det_zero, prodFin_def0]
+  | n + 1, A, h => by
+    rw [det_succ, sumFin_succ, prodFin_defS]
+    have hz : ∀ j : Fin n, npow (-1 : R) j.succ.val * (A 0 j.succ * det n (minor A j.succ)) = 0 := by
+      intro j
+      rw [h 0 j.succ (by rw [Fin.val_zero, Fin.val_succ]; omega), zero_mul, mul_zero]
+    rw [sumFin_congr n hz, sumFin_zero, add_zero, Fin.val_zero, npow_zero]
+    -- the minor `M₀₀` is the lower right corner, still lower triangular
+    have hm : minor A 0 = fun i k => A i.succ k.succ := by
+      funext i k
+      rw [minor_zero_apply]
+    have ih := det_lower_triangular n (fun i k => A i.succ k.succ)
+      (fun i j hij => h i.succ j.succ (by rw [Fin.val_succ, Fin.val_succ]; omega))
+    rw [hm, ih]
+    show (1 : R) * (A 0 0 * prodFin n (fun i => A i.succ i.succ)) = _
+    rw [Leemath.Ring.one_mul]
+
+theorem prodFin_one : (n : Nat) → prodFin n (fun _ => (1 : R)) = 1
+  | 0 => prodFin_def0 _
+  | n + 1 => by rw [prodFin_defS, prodFin_one n, Leemath.Ring.one_mul]
+
+/-- **`det I = 1`**. -/
+theorem det_one (n : Nat) : det n (one : Mat n R) = 1 := by
+  rw [det_lower_triangular n one (fun i j hij => one_apply_ne (Fin.ne_of_val_ne (by omega)))]
+  rw [prodFin_congr n (fun i => one_apply_eq (R := R) i), prodFin_one]
+
+/-! ## Agreement with the small formulas -/
+
+theorem npow_neg_one_zero : npow (-1 : R) 0 = 1 := npow_zero _
+
+theorem npow_neg_one_one : npow (-1 : R) 1 = -1 := by
+  rw [npow_succ, npow_zero]
+  show (1 : R) * (-1) = -1
+  rw [Leemath.Ring.one_mul]
+
+theorem npow_neg_one_two : npow (-1 : R) 2 = 1 := by
+  rw [npow_succ, npow_neg_one_one]
+  mat_ring R
+
+theorem fin2_val0 : (0 : Fin 2).val = 0 := rfl
+theorem fin2_val1 : (1 : Fin 2).val = 1 := rfl
+theorem fin3_val0 : (0 : Fin 3).val = 0 := rfl
+theorem fin3_val1 : (1 : Fin 3).val = 1 := rfl
+theorem fin3_val2 : (2 : Fin 3).val = 2 := rfl
+
+theorem succ_fin1_0 : Fin.succ (0 : Fin 1) = (1 : Fin 2) := Fin.ext (by rw [Fin.val_succ])
+theorem succ_fin2_0 : Fin.succ (0 : Fin 2) = (1 : Fin 3) := Fin.ext (by rw [Fin.val_succ])
+theorem succ_fin2_1 : Fin.succ (1 : Fin 2) = (2 : Fin 3) := Fin.ext (by rw [Fin.val_succ])
+
+theorem skip_val {n : Nat} (j : Fin (n + 1)) (k : Fin n) :
+    (skip j k).val = if k.val < j.val then k.val else k.val + 1 := by
+  unfold skip
+  by_cases h : k.val < j.val
+  · rw [if_pos h, if_pos h, Fin.val_castSucc]
+  · rw [if_neg h, if_neg h, Fin.val_succ]
+
+theorem skip20_0 : skip (0 : Fin 2) (0 : Fin 1) = 1 := Fin.ext (by rw [skip_val])
+theorem skip21_0 : skip (1 : Fin 2) (0 : Fin 1) = 0 := Fin.ext (by rw [skip_val])
+theorem skip30_0 : skip (0 : Fin 3) (0 : Fin 2) = 1 := Fin.ext (by rw [skip_val])
+theorem skip30_1 : skip (0 : Fin 3) (1 : Fin 2) = 2 := Fin.ext (by rw [skip_val])
+theorem skip31_0 : skip (1 : Fin 3) (0 : Fin 2) = 0 := Fin.ext (by rw [skip_val])
+theorem skip31_1 : skip (1 : Fin 3) (1 : Fin 2) = 2 := Fin.ext (by rw [skip_val])
+theorem skip32_0 : skip (2 : Fin 3) (0 : Fin 2) = 0 := Fin.ext (by rw [skip_val])
+theorem skip32_1 : skip (2 : Fin 3) (1 : Fin 2) = 1 := Fin.ext (by rw [skip_val])
+
+theorem det_one_size (A : Mat 1 R) : det 1 A = A 0 0 := by
+  rw [det_succ, sumFin_one, det_zero, Fin.val_zero, npow_neg_one_zero, Leemath.Ring.one_mul,
+    Leemath.Ring.mul_one]
+
+theorem det_two (A : Mat 2 R) : det 2 A = det2 A := by
+  rw [det_succ, sumFin_two, det_one_size, det_one_size, det2_def]
+  rw [minor_apply, minor_apply, succ_fin1_0, skip20_0, skip21_0, fin2_val0, fin2_val1,
+    npow_neg_one_zero, npow_neg_one_one]
+  mat_ring R
+
+/-! ## Zero first column, upper triangular, scaling a row -/
+
+/-- **A zero first column (column 0) gives determinant zero**. -/
+theorem det_first_col_zero : ∀ (n : Nat) (A : Mat (n + 1) R), (∀ i, A i 0 = 0) →
+    det (n + 1) A = 0
+  | 0, A, h => by
+    rw [det_one_size, h 0]
+  | n + 1, A, h => by
+    rw [det_succ, sumFin_succ, h 0, zero_mul, mul_zero, zero_add]
+    have hz : ∀ j : Fin (n + 1),
+        npow (-1 : R) j.succ.val * (A 0 j.succ * det (n + 1) (minor A j.succ)) = 0 := by
+      intro j
+      -- column 0 of the minor `M₀,ⱼ₊₁` is column 0 of `A` without row 0
+      have hc : ∀ i, minor A j.succ i 0 = 0 := by
+        intro i
+        rw [minor_apply]
+        have e : skip j.succ (0 : Fin (n + 1)) = 0 := by
+          unfold skip
+          rw [if_pos (by rw [Fin.val_zero, Fin.val_succ]; omega), Fin.castSucc_zero]
+        rw [e, h]
+      rw [det_first_col_zero n (minor A j.succ) hc, mul_zero, mul_zero]
+    rw [sumFin_congr (n + 1) hz, sumFin_zero]
+
+/-- **The determinant of an upper triangular matrix is the product of the diagonal**. -/
+theorem det_upper_triangular : ∀ (n : Nat) (A : Mat n R),
+    (∀ i j : Fin n, j.val < i.val → A i j = 0) → det n A = prodFin n (fun i => A i i)
+  | 0, A, _ => by rw [det_zero, prodFin_def0]
+  | n + 1, A, h => by
+    rw [det_succ, sumFin_succ, prodFin_defS]
+    have hm : minor A 0 = fun i k => A i.succ k.succ := by
+      funext i k
+      rw [minor_zero_apply]
+    have hz : sumFin n (fun j => npow (-1 : R) j.succ.val * (A 0 j.succ * det n (minor A j.succ)))
+        = 0 := by
+      cases n with
+      | zero => exact sumFin_def0 _
+      | succ m =>
+        have hz' : ∀ j : Fin (m + 1),
+            npow (-1 : R) j.succ.val * (A 0 j.succ * det (m + 1) (minor A j.succ)) = 0 := by
+          intro j
+          have hc : ∀ i, minor A j.succ i 0 = 0 := by
+            intro i
+            rw [minor_apply]
+            have e : skip j.succ (0 : Fin (m + 1)) = 0 := by
+              unfold skip
+              rw [if_pos (by rw [Fin.val_zero, Fin.val_succ]; omega), Fin.castSucc_zero]
+            rw [e]
+            exact h i.succ 0 (by rw [Fin.val_zero, Fin.val_succ]; omega)
+          rw [det_first_col_zero m (minor A j.succ) hc, mul_zero, mul_zero]
+        rw [sumFin_congr (m + 1) hz', sumFin_zero]
+    rw [hz, add_zero, Fin.val_zero, npow_zero]
+    have ih := det_upper_triangular n (fun i k => A i.succ k.succ)
+      (fun i j hij => h i.succ j.succ (by rw [Fin.val_succ, Fin.val_succ]; omega))
+    rw [hm, ih]
+    show (1 : R) * (A 0 0 * prodFin n (fun i => A i.succ i.succ)) = _
+    rw [Leemath.Ring.one_mul]
+
+/-- **Scaling a row by `c` scales the determinant by `c`**. -/
+theorem det_scale_row (n : Nat) (A : Mat n R) (r : Fin n) (c : R) (u : Fin n → R) :
+    det n (updateRow A r (fun k => c * u k)) = c * det n (updateRow A r u) := by
+  have h : det n (updateRow A r (fun k => c * u k + 0))
+      = c * det n (updateRow A r u) + det n (updateRow A r (fun _ => 0)) :=
+    det_update_row n A r c u (fun _ => 0)
+  rw [det_zero_row, add_zero] at h
+  have e : (fun k => c * u k + 0) = (fun k => c * u k) := by
+    funext k
+    rw [add_zero]
+  rw [e] at h
+  exact h
+
+theorem det_three (A : Mat 3 R) : det 3 A = det3 A := by
+  rw [det_succ, sumFin_three, det_two, det_two, det_two, det2_def, det2_def, det2_def, det3_def]
+  repeat rw [minor_apply A]
+  rw [succ_fin2_0, succ_fin2_1, skip30_0, skip30_1, skip31_0, skip31_1, skip32_0, skip32_1,
+    fin3_val0, fin3_val1, fin3_val2, npow_neg_one_zero, npow_neg_one_one, npow_neg_one_two]
+  mat_ring R
+
+/-! ## Preparing alternation: signs, skipping, pairing sums -/
+
+theorem npow_neg_one_succ (m : Nat) : npow (-1 : R) (m + 1) = -npow (-1 : R) m := by
+  rw [npow_succ]
+  mat_ring R
+
+theorem npow_neg_one_add (a : Nat) : (b : Nat) →
+    npow (-1 : R) (a + b) = npow (-1 : R) a * npow (-1 : R) b
+  | 0 => by
+    rw [Nat.add_zero, npow_neg_one_zero, Leemath.Ring.mul_one]
+  | b + 1 => by
+    show npow (-1 : R) (a + b + 1) = npow (-1 : R) a * npow (-1 : R) (b + 1)
+    rw [npow_neg_one_succ, npow_neg_one_succ, npow_neg_one_add a b]
+    ring
+
+theorem skip_val_spec {n : Nat} (j : Fin (n + 1)) (k : Fin n) :
+    (k.val < j.val ∧ (skip j k).val = k.val) ∨ (j.val ≤ k.val ∧ (skip j k).val = k.val + 1) := by
+  rw [skip_val]
+  by_cases h : k.val < j.val
+  · rw [if_pos h]
+    exact Or.inl ⟨h, rfl⟩
+  · rw [if_neg h]
+    exact Or.inr ⟨by omega, rfl⟩
+
+theorem skip_ne {n : Nat} (j : Fin (n + 1)) (k : Fin n) : skip j k ≠ j := by
+  apply Fin.ne_of_val_ne
+  rcases skip_val_spec j k with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> omega
+
+/-- The inverse of `skip` (for `l ≠ j`): `l` if `l < j`, else `l − 1`. -/
+def unskip {n : Nat} (j l : Fin (n + 2)) : Fin (n + 1) :=
+  ⟨if l.val < j.val then l.val else l.val - 1, by
+    have := j.isLt
+    have := l.isLt
+    split <;> omega⟩
+
+theorem unskip_val {n : Nat} (j l : Fin (n + 2)) :
+    (unskip j l).val = if l.val < j.val then l.val else l.val - 1 unfolding unskip := rfl
+
+theorem unskip_val_spec {n : Nat} (j l : Fin (n + 2)) :
+    (l.val < j.val ∧ (unskip j l).val = l.val) ∨ (j.val ≤ l.val ∧ (unskip j l).val = l.val - 1) := by
+  rw [unskip_val]
+  by_cases h : l.val < j.val
+  · rw [if_pos h]
+    exact Or.inl ⟨h, rfl⟩
+  · rw [if_neg h]
+    exact Or.inr ⟨by omega, rfl⟩
+
+theorem unskip_skip {n : Nat} (j : Fin (n + 2)) (k : Fin (n + 1)) : unskip j (skip j k) = k := by
+  apply Fin.ext
+  rcases unskip_val_spec j (skip j k) with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;>
+    rcases skip_val_spec j k with ⟨h3, h4⟩ | ⟨h3, h4⟩ <;> omega
+
+/-- Dropping two columns in either order gives the same columns:
+`skip j ∘ skip (unskip j l) = skip l ∘ skip (unskip l j)` (`j ≠ l`). -/
+theorem skip_skip_unskip {n : Nat} {j l : Fin (n + 2)} (h : j ≠ l) (m : Fin n) :
+    skip j (skip (unskip j l) m) = skip l (skip (unskip l j) m) := by
+  have hv := Fin.val_ne_of_ne h
+  apply Fin.ext
+  rcases unskip_val_spec j l with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;>
+    rcases unskip_val_spec l j with ⟨b1, b2⟩ | ⟨b1, b2⟩ <;>
+    rcases skip_val_spec (unskip j l) m with ⟨c1, c2⟩ | ⟨c1, c2⟩ <;>
+    rcases skip_val_spec (unskip l j) m with ⟨d1, d2⟩ | ⟨d1, d2⟩ <;>
+    rcases skip_val_spec j (skip (unskip j l) m) with ⟨e1, e2⟩ | ⟨e1, e2⟩ <;>
+    rcases skip_val_spec l (skip (unskip l j) m) with ⟨f1, f2⟩ | ⟨f1, f2⟩ <;> omega
+
+theorem skip_last {n : Nat} (k : Fin n) : skip (Fin.last n) k = k.castSucc := by
+  unfold skip
+  rw [if_pos (by rw [Fin.val_last]; exact k.isLt)]
+
+/-- `Σ_l G l = G j + Σ_k G (skip j k)`. -/
+theorem sumFin_skip : (n : Nat) → (j : Fin (n + 1)) → (G : Fin (n + 1) → R) →
+    sumFin (n + 1) G = G j + sumFin n (fun k => G (skip j k))
+  | 0, j, G => by
+    have e : j = Fin.last 0 := Fin.ext (by have := j.isLt; rw [Fin.val_last]; omega)
+    subst e
+    rw [sumFin_defS, sumFin_def0, sumFin_def0, zero_add, add_zero]
+  | n + 1, j, G => by
+    cases Fin.lastCases' j with
+    | inl hj =>
+      subst hj
+      have e : ∀ k : Fin (n + 1), G (skip (Fin.last (n + 1)) k) = G k.castSucc := fun k => by
+        rw [skip_last]
+      rw [sumFin_congr (n + 1) e, sumFin_defS, Leemath.Ring.add_comm]
+    | inr hj =>
+      obtain ⟨j', hj'⟩ := hj
+      subst hj'
+      have ih : sumFin (n + 1) (fun i => G i.castSucc)
+          = G j'.castSucc + sumFin n (fun k => G (skip j' k).castSucc) :=
+        sumFin_skip n j' (fun i => G i.castSucc)
+      have e1 : skip j'.castSucc (Fin.last n) = Fin.last (n + 1) := by
+        apply Fin.ext
+        have := j'.isLt
+        have := Fin.val_castSucc j'
+        have := Fin.val_last n
+        have := Fin.val_last (n + 1)
+        rcases skip_val_spec j'.castSucc (Fin.last n) with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> omega
+      have e2 : ∀ k : Fin n, G (skip j'.castSucc k.castSucc) = G (skip j' k).castSucc := by
+        intro k
+        have e : skip j'.castSucc k.castSucc = (skip j' k).castSucc := by
+          apply Fin.ext
+          have := Fin.val_castSucc j'
+          have := Fin.val_castSucc k
+          have := Fin.val_castSucc (skip j' k)
+          rcases skip_val_spec j'.castSucc k.castSucc with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;>
+            rcases skip_val_spec j' k with ⟨h3, h4⟩ | ⟨h3, h4⟩ <;> omega
+        rw [e]
+      rw [sumFin_defS, ih, sumFin_defS n (fun k => G (skip j'.castSucc k)), e1,
+        sumFin_congr n e2]
+      ring
+
+/-- **Pairing cancellation**: `F` antisymmetric and zero on the diagonal ⇒ `Σⱼ Σₗ F j l = 0`
+(no `2 ≠ 0` needed). -/
+theorem sumFin_sumFin_antisymm : (m : Nat) → (F : Fin m → Fin m → R) →
+    (∀ j l, F j l = -F l j) → (∀ j, F j j = 0) →
+    sumFin m (fun j => sumFin m (fun l => F j l)) = 0
+  | 0, _, _, _ => sumFin_def0 _
+  | m + 1, F, ha, hd => by
+    have ih := sumFin_sumFin_antisymm m (fun j l => F j.castSucc l.castSucc)
+      (fun j l => ha j.castSucc l.castSucc) (fun j => hd j.castSucc)
+    rw [sumFin_defS]
+    have e : ∀ j : Fin m, sumFin (m + 1) (fun l => F j.castSucc l)
+        = sumFin m (fun l => F j.castSucc l.castSucc) + F j.castSucc (Fin.last m) := fun j =>
+      sumFin_defS m _
+    rw [sumFin_congr m e, sumFin_add, ih, sumFin_defS m (fun l => F (Fin.last m) l), hd]
+    have e2 : ∀ l : Fin m, F (Fin.last m) l.castSucc = -F l.castSucc (Fin.last m) := fun l =>
+      ha _ _
+    have hn : sumFin m (fun l => -F l.castSucc (Fin.last m))
+        = -sumFin m (fun l => F l.castSucc (Fin.last m)) :=
+      (neg_sumFin m (fun l => F l.castSucc (Fin.last m))).symm
+    rw [sumFin_congr m e2, hn]
+    mat_ring R
+
+/-! ## Equal rows 0 and 1 give determinant zero -/
+
+/-- Dropping two columns in either order gives the same minor. -/
+theorem minor_minor_unskip {n : Nat} (A : Mat (n + 2) R) {j l : Fin (n + 2)} (h : j ≠ l) :
+    minor (minor A j) (unskip j l) = minor (minor A l) (unskip l j) := by
+  funext i m
+  rw [minor_apply, minor_apply, minor_apply, minor_apply, skip_skip_unskip h]
+
+/-- The signs of the two expansions are antisymmetric:
+`(−1)^{j + j'} = −(−1)^{l + l'}` (`j' = unskip j l`, `l' = unskip l j`). -/
+theorem sign_unskip {n : Nat} {j l : Fin (n + 2)} (h : j ≠ l) :
+    npow (-1 : R) j.val * npow (-1 : R) (unskip j l).val
+      = -(npow (-1 : R) l.val * npow (-1 : R) (unskip l j).val) := by
+  have hv := Fin.val_ne_of_ne h
+  rw [← npow_neg_one_add, ← npow_neg_one_add]
+  by_cases hjl : j.val < l.val
+  · have e1 : (unskip j l).val = l.val - 1 := by
+      rcases unskip_val_spec j l with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+    have e2 : (unskip l j).val = j.val := by
+      rcases unskip_val_spec l j with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+    have e3 : l.val + j.val = j.val + (l.val - 1) + 1 := by omega
+    rw [e1, e2, e3, npow_neg_one_succ, neg_neg]
+  · have e1 : (unskip j l).val = l.val := by
+      rcases unskip_val_spec j l with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+    have e2 : (unskip l j).val = j.val - 1 := by
+      rcases unskip_val_spec l j with ⟨a1, a2⟩ | ⟨a1, a2⟩ <;> omega
+    have e3 : j.val + l.val = l.val + (j.val - 1) + 1 := by omega
+    rw [e1, e2, e3, npow_neg_one_succ]
+
+/-- The term `F j l` of the double expansion along rows 0 and 1. -/
+def pairTerm {n : Nat} (A : Mat (n + 2) R) (j l : Fin (n + 2)) : R :=
+  if j = l then 0 else npow (-1 : R) j.val * npow (-1 : R) (unskip j l).val * (A 0 j * A 0 l)
+    * det n (minor (minor A j) (unskip j l))
+
+theorem pairTerm_self {n : Nat} (A : Mat (n + 2) R) (j : Fin (n + 2)) : pairTerm A j j = 0 := by
+  unfold pairTerm
+  rw [if_pos rfl]
+
+theorem pairTerm_ne {n : Nat} (A : Mat (n + 2) R) {j l : Fin (n + 2)} (h : j ≠ l) :
+    pairTerm A j l = npow (-1 : R) j.val * npow (-1 : R) (unskip j l).val * (A 0 j * A 0 l)
+      * det n (minor (minor A j) (unskip j l)) := by
+  unfold pairTerm
+  rw [if_neg h]
+
+/-- **Equal rows 0 and 1 give determinant zero**: expanding along rows 0 and 1 gives a double
+sum `Σⱼ Σₗ F j l` with `F j l = ±A₀ⱼ A₀ₗ·det(drop rows 0, 1 and columns j, l)`; `F` is
+antisymmetric, so the terms cancel in pairs. -/
+theorem det_eq_zero_of_row01 (n : Nat) (A : Mat (n + 2) R) (h : A 0 = A (Fin.succ 0)) :
+    det (n + 2) A = 0 := by
+  have hA : ∀ c, A (Fin.succ 0) c = A 0 c := fun c => by rw [h]
+  have hexp : det (n + 2) A
+      = sumFin (n + 2) (fun j => sumFin (n + 2) (fun l => pairTerm A j l)) := by
+    rw [det_succ]
+    apply sumFin_congr
+    intro j
+    rw [sumFin_skip (n + 1) j (fun l => pairTerm A j l), pairTerm_self, zero_add, det_succ,
+      mul_sumFin, mul_sumFin]
+    apply sumFin_congr
+    intro k
+    rw [minor_apply, hA, pairTerm_ne A (Ne.symm (skip_ne j k)), unskip_skip]
+    ring
+  rw [hexp]
+  apply sumFin_sumFin_antisymm (n + 2) (pairTerm A)
+  · intro j l
+    by_cases hjl : j = l
+    · subst hjl
+      rw [pairTerm_self, neg_zero]
+    · rw [pairTerm_ne A hjl, pairTerm_ne A (Ne.symm hjl), minor_minor_unskip A hjl,
+        sign_unskip hjl]
+      ring
+  · intro j
+    exact pairTerm_self A j
+
+/-! ## Swapping two rows -/
+
+/-- Swap rows `p` and `q`. -/
+def swapRows {n : Nat} (A : Mat n R) (p q : Fin n) : Mat n R :=
+  fun i => if i = p then A q else if i = q then A p else A i
+
+theorem swapRows_apply {n : Nat} (A : Mat n R) (p q i : Fin n) :
+    swapRows A p q i = if i = p then A q else if i = q then A p else A i unfolding swapRows := rfl
+
+theorem updateRow_comm {n : Nat} (A : Mat n R) {p q : Fin n} (h : p ≠ q) (u v : Fin n → R) :
+    updateRow (updateRow A p u) q v = updateRow (updateRow A q v) p u := by
+  funext i
+  by_cases hp : i = p
+  · subst hp
+    rw [updateRow_ne _ h, updateRow_same, updateRow_same]
+  · by_cases hq : i = q
+    · subst hq
+      rw [updateRow_same, updateRow_ne _ hp, updateRow_same]
+    · rw [updateRow_ne _ hq, updateRow_ne _ hp, updateRow_ne _ hp, updateRow_ne _ hq]
+
+/-- Replacing a row by a sum adds the determinants (`det_update_row` with `c = 1`). -/
+theorem det_update_row_add (n : Nat) (A : Mat n R) (r : Fin n) (u v : Fin n → R) :
+    det n (updateRow A r (fun k => u k + v k)) = det n (updateRow A r u) + det n (updateRow A r v) := by
+  have h : det n (updateRow A r (fun k => 1 * u k + v k))
+      = 1 * det n (updateRow A r u) + det n (updateRow A r v) := det_update_row n A r 1 u v
+  have e : (fun k => (1 : R) * u k + v k) = (fun k => u k + v k) := by
+    funext k
+    rw [Leemath.Ring.one_mul]
+  rw [e, Leemath.Ring.one_mul] at h
+  exact h
+
+/-- **Alternating ⇒ swapping two rows changes the sign** (multilinearity only):
+`0 = D(u+v, u+v) = D(u,v) + D(v,u)`. -/
+theorem det_swapRows_of_alt (m : Nat)
+    (halt : ∀ (B : Mat m R) (p q : Fin m), p ≠ q → B p = B q → det m B = 0)
+    (B : Mat m R) {p q : Fin m} (h : p ≠ q) : det m (swapRows B p q) = -det m B := by
+  -- `det m (updateRow (updateRow B p w) q x)`: row `p` replaced by `w`, row `q` by `x`
+  have hD : ∀ w, det m (updateRow (updateRow B p w) q w) = 0 := fun w =>
+    halt _ p q h (by rw [updateRow_ne _ h, updateRow_same, updateRow_same])
+  have hlin1 : ∀ w x y : Fin m → R, det m (updateRow (updateRow B p w) q (fun k => x k + y k))
+      = det m (updateRow (updateRow B p w) q x) + det m (updateRow (updateRow B p w) q y) :=
+    fun w x y => det_update_row_add m _ q x y
+  have hlin2 : ∀ w x y : Fin m → R, det m (updateRow (updateRow B p (fun k => w k + x k)) q y)
+      = det m (updateRow (updateRow B p w) q y) + det m (updateRow (updateRow B p x) q y) := by
+    intro w x y
+    rw [updateRow_comm B h, updateRow_comm B h, updateRow_comm B h, det_update_row_add]
+  have hB : det m (updateRow (updateRow B p (B p)) q (B q)) = det m B := by
+    rw [updateRow_self, updateRow_self]
+  have hS : det m (updateRow (updateRow B p (B q)) q (B p)) = det m (swapRows B p q) := by
+    have e : updateRow (updateRow B p (B q)) q (B p) = swapRows B p q := by
+      funext i
+      rw [swapRows_apply]
+      by_cases hq : i = q
+      · subst hq
+        rw [updateRow_same, if_neg (Ne.symm h), if_pos rfl]
+      · rw [updateRow_ne _ hq, if_neg hq]
+        by_cases hp : i = p
+        · subst hp
+          rw [updateRow_same, if_pos rfl]
+        · rw [updateRow_ne _ hp, if_neg hp]
+    rw [e]
+  have hs := hD (fun k => B p k + B q k)
+  rw [hlin1 (fun k => B p k + B q k) (B p) (B q), hlin2 (B p) (B q) (B p),
+    hlin2 (B p) (B q) (B q), hD (B p), hD (B q), hB, hS] at hs
+  have e : det m (swapRows B p q)
+      = (0 + det m (swapRows B p q) + (det m B + 0)) + -det m B := by
+    mat_ring R
+  rw [e, hs]
+  mat_ring R
+
+/-- Rows `i + 1` and `j + 1` equal ⇒ rows `i` and `j` of every minor are equal. -/
+theorem minor_rows_eq {n : Nat} (A : Mat (n + 1) R) {i j : Fin n} (h : A i.succ = A j.succ)
+    (k : Fin (n + 1)) : minor A k i = minor A k j := by
+  funext m
+  rw [minor_apply, minor_apply, h]
+
+/-- Swapping rows `p + 1` and `q + 1` swaps rows `p` and `q` of every minor. -/
+theorem minor_swapRows {n : Nat} (A : Mat (n + 1) R) (p q : Fin n) (k : Fin (n + 1)) :
+    minor (swapRows A p.succ q.succ) k = swapRows (minor A k) p q := by
+  funext i m
+  rw [minor_apply, swapRows_apply, swapRows_apply]
+  by_cases hp : i = p
+  · subst hp
+    rw [if_pos rfl, if_pos rfl, minor_apply]
+  · rw [if_neg (fun (e : i.succ = p.succ) => hp (Fin.succ_inj e)), if_neg hp]
+    by_cases hq : i = q
+    · subst hq
+      rw [if_pos rfl, if_pos rfl, minor_apply]
+    · rw [if_neg (fun (e : i.succ = q.succ) => hq (Fin.succ_inj e)), if_neg hq, minor_apply]
+
+/-- Swapping rows `p + 1` and `q + 1` (row 0 fixed) changes the sign, if the smaller
+determinant is alternating. -/
+theorem det_swapRows_succ (n : Nat)
+    (halt : ∀ (B : Mat (n + 1) R) (p q : Fin (n + 1)), p ≠ q → B p = B q → det (n + 1) B = 0)
+    (A : Mat (n + 2) R) {p q : Fin (n + 1)} (h : p ≠ q) :
+    det (n + 2) (swapRows A p.succ q.succ) = -det (n + 2) A := by
+  rw [det_succ, det_succ, neg_sumFin]
+  apply sumFin_congr
+  intro j
+  have h0 : swapRows A p.succ q.succ 0 = A 0 := by
+    rw [swapRows_apply, if_neg (Ne.symm (Fin.succ_ne_zero p)),
+      if_neg (Ne.symm (Fin.succ_ne_zero q))]
+  rw [h0, minor_swapRows, det_swapRows_of_alt (n + 1) halt _ h]
+  ring
+
+/-! ## Alternation -/
+
+/-- **Two equal rows give determinant zero** (any `n`, any commutative ring). Induction on
+`n`: if neither row is row 0, every minor has two equal rows; if one of them is row 0, first
+swap the other into row 1 (changing the sign), then use `det_eq_zero_of_row01`. -/
+theorem det_eq_zero_of_rows_eq : (n : Nat) → (A : Mat n R) → (p q : Fin n) → p ≠ q →
+    A p = A q → det n A = 0
+  | 0, _, p, _, _, _ => p.elim0
+  | 1, _, p, q, hpq, _ => absurd (Fin.ext (by have := p.isLt; have := q.isLt; omega)) hpq
+  | n + 2, A, p, q, hpq, h => by
+    have ih := det_eq_zero_of_rows_eq (n + 1)
+    -- one row is row 0, the other is `r + 1`
+    have key : ∀ r : Fin (n + 1), A 0 = A r.succ → det (n + 2) A = 0 := by
+      intro r hr
+      by_cases hr0 : r = 0
+      · subst hr0
+        exact det_eq_zero_of_row01 n A hr
+      · have hs := det_swapRows_succ n ih A (p := 0) (q := r) (Ne.symm hr0)
+        have hz : det (n + 2) (swapRows A (Fin.succ 0) r.succ) = 0 := by
+          apply det_eq_zero_of_row01 n
+          rw [swapRows_apply, swapRows_apply, if_neg (Ne.symm (Fin.succ_ne_zero 0)),
+            if_neg (Ne.symm (Fin.succ_ne_zero r)), if_pos rfl]
+          exact hr
+        rw [hz] at hs
+        have e : det (n + 2) A = -(-det (n + 2) A) := (neg_neg _).symm
+        rw [e, ← hs, neg_zero]
+    cases Fin.cases' p with
+    | inl hp =>
+      subst hp
+      cases Fin.cases' q with
+      | inl hq =>
+        subst hq
+        exact absurd rfl hpq
+      | inr hq =>
+        obtain ⟨r, hr⟩ := hq
+        subst hr
+        exact key r h
+    | inr hp =>
+      obtain ⟨p', hp'⟩ := hp
+      subst hp'
+      cases Fin.cases' q with
+      | inl hq =>
+        subst hq
+        exact key p' h.symm
+      | inr hq =>
+        obtain ⟨q', hq'⟩ := hq
+        subst hq'
+        -- neither row is row 0: every minor has two equal rows
+        have hne : p' ≠ q' := fun e => hpq (by rw [e])
+        rw [det_succ]
+        have hz : ∀ j : Fin (n + 2),
+            npow (-1 : R) j.val * (A 0 j * det (n + 1) (minor A j)) = 0 := by
+          intro j
+          rw [ih _ p' q' hne (minor_rows_eq A h j), mul_zero, mul_zero]
+        rw [sumFin_congr (n + 2) hz, sumFin_zero]
+
+/-- **Swapping two rows changes the sign of the determinant**. -/
+theorem det_swapRows (n : Nat) (A : Mat n R) {p q : Fin n} (h : p ≠ q) :
+    det n (swapRows A p q) = -det n A :=
+  det_swapRows_of_alt n (det_eq_zero_of_rows_eq n) A h
+
+/-- **Adding `c` times a row to another row leaves the determinant unchanged** (a row
+operation). -/
+theorem det_add_mul_row (n : Nat) (A : Mat n R) {p q : Fin n} (h : p ≠ q) (c : R) :
+    det n (updateRow A p (fun k => c * A q k + A p k)) = det n A := by
+  rw [det_update_row]
+  have h0 : det n (updateRow A p (A q)) = 0 :=
+    det_eq_zero_of_rows_eq n _ p q h (by rw [updateRow_same, updateRow_ne _ (Ne.symm h)])
+  rw [h0, updateRow_self, mul_zero, zero_add]
+
+end Matrix
+
+end Leemath

@@ -1,0 +1,87 @@
+import Leemath.CramerVandermonde
+import Leemath.GaussElim
+import Leemath.FieldExt
+import Leemath.SymGroup
+
+open Leemath.Matrix
+
+-- 2×2: Cayley–Hamilton, det multiplicative, Cramer
+example {R : Type} [Leemath.CommRing R] (A B : Mat 2 R) : det2 (A * B) = det2 A * det2 B :=
+  det2_mul A B
+
+-- n×n: det of a product, det of the transpose, the adjugate
+example {R : Type} [Leemath.CommRing R] (n : Nat) (A B : Mat n R) :
+    det n (A * B) = det n A * det n B := det_mul n A B
+
+example {R : Type} [Leemath.CommRing R] (n : Nat) (A : Mat n R) :
+    det n (transpose A) = det n A := det_transpose n A
+
+example {R : Type} [Leemath.CommRing R] {n : Nat} (A : Mat (n + 1) R) :
+    A * adj A = smul (det (n + 1) A) one := mul_adj A
+
+example {F : Type} [Leemath.Field F] {n : Nat} (A : Mat (n + 1) F) :
+    (∃ B, A * B = one) ↔ det (n + 1) A ≠ 0 := exists_right_inv_iff A
+
+-- Swapping rows flips the sign; Vandermonde
+example {R : Type} [Leemath.CommRing R] (n : Nat) (A : Mat n R) {p q : Leemath.Fin n}
+    (h : p ≠ q) : det n (swapRows A p q) = -det n A := det_swapRows n A h
+
+example {R : Type} [Leemath.CommRing R] (n : Nat) (x : Leemath.Fin n → R) :
+    det n (vandermonde x) = vandProd n x := det_vandermonde n x
+
+-- Cramer's rule
+example {F : Type} [Leemath.Field F] {n : Nat} (A : Mat (n + 1) F) (b : Leemath.Fin (n + 1) → F)
+    (h : det (n + 1) A ≠ 0) {x : Leemath.Fin (n + 1) → F} (hx : ∀ i, matVec A x i = b i)
+    (j : Leemath.Fin (n + 1)) :
+    x j = det (n + 1) (replaceCol A j b) * Leemath.Field.inv (det (n + 1) A) :=
+  cramer_formula A b h hx j
+
+-- Gaussian elimination: echelon forms exist; rank–nullity
+example {F : Type} [Leemath.Field F] (n : Nat) (sys : Leemath.GaussElim.Sys n F) :
+    ∃ r sys', Leemath.GaussElim.RowEquiv sys sys' ∧ Leemath.GaussElim.Echelon n r sys' ∧ r ≤ n :=
+  Leemath.GaussElim.echelon_exists n sys
+
+example {F : Type} [Leemath.Field F] {n : Nat} (sys : Leemath.GaussElim.Sys n F)
+    (hr : Leemath.GaussElim.rank sys = n) {x y : Leemath.Fin n → F}
+    (hx : Leemath.GaussElim.Sol sys x) (hy : Leemath.GaussElim.Sol sys y) : x = y :=
+  Leemath.GaussElim.sol_unique_of_rank_eq hr hx hy
+
+-- Field extensions: the tower law
+example {L : Type} [Leemath.Field L] {F K : Leemath.FieldExt.Subfield L}
+    (hFK : ∀ a, a ∈ F → a ∈ K) {n m : Nat} (hn : Leemath.FieldExt.HasDegree F K.carrier n)
+    (hm : Leemath.FieldExt.HasDegree K Leemath.Set.univ m) :
+    Leemath.FieldExt.HasDegree F Leemath.Set.univ (n * m) :=
+  Leemath.FieldExt.tower_law hFK hn hm
+
+-- Symmetric group: sign is multiplicative, transpositions are odd, Aₙ is normal
+example {n : Nat} (σ τ : Leemath.SymGroup.Perm n) :
+    Leemath.SymGroup.sign (σ * τ) = Leemath.SymGroup.sign σ * Leemath.SymGroup.sign τ :=
+  Leemath.SymGroup.sign_mul σ τ
+
+example {n : Nat} : Leemath.GroupHom.IsNormal (Leemath.SymGroup.altGroup n) :=
+  Leemath.SymGroup.altGroup_normal
+
+example {n : Nat} (σ : Leemath.SymGroup.Perm n) :
+    ∃ l : List (Leemath.SymGroup.Perm n),
+      (∀ τ ∈ l, Leemath.SymGroup.IsTransposition τ) ∧ Leemath.SymGroup.prodList l = σ :=
+  Leemath.SymGroup.exists_prod_transpositions σ
+
+-- Computations over Int
+-- det of diag(2, 2, 2)
+#eval det 3 (fun i j => if i = j then (2 : Int) else 0)
+-- expect: 8
+
+-- det [[1, 2], [3, 4]] = -2
+#eval det 2 (fun i j => (2 * (i.val : Int) + j.val + 1))
+-- expect: -2
+
+-- Vandermonde on 1, 2, 3: (2-1)(3-1)(3-2) = 2
+#eval det 3 (vandermonde (fun i => (i.val : Int) + 1))
+-- expect: 2
+
+-- the sign of a transposition and of a 3-cycle
+#eval Leemath.SymGroup.sign (Leemath.SymGroup.swap (0 : Leemath.Fin 3) 1)
+-- expect: -1
+
+#eval Leemath.SymGroup.sign (Leemath.SymGroup.cycleOf [(0 : Leemath.Fin 3), 1, 2])
+-- expect: 1

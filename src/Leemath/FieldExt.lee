@@ -1,0 +1,754 @@
+/-! # Leemath.FieldExt
+
+**Degrees of field extensions and the tower law.** No new axioms (only `em` and
+`Classical.choice`); depends on `GaussElim` (rank–nullity) and `Matrix` (`sumFin`).
+
+Design: no separate vector-space abstraction. Fix a field `L`; a **subfield** `F` is a subset of
+`L` (`Subfield L`: contains `0`, `1`, closed under `+`, `-`, `*` and inverses of nonzero
+elements); the extension `L/F` is `L` seen as a vector space over `F`, scalars taken from the
+subset `F`. A basis is a finite family `e : Fin n → L`, a linear combination is
+`combo e c = Σᵢ cᵢeᵢ` (`Matrix.sumFin`), and the coefficients are required to lie in the
+subfield.
+
+- **Linear independence** `LinIndep F e`, **spanning** `Spans F e S` (`S ⊆ L`, e.g. the carrier
+  of an intermediate field or everything), **basis** `Basis F S n`, **degree**
+  `HasDegree F S n` (an `n`-element basis exists).
+- **Invariance of dimension** (`indep_le_of_spans`): an independent family has no more
+  elements than a spanning family. Counting argument: expand the independent family in the
+  spanning one; if the independent family were larger, the homogeneous system (equations = the
+  size of the spanning family, unknowns = the size of the independent family, coefficients in
+  the element type `F.Elem` of the subfield) has a nonzero solution by
+  `GaussElim.rank_nullity`, a nontrivial relation of the independent family. Consequences:
+  **the size of a basis is unique** (`basis_card_unique`, `degree_unique`), so `degree` is well
+  defined (`degree_spec`).
+- **Tower law** (`tower_law`): `F ⊆ K` subfields, `[K : F] = n`, `[L : K] = m` ⇒
+  **`[L : F] = n * m`**. The product family `{eᵢfⱼ}` spans (`spans_product`) and is independent
+  (`indep_product`); the indices are rearranged to `Fin (n * m)` by `k ↦ (k / m, k % m)`
+  (`basis_product`). Degree form: `degree_tower`.
+
+Honest scope: only **finite** extensions (a basis exists means finite degree); no algebraic
+elements, minimal polynomials or Galois theory.
+
+Differences from lean-minilib: `Elem F` is an `abbrev` for the subtype, and its field
+operations are named definitions (`Elem.add` …) with `_val` lemmas; `combo`, `LinIndep`,
+`Spans` and `HasDegree` are `abbrev`s (Lee's `def`s are opaque); the list of all rows uses a
+local `finList` (Lee has no `List.finRange`); the quotient/remainder indices
+`⟨k / m, _⟩`, `⟨k % m, _⟩` are the named definitions `divIdx`, `modIdx` (same values); the
+`Nat` division facts Lee lacks (`div_lt_iff_lt_mul`, `add_mul_div_left`, …) are proved here.
+-/
+import Leemath.GaussElim
+import Leemath.Set
+
+namespace Leemath
+
+namespace FieldExt
+
+open Leemath.Ring Leemath.CommRing Leemath.Matrix
+
+variable {L : Type} [Field L]
+
+/-! ## Subfields -/
+
+/-- **A subfield** of the field `L`: a subset containing `0`, `1`, closed under addition,
+negation, multiplication and inverses of nonzero elements. -/
+structure Subfield (L : Type) [Field L] where
+  carrier : Set L
+  zero_mem : (0 : L) ∈ carrier
+  one_mem : (1 : L) ∈ carrier
+  add_mem : ∀ {a b : L}, a ∈ carrier → b ∈ carrier → a + b ∈ carrier
+  neg_mem : ∀ {a : L}, a ∈ carrier → -a ∈ carrier
+  mul_mem : ∀ {a b : L}, a ∈ carrier → b ∈ carrier → a * b ∈ carrier
+  inv_mem : ∀ {a : L}, a ∈ carrier → a ≠ 0 → Field.inv a ∈ carrier
+
+instance instMemSubfield {L : Type} [Field L] : Membership L (Subfield L) :=
+  ⟨fun F a => a ∈ F.carrier⟩
+
+namespace Subfield
+
+theorem mem_iff {F : Subfield L} {a : L} : a ∈ F ↔ a ∈ F.carrier := Iff.rfl
+
+/-- A subfield is closed under subtraction. -/
+theorem sub_mem {F : Subfield L} {a b : L} (ha : a ∈ F) (hb : b ∈ F) : a - b ∈ F := by
+  rw [sub_eq_add_neg]
+  exact F.add_mem ha (F.neg_mem hb)
+
+/-- **All of `L` is a subfield of itself** (the top of a tower). -/
+def top : Subfield L where
+  carrier := Set.univ
+  zero_mem := Set.mem_univ _
+  one_mem := Set.mem_univ _
+  add_mem _ _ := Set.mem_univ _
+  neg_mem _ := Set.mem_univ _
+  mul_mem _ _ := Set.mem_univ _
+  inv_mem _ _ := Set.mem_univ _
+
+theorem top_carrier : (top : Subfield L).carrier = Set.univ unfolding top := rfl
+
+/-- The element type `{x // x ∈ F}` of a subfield. -/
+abbrev Elem (F : Subfield L) : Type := Subtype (fun x : L => x ∈ F)
+
+theorem elem_ext {F : Subfield L} {a b : Elem F} (h : a.val = b.val) : a = b := by
+  cases a with
+  | mk x hx =>
+    cases b with
+    | mk y hy =>
+      have h' : x = y := h
+      subst h'
+      rfl
+
+namespace Elem
+
+variable {F : Subfield L}
+
+def zero (F : Subfield L) : Elem F := ⟨0, F.zero_mem⟩
+def one (F : Subfield L) : Elem F := ⟨1, F.one_mem⟩
+def add (a b : Elem F) : Elem F := ⟨a.val + b.val, F.add_mem a.property b.property⟩
+def neg (a : Elem F) : Elem F := ⟨-a.val, F.neg_mem a.property⟩
+def mul (a b : Elem F) : Elem F := ⟨a.val * b.val, F.mul_mem a.property b.property⟩
+
+theorem inv_mem' (a : Elem F) :
+    @dite L (a.val = 0) (Classical.propDecidable _) (fun _ => 0) (fun _ => Field.inv a.val) ∈ F := by
+  cases em (a.val = 0) with
+  | inl h =>
+    rw [dif_pos h]
+    exact F.zero_mem
+  | inr h =>
+    rw [dif_neg h]
+    exact F.inv_mem a.property h
+
+/-- The inverse (`0` at `0`). -/
+noncomputable def inv (a : Elem F) : Elem F :=
+  ⟨@dite L (a.val = 0) (Classical.propDecidable _) (fun _ => 0) (fun _ => Field.inv a.val),
+    inv_mem' a⟩
+
+theorem zero_val (F : Subfield L) : (zero F).val = 0 unfolding zero := rfl
+theorem one_val (F : Subfield L) : (one F).val = 1 unfolding one := rfl
+theorem add_val (a b : Elem F) : (add a b).val = a.val + b.val unfolding add := rfl
+theorem neg_val (a : Elem F) : (neg a).val = -a.val unfolding neg := rfl
+theorem mul_val (a b : Elem F) : (mul a b).val = a.val * b.val unfolding mul := rfl
+theorem inv_val (a : Elem F) :
+    (inv a).val = @dite L (a.val = 0) (Classical.propDecidable _) (fun _ => 0)
+      (fun _ => Field.inv a.val) unfolding inv := rfl
+
+theorem add_assoc' (a b c : Elem F) : add (add a b) c = add a (add b c) :=
+  elem_ext (by rw [add_val, add_val, add_val, add_val, Ring.add_assoc])
+theorem add_comm' (a b : Elem F) : add a b = add b a :=
+  elem_ext (by rw [add_val, add_val, Ring.add_comm])
+theorem add_zero' (a : Elem F) : add a (zero F) = a :=
+  elem_ext (by rw [add_val, zero_val, Ring.add_zero])
+theorem add_left_neg' (a : Elem F) : add (neg a) a = zero F :=
+  elem_ext (by rw [add_val, neg_val, zero_val, Ring.add_left_neg])
+theorem mul_assoc' (a b c : Elem F) : mul (mul a b) c = mul a (mul b c) :=
+  elem_ext (by rw [mul_val, mul_val, mul_val, mul_val, Ring.mul_assoc])
+theorem one_mul' (a : Elem F) : mul (one F) a = a :=
+  elem_ext (by rw [mul_val, one_val, Ring.one_mul])
+theorem mul_one' (a : Elem F) : mul a (one F) = a :=
+  elem_ext (by rw [mul_val, one_val, Ring.mul_one])
+theorem left_distrib' (a b c : Elem F) : mul a (add b c) = add (mul a b) (mul a c) :=
+  elem_ext (by rw [mul_val, add_val, add_val, mul_val, mul_val, Ring.left_distrib])
+theorem right_distrib' (a b c : Elem F) : mul (add a b) c = add (mul a c) (mul b c) :=
+  elem_ext (by rw [mul_val, add_val, add_val, mul_val, mul_val, Ring.right_distrib])
+theorem zero_ne_one' (F : Subfield L) : zero F ≠ one F := fun h => by
+  have h' := congrArg Subtype.val h
+  rw [zero_val, one_val] at h'
+  exact Ring.zero_ne_one h'
+theorem mul_comm' (a b : Elem F) : mul a b = mul b a :=
+  elem_ext (by rw [mul_val, mul_val, CommRing.mul_comm])
+theorem mul_inv_cancel' (a : Elem F) (ha : a ≠ zero F) : mul a (inv a) = one F := by
+  have ha1 : a.val ≠ 0 := fun h => ha (elem_ext (by rw [zero_val]; exact h))
+  apply elem_ext
+  rw [mul_val, inv_val, one_val, dif_neg ha1]
+  exact Field.mul_inv_cancel a.val ha1
+
+end Elem
+
+/-- **The element type of a subfield is a field** (operations inherited from `L`). This lets
+the systems of `GaussElim` be used with subfield coefficients. -/
+noncomputable instance elemField (F : Subfield L) : Field (Elem F) where
+  zero := Elem.zero F
+  one := Elem.one F
+  add := Elem.add
+  neg := Elem.neg
+  mul := Elem.mul
+  add_assoc := fun a b c => Elem.add_assoc' a b c
+  add_comm := fun a b => Elem.add_comm' a b
+  add_zero := fun a => Elem.add_zero' a
+  add_left_neg := fun a => Elem.add_left_neg' a
+  mul_assoc := fun a b c => Elem.mul_assoc' a b c
+  one_mul := fun a => Elem.one_mul' a
+  mul_one := fun a => Elem.mul_one' a
+  left_distrib := fun a b c => Elem.left_distrib' a b c
+  right_distrib := fun a b c => Elem.right_distrib' a b c
+  zero_ne_one := Elem.zero_ne_one' F
+  mul_comm := fun a b => Elem.mul_comm' a b
+  inv := Elem.inv
+  mul_inv_cancel := fun a ha => Elem.mul_inv_cancel' a ha
+
+theorem val_zero (F : Subfield L) : (0 : Elem F).val = 0 := Elem.zero_val F
+theorem val_one (F : Subfield L) : (1 : Elem F).val = 1 := Elem.one_val F
+theorem val_add {F : Subfield L} (a b : Elem F) : (a + b).val = a.val + b.val := Elem.add_val a b
+theorem val_mul {F : Subfield L} (a b : Elem F) : (a * b).val = a.val * b.val := Elem.mul_val a b
+
+end Subfield
+
+open Subfield
+
+/-! ## Linear combinations, independence, spanning, bases -/
+
+/-- The linear combination `Σᵢ cᵢeᵢ`. -/
+abbrev combo {n : Nat} (e : Fin n → L) (c : Fin n → L) : L :=
+  sumFin n (fun i => c i * e i)
+
+theorem combo_def {n : Nat} (e : Fin n → L) (c : Fin n → L) :
+    combo e c = sumFin n (fun i => c i * e i) := rfl
+
+/-- **Linear independence**: a combination with subfield coefficients is zero ⇒ all
+coefficients are zero. -/
+abbrev LinIndep (F : Subfield L) {n : Nat} (e : Fin n → L) : Prop :=
+  ∀ c : Fin n → L, (∀ i, c i ∈ F) → combo e c = 0 → ∀ i, c i = 0
+
+/-- **Spanning**: every element of `S` is a combination with subfield coefficients. -/
+abbrev Spans (F : Subfield L) {n : Nat} (e : Fin n → L) (S : Set L) : Prop :=
+  ∀ x ∈ S, ∃ c : Fin n → L, (∀ i, c i ∈ F) ∧ combo e c = x
+
+/-- **A basis of `S` over `F`**: `n` elements of `S`, independent, spanning `S`. -/
+structure Basis {L : Type} [Field L] (F : Subfield L) (S : Set L) (n : Nat) where
+  vec : Fin n → L
+  mem : ∀ i, vec i ∈ S
+  indep : LinIndep F vec
+  spans : Spans F vec S
+
+/-- **`[S : F] = n`**: an `n`-element basis exists (the degree of a finite extension). -/
+abbrev HasDegree (F : Subfield L) (S : Set L) (n : Nat) : Prop :=
+  Nonempty (Basis F S n)
+
+/-- A family spanning everything is nonempty (`1 ≠ 0` must be spanned). -/
+theorem spans_univ_pos {F : Subfield L} {n : Nat} {e : Fin n → L}
+    (h : Spans F e Set.univ) : 0 < n := by
+  cases em (n = 0) with
+  | inr hn => omega
+  | inl hn =>
+    subst hn
+    obtain ⟨c, _, hc⟩ := h 1 (Set.mem_univ _)
+    rw [combo_def, sumFin_def0] at hc
+    exact absurd hc Ring.zero_ne_one
+
+/-- A one-element combination is that term. -/
+theorem combo_one (e c : Fin 1 → L) : combo e c = c 0 * e 0 := by
+  rw [combo_def, sumFin_one]
+
+theorem fin_one_eq_zero (i : Fin 1) : i = 0 :=
+  Fin.ext (by have := i.isLt; rw [Fin.val_zero]; omega)
+
+/-- **The basis of a subfield over itself is `{1}`**, degree 1 (with `F = Subfield.top`:
+`[L : L] = 1`). -/
+def basis_one (F : Subfield L) : Basis F F.carrier 1 where
+  vec := fun _ => 1
+  mem _ := F.one_mem
+  indep c _ hc i := by
+    rw [combo_one, Ring.mul_one] at hc
+    rw [fin_one_eq_zero i]
+    exact hc
+  spans x hx := ⟨fun _ => x, fun _ => hx, by
+    rw [combo_one]
+    exact Ring.mul_one x⟩
+
+/-! ## Invariance of dimension (counting argument) -/
+
+/-- A finite sum in the element type of a subfield is, after `val`, a finite sum in `L`. -/
+theorem sumFin_val {F : Subfield L} :
+    (n : Nat) → (g : Fin n → Elem F) → (sumFin n g).val = sumFin n (fun i => (g i).val)
+  | 0, g => by rw [sumFin_def0, sumFin_def0, val_zero]
+  | n + 1, g => by
+    rw [sumFin_defS, sumFin_defS, val_add, sumFin_val n (fun i => g i.castSucc)]
+
+theorem length_map' {α β : Type} (f : α → β) : (l : List α) → (l.map f).length = l.length
+  | [] => by rw [List.map_nil, List.length_nil, List.length_nil]
+  | a :: l => by rw [List.map_cons, List.length_cons, List.length_cons, length_map' f l]
+
+theorem length_append' {α : Type} : (l₁ l₂ : List α) → (l₁ ++ l₂).length = l₁.length + l₂.length
+  | [], l₂ => by rw [List.nil_append, List.length_nil]; omega
+  | a :: l₁, l₂ => by
+    rw [List.cons_append, List.length_cons, List.length_cons, length_append' l₁ l₂]
+    omega
+
+/-- The number of pivots of an echelon form is at most the number of rows. -/
+theorem echelon_le_length {F : Type} [Field F] {n r : Nat}
+    {sys : GaussElim.Sys n F} (h : GaussElim.Echelon n r sys) :
+    r ≤ sys.length := by
+  induction h with
+  | zero sys => exact Nat.zero_le _
+  | skip _ _ ih =>
+    rw [GaussElim.tailSys_def, length_map'] at ih
+    exact ih
+  | pivot _ _ _ ih =>
+    rw [GaussElim.tailSys_def, length_map'] at ih
+    rw [List.length_cons]
+    omega
+
+/-- Row operations keep the number of rows. -/
+theorem rowOp_length {F : Type} [Field F] {n : Nat}
+    {sys sys' : GaussElim.Sys n F} (h : GaussElim.RowOp sys sys') :
+    sys.length = sys'.length := by
+  cases h with
+  | perm hp => exact List.Perm.length_eq hp
+  | scale pre post r c _ =>
+    rw [length_append', length_append', List.length_cons, List.length_cons]
+  | addMul pre p rest coeff =>
+    rw [length_append', length_append', List.length_cons, List.length_cons, length_map']
+
+/-- Sequences of row operations keep the number of rows. -/
+theorem rowEquiv_length {F : Type} [Field F] {n : Nat}
+    {sys sys' : GaussElim.Sys n F} (h : GaussElim.RowEquiv sys sys') :
+    sys.length = sys'.length := by
+  induction h with
+  | refl => rfl
+  | step hop _ ih => exact (rowOp_length hop).trans ih
+
+/-- **The rank is at most the number of equations** (`GaussElim.rank_le` only bounds it by the
+number of unknowns). -/
+theorem rank_le_length {F : Type} [Field F] {n : Nat}
+    (sys : GaussElim.Sys n F) : GaussElim.rank sys ≤ sys.length := by
+  obtain ⟨sys', hequiv, hechelon, _⟩ := GaussElim.rank_spec sys
+  have h1 := echelon_le_length hechelon
+  have h2 := rowEquiv_length hequiv
+  omega
+
+/-- The list `[⟨k-1, _⟩, …, ⟨0, _⟩]` in `Fin m` (`k ≤ m`). -/
+def finUpTo (m : Nat) : (k : Nat) → k ≤ m → List (Fin m)
+  | 0, _ => []
+  | k + 1, h => ⟨k, by omega⟩ :: finUpTo m k (by omega)
+
+theorem finUpTo_zero (m : Nat) (h : 0 ≤ m) : finUpTo m 0 h = [] unfolding finUpTo := rfl
+theorem finUpTo_succ (m k : Nat) (h : k + 1 ≤ m) :
+    finUpTo m (k + 1) h = ⟨k, by omega⟩ :: finUpTo m k (by omega) unfolding finUpTo := rfl
+
+theorem length_finUpTo (m : Nat) : (k : Nat) → (h : k ≤ m) → (finUpTo m k h).length = k
+  | 0, h => by rw [finUpTo_zero, List.length_nil]
+  | k + 1, h => by rw [finUpTo_succ, List.length_cons, length_finUpTo m k]
+
+theorem mem_finUpTo (m : Nat) (j : Fin m) : (k : Nat) → (h : k ≤ m) → j.val < k →
+    j ∈ finUpTo m k h
+  | 0, _, hj => absurd hj (Nat.not_lt_zero _)
+  | k + 1, h, hj => by
+    rw [finUpTo_succ]
+    cases em (j.val = k) with
+    | inl e =>
+      have ej : j = ⟨k, by omega⟩ := Fin.ext e
+      rw [ej]
+      exact List.mem_cons_self _ _
+    | inr e => exact List.mem_cons_of_mem _ (mem_finUpTo m j k (by omega) (by omega))
+
+/-- All of `Fin m` (Lean core's `List.finRange`, in another order). -/
+def finList (m : Nat) : List (Fin m) := finUpTo m m (Nat.le_refl m)
+
+theorem finList_def (m : Nat) : finList m = finUpTo m m (Nat.le_refl m) unfolding finList := rfl
+
+theorem length_finList (m : Nat) : (finList m).length = m := by
+  rw [finList_def, length_finUpTo]
+
+theorem mem_finList {m : Nat} (j : Fin m) : j ∈ finList m := by
+  rw [finList_def]
+  exact mem_finUpTo m j m _ j.isLt
+
+/-- The homogeneous system "`Σᵢ a i j xᵢ = 0` for every `j`", with coefficients in `F.Elem`. -/
+def coeffSys {F : Subfield L} {n m : Nat} (a : Fin n → Fin m → L) (haF : ∀ i j, a i j ∈ F) :
+    GaussElim.Sys n (Elem F) :=
+  (finList m).map (fun j => (fun i => (⟨a i j, haF i j⟩ : Elem F), (0 : Elem F)))
+
+theorem coeffSys_def {F : Subfield L} {n m : Nat} (a : Fin n → Fin m → L)
+    (haF : ∀ i j, a i j ∈ F) :
+    coeffSys a haF = (finList m).map (fun j => (fun i => (⟨a i j, haF i j⟩ : Elem F),
+      (0 : Elem F))) unfolding coeffSys := rfl
+
+/-- **The core of invariance of dimension (Steinitz, counting form)**: an independent family
+has no more elements than a spanning family. If the independent family were larger, expanding
+it in the spanning family gives a coefficient matrix, a homogeneous system with fewer equations
+than unknowns (coefficients in the subfield); by rank–nullity it has a nonzero solution, a
+nontrivial linear relation of the independent family: contradiction. -/
+theorem indep_le_of_spans {F : Subfield L} {S : Set L} {n m : Nat}
+    {e : Fin n → L} {f : Fin m → L}
+    (heS : ∀ i, e i ∈ S) (hindep : LinIndep F e) (hspans : Spans F f S) :
+    n ≤ m := by
+  cases em (n ≤ m) with
+  | inl h => exact h
+  | inr hnm =>
+    exfalso
+    -- expand every `e i` in `f`: `e i = Σⱼ a i j * f j`, `a i j ∈ F`
+    have hex : ∀ i, ∃ c : Fin m → L, (∀ j, c j ∈ F) ∧ combo f c = e i :=
+      fun i => hspans (e i) (heS i)
+    have hA : ∃ a : Fin n → Fin m → L, (∀ i j, a i j ∈ F) ∧ ∀ i, combo f (a i) = e i :=
+      ⟨fun i => Classical.choose (hex i), fun i => (Classical.choose_spec (hex i)).1,
+        fun i => (Classical.choose_spec (hex i)).2⟩
+    obtain ⟨a, haF, ha⟩ := hA
+    -- the homogeneous system: `m` equations, `n` unknowns, coefficients in `F.Elem`
+    have hsys_len : (coeffSys a haF).length = m := by
+      rw [coeffSys_def, length_map', length_finList]
+    obtain ⟨k, φ, hk, hinj, hadd, _, hhom⟩ := GaussElim.rank_nullity (coeffSys a haF)
+    have hrank := rank_le_length (coeffSys a haF)
+    have hk0 : 0 < k := by omega
+    -- a nonzero vector of free variables gives a nonzero homogeneous solution `φ t`
+    have htex : ∃ t : Fin k → Elem F, t ≠ GaussElim.vzero := by
+      refine ⟨fun _ => (1 : Elem F), ?_⟩
+      intro h
+      have h1 := congrFun h ⟨0, hk0⟩
+      try simp only [] at h1
+      rw [GaussElim.vzero_apply] at h1
+      exact Ring.zero_ne_one h1.symm
+    obtain ⟨t, ht⟩ := htex
+    have hx : φ t ≠ GaussElim.vzero := by
+      intro h
+      apply ht
+      apply hinj
+      rw [h, GaussElim.phi_zero hadd]
+    have hsol : GaussElim.HomSol (coeffSys a haF) (φ t) := (hhom (φ t)).mpr ⟨t, rfl⟩
+    -- the coefficients `(φ t i).val ∈ F` are not all zero
+    have hi₀ : ∃ i, (φ t i).val ≠ 0 := by
+      cases em (∃ i, (φ t i).val ≠ 0) with
+      | inl h => exact h
+      | inr h =>
+        exfalso
+        apply hx
+        funext i
+        apply elem_ext
+        rw [GaussElim.vzero_apply, val_zero]
+        cases em ((φ t i).val = 0) with
+        | inl h0 => exact h0
+        | inr h0 => exact absurd ⟨i, h0⟩ h
+    obtain ⟨i₀, hi₀⟩ := hi₀
+    -- but `Σᵢ cᵢeᵢ = Σⱼ (Σᵢ a i j cᵢ) fⱼ = 0`, against independence
+    have hrow : ∀ j : Fin m, sumFin n (fun i => a i j * (φ t i).val) = 0 := by
+      intro j
+      have hmem : ((fun i => (⟨a i j, haF i j⟩ : Elem F)), (0 : Elem F)) ∈ coeffSys a haF := by
+        rw [coeffSys_def]
+        exact List.mem_map.mpr ⟨j, mem_finList j, rfl⟩
+      have hdot : GaussElim.dot (fun i => (⟨a i j, haF i j⟩ : Elem F)) (φ t) = 0 :=
+        hsol _ hmem
+      have hval := congrArg Subtype.val hdot
+      rw [GaussElim.dot_def, sumFin_val, val_zero] at hval
+      rw [← hval]
+      apply sumFin_congr
+      intro i
+      rw [val_mul]
+    have hcombo : combo e (fun i => (φ t i).val) = 0 := by
+      have h1 : combo e (fun i => (φ t i).val)
+          = sumFin n (fun i => sumFin m (fun j => (φ t i).val * (a i j * f j))) := by
+        rw [combo_def]
+        apply sumFin_congr
+        intro i
+        rw [← ha i, combo_def, mul_sumFin]
+      have h3 : ∀ j, sumFin n (fun i => (φ t i).val * (a i j * f j)) = 0 := by
+        intro j
+        have e1 : sumFin n (fun i => (φ t i).val * (a i j * f j))
+            = sumFin n (fun i => a i j * (φ t i).val) * f j := by
+          rw [sumFin_mul]
+          apply sumFin_congr
+          intro i
+          ring
+        rw [e1, hrow j, zero_mul]
+      rw [h1, sumFin_comm n m, sumFin_congr m h3, sumFin_zero]
+    exact hi₀ (hindep _ (fun i => (φ t i).property) hcombo i₀)
+
+/-- **The size of a basis is unique**. -/
+theorem basis_card_unique {F : Subfield L} {S : Set L} {n m : Nat}
+    (b₁ : Basis F S n) (b₂ : Basis F S m) : n = m :=
+  Nat.le_antisymm
+    (indep_le_of_spans b₁.mem b₁.indep b₂.spans)
+    (indep_le_of_spans b₂.mem b₂.indep b₁.spans)
+
+/-- **The degree is unique**: `HasDegree F S n` and `HasDegree F S m` ⇒ `n = m`. -/
+theorem degree_unique {F : Subfield L} {S : Set L} {n m : Nat}
+    (hn : HasDegree F S n) (hm : HasDegree F S m) : n = m :=
+  basis_card_unique (Classical.choice hn) (Classical.choice hm)
+
+/-- **The degree** `[S : F]`: the size of a finite basis if there is one (well defined by
+uniqueness), else 0. -/
+noncomputable def degree (F : Subfield L) (S : Set L) : Nat :=
+  @dite Nat (∃ n, HasDegree F S n) (Classical.propDecidable _)
+    (fun h => Classical.choose h) (fun _ => 0)
+
+theorem degree_def (F : Subfield L) (S : Set L) :
+    degree F S = @dite Nat (∃ n, HasDegree F S n) (Classical.propDecidable _)
+      (fun h => Classical.choose h) (fun _ => 0) unfolding degree := rfl
+
+/-- With an `n`-element basis, `degree F S = n`. -/
+theorem degree_spec {F : Subfield L} {S : Set L} {n : Nat}
+    (hn : HasDegree F S n) : degree F S = n := by
+  have hex : ∃ n, HasDegree F S n := ⟨n, hn⟩
+  rw [degree_def, dif_pos hex]
+  exact degree_unique (Classical.choose_spec hex) hn
+
+/-! ## Tower law: the product basis -/
+
+/-- A sum of subfield elements is in the subfield. -/
+theorem sumFin_mem {F : Subfield L} :
+    (n : Nat) → (g : Fin n → L) → (∀ i, g i ∈ F) → sumFin n g ∈ F
+  | 0, g, _ => by
+    rw [sumFin_def0]
+    exact F.zero_mem
+  | n + 1, g, hg => by
+    rw [sumFin_defS]
+    exact F.add_mem (sumFin_mem n _ (fun i => hg i.castSucc)) (hg (Fin.last n))
+
+/-- **The product family spans**: `e` spans `K` (over `F`), `f` spans `L` (over `K`) ⇒
+`{eᵢfⱼ}` spans `L` (over `F`). The combination is a double sum. -/
+theorem spans_product {F K : Subfield L} {n m : Nat}
+    {e : Fin n → L} {f : Fin m → L}
+    (he : Spans F e K.carrier) (hf : Spans K f Set.univ) :
+    ∀ x : L, ∃ c : Fin n → Fin m → L, (∀ i j, c i j ∈ F) ∧
+      sumFin n (fun i => sumFin m (fun j => c i j * (e i * f j))) = x := by
+  intro x
+  obtain ⟨d, hdK, hd⟩ := hf x (Set.mem_univ _)
+  have hex : ∀ j, ∃ c : Fin n → L, (∀ i, c i ∈ F) ∧ combo e c = d j :=
+    fun j => he (d j) (hdK j)
+  have hC : ∃ c' : Fin m → Fin n → L, (∀ j i, c' j i ∈ F) ∧ ∀ j, combo e (c' j) = d j :=
+    ⟨fun j => Classical.choose (hex j), fun j => (Classical.choose_spec (hex j)).1,
+      fun j => (Classical.choose_spec (hex j)).2⟩
+  obtain ⟨c', hc'F, hc'⟩ := hC
+  refine ⟨fun i j => c' j i, fun i j => hc'F j i, ?_⟩
+  rw [← hd, sumFin_comm n m, combo_def]
+  apply sumFin_congr
+  intro j
+  try simp only []
+  rw [← hc' j, combo_def, sumFin_mul]
+  apply sumFin_congr
+  intro i
+  mat_ring L
+
+/-- **The product family is independent**: `e` independent over `F` (with `eᵢ ∈ K`), `f`
+independent over `K`, `F ⊆ K` ⇒ `{eᵢfⱼ}` independent over `F`. Group by `j`: the coefficient
+`Σᵢ cᵢⱼeᵢ ∈ K` of `fⱼ` is zero since `f` is independent, then every `cᵢⱼ = 0` since `e` is. -/
+theorem indep_product {F K : Subfield L} (hFK : ∀ a, a ∈ F → a ∈ K)
+    {n m : Nat} {e : Fin n → L} {f : Fin m → L}
+    (heK : ∀ i, e i ∈ K) (he : LinIndep F e) (hf : LinIndep K f) :
+    ∀ c : Fin n → Fin m → L, (∀ i j, c i j ∈ F) →
+      sumFin n (fun i => sumFin m (fun j => c i j * (e i * f j))) = 0 →
+      ∀ i j, c i j = 0 := by
+  intro c hcF hsum i j
+  have hgroup : combo f (fun j => sumFin n (fun i => c i j * e i)) = 0 := by
+    rw [← hsum, sumFin_comm n m, combo_def]
+    apply sumFin_congr
+    intro j
+    try simp only []
+    rw [sumFin_mul]
+    apply sumFin_congr
+    intro i
+    ring
+  have hcoeff : ∀ j, sumFin n (fun i => c i j * e i) ∈ K := by
+    intro j
+    apply sumFin_mem
+    intro i
+    exact K.mul_mem (hFK _ (hcF i j)) (heK i)
+  have hj : sumFin n (fun i => c i j * e i) = 0 := hf _ hcoeff hgroup j
+  exact he (fun i => c i j) (fun i => hcF i j) hj i
+
+/-! ## Reindexing: `Fin (n * m)` and double sums -/
+
+/-- Splitting a finite sum (with `Nat` indices, avoiding `Fin` casts). -/
+theorem sumFin_add_split (g : Nat → L) :
+    (a b : Nat) → sumFin (a + b) (fun k => g k.val)
+      = sumFin a (fun i => g i.val) + sumFin b (fun j => g (a + j.val))
+  | a, 0 => by
+    show sumFin a (fun k => g k.val) = sumFin a (fun i => g i.val) + sumFin 0 (fun j => g (a + j.val))
+    rw [sumFin_def0, add_zero]
+  | a, b + 1 => by
+    show sumFin ((a + b) + 1) (fun k => g k.val) = _
+    rw [sumFin_defS (a + b), sumFin_defS b]
+    have e1 : sumFin (a + b) (fun i => g i.castSucc.val) = sumFin (a + b) (fun i => g i.val) :=
+      sumFin_congr _ (fun i => by rw [Fin.val_castSucc])
+    have e2 : sumFin b (fun i => g (a + i.castSucc.val)) = sumFin b (fun j => g (a + j.val)) :=
+      sumFin_congr _ (fun i => by rw [Fin.val_castSucc])
+    try simp only []
+    rw [e1, e2, Fin.val_last, Fin.val_last, sumFin_add_split g a b]
+    ring
+
+/-- **A double sum is a sum over `Fin (n * m)`** (row major: index `i * m + j`). -/
+theorem sumFin_mul_split (g : Nat → L) :
+    (n m : Nat) → sumFin (n * m) (fun k => g k.val)
+      = sumFin n (fun i => sumFin m (fun j => g (i.val * m + j.val)))
+  | 0, m => by
+    rw [Nat.zero_mul, sumFin_def0, sumFin_def0]
+  | n + 1, m => by
+    rw [Nat.succ_mul n m, sumFin_add_split g (n * m) m, sumFin_mul_split g n m, sumFin_defS n]
+    have e1 : sumFin n (fun i => sumFin m (fun j => g (i.castSucc.val * m + j.val)))
+        = sumFin n (fun i => sumFin m (fun j => g (i.val * m + j.val))) :=
+      sumFin_congr _ (fun i => by rw [Fin.val_castSucc])
+    try simp only []
+    rw [e1, Fin.val_last]
+
+/-- Index bound: `i * m + j < n * m` (`i < n`, `j < m`). -/
+theorem mul_add_lt {n m : Nat} (i : Fin n) (j : Fin m) :
+    i.val * m + j.val < n * m := by
+  have h1 : (i.val + 1) * m ≤ n * m := Nat.mul_le_mul_right m i.isLt
+  have h2 := Nat.succ_mul i.val m
+  have h3 := j.isLt
+  omega
+
+/-- `x / m < n` when `x < n * m`. -/
+theorem div_lt_of_lt_mul {x n m : Nat} (h : x < n * m) : x / m < n := by
+  cases em (x / m < n) with
+  | inl h' => exact h'
+  | inr h' =>
+    have h1 : n * m ≤ (x / m) * m := Nat.mul_le_mul_right m (by omega)
+    have h2 := Nat.div_add_mod x m
+    have h3 := Nat.mul_comm m (x / m)
+    omega
+
+/-- **Division with remainder is unique**: `x = q * m + r`, `r < m` ⇒ `x / m = q`,
+`x % m = r`. -/
+theorem div_mod_unique {x m q r : Nat} (hr : r < m) (h : x = q * m + r) :
+    x / m = q ∧ x % m = r := by
+  have hm : 1 ≤ m := by omega
+  have h1 := Nat.div_add_mod x m
+  have h2 := Nat.mod_lt x m hm
+  have h3 := Nat.mul_comm m (x / m)
+  have hq : x / m = q := by
+    cases em (x / m < q) with
+    | inl hlt =>
+      have h4 : (x / m + 1) * m ≤ q * m := Nat.mul_le_mul_right m hlt
+      have h5 := Nat.succ_mul (x / m) m
+      omega
+    | inr hge =>
+      cases em (q < x / m) with
+      | inl hlt =>
+        have h4 : (q + 1) * m ≤ (x / m) * m := Nat.mul_le_mul_right m hlt
+        have h5 := Nat.succ_mul q m
+        omega
+      | inr hge' => omega
+  refine ⟨hq, ?_⟩
+  rw [hq] at h3
+  rw [hq] at h1
+  omega
+
+/-- `(i * m + j) / m = i` (`j < m`). -/
+theorem mul_add_div_eq {i j m : Nat} (hj : j < m) : (i * m + j) / m = i :=
+  (div_mod_unique hj rfl).1
+
+/-- `(i * m + j) % m = j` (`j < m`). -/
+theorem mul_add_mod_eq {i j m : Nat} (hj : j < m) : (i * m + j) % m = j :=
+  (div_mod_unique hj rfl).2
+
+/-- Index bound: `(k / m) * m + k % m < n * m` (it equals `k`). -/
+theorem div_mul_add_mod_lt {n m : Nat} (k : Fin (n * m)) :
+    (k.val / m) * m + k.val % m < n * m := by
+  have h1 := Nat.div_add_mod k.val m
+  have h2 := Nat.mul_comm m (k.val / m)
+  have h3 := k.isLt
+  omega
+
+/-- The quotient index `k / m : Fin n` of `k : Fin (n * m)`. -/
+def divIdx {n m : Nat} (k : Fin (n * m)) : Fin n := ⟨k.val / m, div_lt_of_lt_mul k.isLt⟩
+
+/-- The remainder index `k % m : Fin m` of `k : Fin (n * m)`. -/
+def modIdx {n m : Nat} (hm : 0 < m) (k : Fin (n * m)) : Fin m := ⟨k.val % m, Nat.mod_lt k.val m hm⟩
+
+theorem divIdx_val {n m : Nat} (k : Fin (n * m)) : (divIdx k).val = k.val / m
+    unfolding divIdx := rfl
+theorem modIdx_val {n m : Nat} (hm : 0 < m) (k : Fin (n * m)) : (modIdx hm k).val = k.val % m
+    unfolding modIdx := rfl
+
+/-- The product family indexed by `Fin (n * m)`: `k ↦ e_{k/m} * f_{k%m}`. -/
+def prodVec {n m : Nat} (hm : 0 < m) (e : Fin n → L) (f : Fin m → L) : Fin (n * m) → L :=
+  fun k => e (divIdx k) * f (modIdx hm k)
+
+theorem prodVec_apply {n m : Nat} (hm : 0 < m) (e : Fin n → L) (f : Fin m → L) (k : Fin (n * m)) :
+    prodVec hm e f k = e (divIdx k) * f (modIdx hm k) unfolding prodVec := rfl
+
+/-- A function on `Fin N` extended by `0` to `Nat`. -/
+def natExt {N : Nat} (G : Fin N → L) : Nat → L :=
+  fun t => if h : t < N then G ⟨t, h⟩ else 0
+
+theorem natExt_lt {N : Nat} (G : Fin N → L) {t : Nat} (h : t < N) : natExt G t = G ⟨t, h⟩ := by
+  unfold natExt
+  rw [dif_pos h]
+
+theorem natExt_val {N : Nat} (G : Fin N → L) (k : Fin N) : natExt G k.val = G k := by
+  rw [natExt_lt G k.isLt]
+  have ek : (⟨k.val, k.isLt⟩ : Fin N) = k := Fin.ext rfl
+  rw [ek]
+
+/-- **Reindexing**: a sum over `Fin (n * m)` of `H (k / m) (k % m)` is the double sum. -/
+theorem sumFin_prod_index {n m : Nat} (hm : 0 < m) (H : Fin n → Fin m → L) :
+    sumFin (n * m) (fun k => H (divIdx k) (modIdx hm k))
+      = sumFin n (fun i => sumFin m (fun j => H i j)) := by
+  have e1 : sumFin (n * m) (fun k => H (divIdx k) (modIdx hm k))
+      = sumFin (n * m) (fun k => natExt (fun (k' : Fin (n * m)) => H (divIdx k') (modIdx hm k')) k.val) :=
+    sumFin_congr _ (fun k => by rw [natExt_val])
+  rw [e1, sumFin_mul_split (natExt (fun (k' : Fin (n * m)) => H (divIdx k') (modIdx hm k'))) n m]
+  apply sumFin_congr
+  intro i
+  apply sumFin_congr
+  intro j
+  try simp only []
+  rw [natExt_lt _ (mul_add_lt i j)]
+  try simp only []
+  have hd : divIdx (⟨i.val * m + j.val, mul_add_lt i j⟩ : Fin (n * m)) = i :=
+    Fin.ext (by rw [divIdx_val]; exact mul_add_div_eq j.isLt)
+  have hmod : modIdx hm (⟨i.val * m + j.val, mul_add_lt i j⟩ : Fin (n * m)) = j :=
+    Fin.ext (by rw [modIdx_val]; exact mul_add_mod_eq j.isLt)
+  rw [hd, hmod]
+
+/-- A combination of the product family is a double sum (coefficients reindexed the same way
+`k ↦ (k / m, k % m)`). -/
+theorem combo_prodVec {n m : Nat} (hm : 0 < m) (e : Fin n → L) (f : Fin m → L)
+    (c : Fin n → Fin m → L) :
+    combo (prodVec hm e f) (fun k => c (divIdx k) (modIdx hm k))
+      = sumFin n (fun i => sumFin m (fun j => c i j * (e i * f j))) := by
+  rw [← sumFin_prod_index hm (fun i j => c i j * (e i * f j)), combo_def]
+  apply sumFin_congr
+  intro k
+  rw [prodVec_apply]
+
+/-- `k = (k / m) * m + k % m` as elements of `Fin (n * m)`. -/
+theorem fin_div_mod_eq {n m : Nat} (hm : 0 < m) (k : Fin (n * m)) :
+    (⟨(divIdx k).val * m + (modIdx hm k).val, mul_add_lt (divIdx k) (modIdx hm k)⟩ : Fin (n * m))
+      = k :=
+  Fin.ext (by
+    show (divIdx k).val * m + (modIdx hm k).val = k.val
+    rw [divIdx_val, modIdx_val]
+    have h1 := Nat.div_add_mod k.val m
+    have h2 := Nat.mul_comm m (k.val / m)
+    omega)
+
+/-- **The product basis**: `e` a basis of `K/F`, `f` a basis of `L/K` ⇒ `prodVec e f` is a
+basis of `L/F` (`n * m` elements). -/
+def basis_product {F K : Subfield L} (hFK : ∀ a, a ∈ F → a ∈ K)
+    {n m : Nat} (b₁ : Basis F K.carrier n) (b₂ : Basis K Set.univ m) :
+    Basis F Set.univ (n * m) where
+  vec := prodVec (spans_univ_pos b₂.spans) b₁.vec b₂.vec
+  mem _ := Set.mem_univ _
+  indep c hcF hc k := by
+    -- reindex the coefficients as `c' i j = c (i * m + j)` and use `indep_product`
+    have hcfun : (fun k => c ⟨(divIdx k).val * m + (modIdx (spans_univ_pos b₂.spans) k).val,
+        mul_add_lt (divIdx k) (modIdx (spans_univ_pos b₂.spans) k)⟩) = c :=
+      funext fun k => congrArg c (fin_div_mod_eq (spans_univ_pos b₂.spans) k)
+    have h := combo_prodVec (spans_univ_pos b₂.spans) b₁.vec b₂.vec
+      (fun i j => c ⟨i.val * m + j.val, mul_add_lt i j⟩)
+    have hsum := h.symm.trans
+      ((congrArg (combo (prodVec (spans_univ_pos b₂.spans) b₁.vec b₂.vec)) hcfun).trans hc)
+    have hzero := indep_product hFK b₁.mem b₁.indep b₂.indep
+      (fun i j => c ⟨i.val * m + j.val, mul_add_lt i j⟩)
+      (fun i j => hcF _) hsum (divIdx k) (modIdx (spans_univ_pos b₂.spans) k)
+    rw [← fin_div_mod_eq (spans_univ_pos b₂.spans) k]
+    exact hzero
+  spans x _ := by
+    obtain ⟨c, hcF, hc⟩ := spans_product b₁.spans b₂.spans x
+    exact ⟨fun k => c (divIdx k) (modIdx (spans_univ_pos b₂.spans) k), fun k => hcF _ _,
+      (combo_prodVec (spans_univ_pos b₂.spans) b₁.vec b₂.vec c).trans hc⟩
+
+/-- **Tower law**: `F ⊆ K`, `[K : F] = n`, `[L : K] = m` ⇒ `[L : F] = n * m`. -/
+theorem tower_law {F K : Subfield L} (hFK : ∀ a, a ∈ F → a ∈ K)
+    {n m : Nat} (hn : HasDegree F K.carrier n)
+    (hm : HasDegree K Set.univ m) : HasDegree F Set.univ (n * m) :=
+  ⟨basis_product hFK (Classical.choice hn) (Classical.choice hm)⟩
+
+/-- **Tower law (degree form)**: `[L : F] = [K : F] * [L : K]`. -/
+theorem degree_tower {F K : Subfield L} (hFK : ∀ a, a ∈ F → a ∈ K)
+    {n m : Nat} (hn : HasDegree F K.carrier n)
+    (hm : HasDegree K Set.univ m) :
+    degree F Set.univ = degree F K.carrier * degree K Set.univ := by
+  rw [degree_spec (tower_law hFK hn hm), degree_spec hn, degree_spec hm]
+
+end FieldExt
+
+end Leemath
