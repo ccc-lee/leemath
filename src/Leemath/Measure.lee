@@ -1,0 +1,212 @@
+/-! # Leemath.Measure
+
+**Finite measures**. Ported from lean-minilib's `Minilib/Measure.lean`. Uses completeness
+through series.
+
+- `Pairwise A`: a sequence of sets is pairwise disjoint.
+- `FiniteMeasure M`: `μ : Set α → ℝ`, nonnegative on measurable sets, `μ ∅ = 0`, and
+  **countably additive** (a pairwise disjoint sequence of measurable sets has
+  `Σ μ(Aₙ) = μ(⋃ Aₙ)`).
+- Consequences: **finite additivity** `μ(A ∪ B) = μA + μB` (disjoint), **monotonicity**,
+  `μ(B \ A) = μB − μA` (`A ⊆ B`), **subadditivity** `μ(A ∪ B) ≤ μA + μB`, `μ A ≤ μ(univ)`.
+
+Lee differences:
+- `∅` is `Set.empty` (Lee has no `∅` notation for a class).
+- `pairSeq` is opaque; it gets `pairSeq_zero`, `pairSeq_one`, `pairSeq_ge` and the membership
+  lemma `mem_pairSeq`, which replace the original's `simp only [ite_true, ite_false]` steps.
+- The original's `variable (m : FiniteMeasure M)` is an explicit argument of each theorem
+  (`m.add_disjoint …` works as before).
+- `grind` steps are `linarith`. No statement changes.
+-/
+import Leemath.SigmaAlgebra
+import Leemath.Series
+
+namespace Leemath
+
+namespace MeasureTheory
+
+open Leemath.Set Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field
+  Leemath.Real Leemath.Series Classical
+
+/-- A sequence of sets is pairwise disjoint. -/
+def Pairwise {α : Type} (A : Nat → Set α) : Prop :=
+  ∀ i j, i ≠ j → ∀ a, a ∈ A i → a ∈ A j → False
+
+/-- A **finite measure** (real-valued). -/
+structure FiniteMeasure {α : Type} (M : SigmaAlgebra α) where
+  μ : Set α → Real
+  nonneg : ∀ s, M.meas s → 0 ≤ μ s
+  empty : μ Set.empty = 0
+  countable_add : ∀ A : Nat → Set α, (∀ n, M.meas (A n)) → Pairwise A →
+    HasSum (fun n => μ (A n)) (μ (iUnion A))
+
+namespace FiniteMeasure
+
+/-- Two sets followed by empty sets: `s, t, ∅, ∅, …`. -/
+def pairSeq {α : Type} (s t : Set α) : Nat → Set α :=
+  fun n => if n = 0 then s else if n = 1 then t else Set.empty
+
+theorem pairSeq_eq {α : Type} (s t : Set α) (n : Nat) :
+    pairSeq s t n = if n = 0 then s else if n = 1 then t else Set.empty unfolding pairSeq := rfl
+
+theorem pairSeq_zero {α : Type} (s t : Set α) : pairSeq s t 0 = s := by
+  rw [pairSeq_eq]
+  exact if_pos rfl
+
+theorem pairSeq_one {α : Type} (s t : Set α) : pairSeq s t 1 = t := by
+  rw [pairSeq_eq, if_neg (by decide : ¬(1 : Nat) = 0)]
+  exact if_pos rfl
+
+theorem pairSeq_ge {α : Type} (s t : Set α) {n : Nat} (h : 2 ≤ n) : pairSeq s t n = Set.empty := by
+  rw [pairSeq_eq, if_neg (by omega : ¬n = 0)]
+  exact if_neg (by omega)
+
+theorem mem_pairSeq {α : Type} {s t : Set α} {n : Nat} {a : α} (h : a ∈ pairSeq s t n) :
+    (n = 0 ∧ a ∈ s) ∨ (n = 1 ∧ a ∈ t) := by
+  by_cases e0 : n = 0
+  · rw [e0, pairSeq_zero] at h
+    exact Or.inl ⟨e0, h⟩
+  · by_cases e1 : n = 1
+    · rw [e1, pairSeq_one] at h
+      exact Or.inr ⟨e1, h⟩
+    · rw [pairSeq_ge s t (by omega)] at h
+      exact absurd h (not_mem_empty a)
+
+theorem eventually_const_hasSum {u : Nat → Real} {N : Nat} (h : ∀ n, N ≤ n → u n = 0) :
+    HasSum u (partialSum u N) := by
+  have hc : ∀ k, partialSum u (N + k) = partialSum u N := fun k => by
+    induction k with
+    | zero => rw [_root_.Nat.add_zero]
+    | succ k ih =>
+      have e : N + (k + 1) = N + k + 1 := by omega
+      rw [e, partialSum_succ, ih, h (N + k) (by omega), add_zero]
+  unfold HasSum
+  unfold SeqTendsTo
+  intro ε hε
+  refine ⟨N, fun n hn => ?_⟩
+  obtain ⟨k, hk⟩ : ∃ k, n = N + k := ⟨n - N, by omega⟩
+  rw [hk, hc, sub_self, abs_zero]
+  exact hε
+
+/-- **Finite additivity**: `A ∩ B = ∅` ⇒ `μ(A ∪ B) = μA + μB`. -/
+theorem add_disjoint {α : Type} {M : SigmaAlgebra α} (m : FiniteMeasure M) {s t : Set α}
+    (hs : M.meas s) (ht : M.meas t) (hd : ∀ a, a ∈ s → a ∈ t → False) :
+    m.μ (s ∪ t) = m.μ s + m.μ t := by
+  have hm : ∀ n, M.meas (pairSeq s t n) := fun n => by
+    by_cases e0 : n = 0
+    · rw [e0, pairSeq_zero]
+      exact hs
+    · by_cases e1 : n = 1
+      · rw [e1, pairSeq_one]
+        exact ht
+      · rw [pairSeq_ge s t (by omega)]
+        exact M.empty_meas
+  have hp : Pairwise (pairSeq s t) := by
+    unfold Pairwise
+    intro i j hij a hi hj
+    cases mem_pairSeq hi with
+    | inl hi' =>
+      cases mem_pairSeq hj with
+      | inl hj' => exact hij (by omega)
+      | inr hj' => exact hd a hi'.2 hj'.2
+    | inr hi' =>
+      cases mem_pairSeq hj with
+      | inl hj' => exact hd a hj'.2 hi'.2
+      | inr hj' => exact hij (by omega)
+  have hU : iUnion (pairSeq s t) = s ∪ t := by
+    apply Set.ext
+    intro a
+    rw [mem_iUnion, mem_union]
+    constructor
+    · intro hn
+      obtain ⟨n, hn⟩ := hn
+      cases mem_pairSeq hn with
+      | inl h => exact Or.inl h.2
+      | inr h => exact Or.inr h.2
+    · intro h
+      cases h with
+      | inl h =>
+        refine ⟨0, ?_⟩
+        rw [pairSeq_zero]
+        exact h
+      | inr h =>
+        refine ⟨1, ?_⟩
+        rw [pairSeq_one]
+        exact h
+  have h1 := m.countable_add _ hm hp
+  rw [hU] at h1
+  have h2 := eventually_const_hasSum (u := fun n => m.μ (pairSeq s t n)) (N := 2) (fun n hn => by
+    show m.μ (pairSeq s t n) = 0
+    rw [pairSeq_ge s t hn]
+    exact m.empty)
+  have e : partialSum (fun n => m.μ (pairSeq s t n)) 2 = m.μ s + m.μ t := by
+    have e2 : (2 : Nat) = 0 + 1 + 1 := rfl
+    rw [e2, partialSum_succ, partialSum_succ, partialSum_zero_eq]
+    show (0 : Real) + m.μ (pairSeq s t 0) + m.μ (pairSeq s t 1) = m.μ s + m.μ t
+    rw [pairSeq_zero, pairSeq_one, zero_add]
+  rw [e] at h2
+  exact hasSum_unique h1 h2
+
+theorem union_diff_eq {α : Type} {s t : Set α} (h : s ⊆ t) : s ∪ (t \ s) = t := by
+  apply Set.ext
+  intro a
+  rw [mem_union, mem_diff]
+  constructor
+  · intro h'
+    cases h' with
+    | inl h1 => exact h a h1
+    | inr h2 => exact h2.1
+  · intro h'
+    cases em (a ∈ s) with
+    | inl hs => exact Or.inl hs
+    | inr hs => exact Or.inr ⟨h', hs⟩
+
+/-- **`A ⊆ B` ⇒ `μ(B \ A) = μB − μA`**. -/
+theorem measure_diff {α : Type} {M : SigmaAlgebra α} (m : FiniteMeasure M) {s t : Set α}
+    (hs : M.meas s) (ht : M.meas t) (h : s ⊆ t) : m.μ (t \ s) = m.μ t - m.μ s := by
+  have := m.add_disjoint hs (SigmaAlgebra.diff_meas M ht hs)
+    (fun a h1 h2 => (mem_diff.mp h2).2 h1)
+  rw [union_diff_eq h] at this
+  rw [this]
+  ring
+
+/-- **Monotonicity**. -/
+theorem mono {α : Type} {M : SigmaAlgebra α} (m : FiniteMeasure M) {s t : Set α}
+    (hs : M.meas s) (ht : M.meas t) (h : s ⊆ t) : m.μ s ≤ m.μ t := by
+  have h1 := m.measure_diff hs ht h
+  have h2 := m.nonneg _ (SigmaAlgebra.diff_meas M ht hs)
+  linarith
+
+theorem le_univ {α : Type} {M : SigmaAlgebra α} (m : FiniteMeasure M) {s : Set α}
+    (hs : M.meas s) : m.μ s ≤ m.μ Set.univ :=
+  m.mono hs M.univ_meas (fun a _ => mem_univ a)
+
+/-- **Subadditivity** `μ(A ∪ B) ≤ μA + μB`. -/
+theorem union_le {α : Type} {M : SigmaAlgebra α} (m : FiniteMeasure M) {s t : Set α}
+    (hs : M.meas s) (ht : M.meas t) : m.μ (s ∪ t) ≤ m.μ s + m.μ t := by
+  have e : s ∪ t = s ∪ (t \ s) := by
+    apply Set.ext
+    intro a
+    rw [mem_union, mem_union, mem_diff]
+    constructor
+    · intro h'
+      cases h' with
+      | inl h1 => exact Or.inl h1
+      | inr h2 =>
+        cases em (a ∈ s) with
+        | inl hs' => exact Or.inl hs'
+        | inr hs' => exact Or.inr ⟨h2, hs'⟩
+    · intro h'
+      cases h' with
+      | inl h1 => exact Or.inl h1
+      | inr h2 => exact Or.inr h2.1
+  rw [e, m.add_disjoint hs (SigmaAlgebra.diff_meas M ht hs)
+    (fun a h1 h2 => (mem_diff.mp h2).2 h1)]
+  have := m.mono (SigmaAlgebra.diff_meas M ht hs) ht (diff_subset t s)
+  linarith
+
+end FiniteMeasure
+
+end MeasureTheory
+
+end Leemath

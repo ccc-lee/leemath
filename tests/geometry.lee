@@ -1,0 +1,184 @@
+-- Normed spaces, Arzelà–Ascoli, complex numbers, plane geometry, groundwork for constructible
+-- numbers.
+import Leemath.NormedSpace
+import Leemath.ArzelaAscoli
+import Leemath.Complex
+import Leemath.Geometry
+import Leemath.ConstructiblePrep
+
+open Leemath Leemath.LinearOrderedField Leemath.Real Leemath.RealAnalysis
+
+namespace GeometryTest
+
+/-! ## NormedSpace -/
+
+section Normed
+
+open Leemath.Functional Leemath.Functional.NormedVS
+
+example {V : Type} [NormedVS V] (u v : V) :
+    LinearOrderedField.abs (norm u - norm v) ≤ norm (sub u v) :=
+  abs_norm_sub_le u v
+
+example {V : Type} [NormedVS V] {u : Nat → V} {L M : V} (hL : Tendsto u L) (hM : Tendsto u M) :
+    L = M :=
+  tendsto_unique hL hM
+
+example {V : Type} [NormedVS V] {u : Nat → V} {L : V} (h : Tendsto u L) : Cauchy u :=
+  cauchy_of_tendsto h
+
+example {V W : Type} [NormedVS V] [NormedVS W] {T : V → W} {C : Real}
+    (h : BoundedLinear T C) (u v : V) : norm (sub (T u) (T v)) ≤ C * norm (sub u v) :=
+  h.lipschitz u v
+
+example {V W X : Type} [NormedVS V] [NormedVS W] [NormedVS X] {T : V → W} {S : W → X}
+    {C D : Real} (hT : BoundedLinear T C) (hS : BoundedLinear S D) (hD : 0 ≤ D) :
+    BoundedLinear (fun v => S (T v)) (D * C) :=
+  hT.comp hS hD
+
+example : Complete Real := real_complete
+
+end Normed
+
+/-! ## ArzelaAscoli -/
+
+section AA
+
+open Leemath.ArzelaAscoli
+
+example {u : Nat → Real} {B : Real} (hB : ∀ n, LinearOrderedField.abs (u n) ≤ B) :
+    ∃ φ, StrictInc φ ∧ ∃ L, SeqTendsTo (fun n => u (φ n)) L :=
+  exists_subseq_tendsTo_of_bounded hB
+
+example {a b : Real} (hab : a ≤ b) {δ : Real} (hδ : 0 < δ) :
+    ∃ pts : List Real, (∀ pt, pt ∈ pts → a ≤ pt ∧ pt ≤ b) ∧
+      ∀ x, a ≤ x → x ≤ b → ∃ pt, pt ∈ pts ∧ LinearOrderedField.abs (x - pt) < δ :=
+  exists_net hab hδ
+
+example {F : Nat → Real → Real} {a b : Real} (hab : a ≤ b) (heq : EquicontinuousOn F a b)
+    (hbd : PointwiseBoundedOn F a b) :
+    ∃ φ, StrictInc φ ∧ ∃ f, UnifConvOn (fun n x => F (φ n) x) f a b ∧ ContinuousOn f a b :=
+  arzela_ascoli hab heq hbd
+
+end AA
+
+/-! ## Complex -/
+
+section Cx
+
+open Leemath.Complex
+
+example : I * I = -1 := I_mul_I
+
+example (z : Complex) : z * conj z = ofReal (normSq z) := mul_conj z
+
+example (z w : Complex) : normSq (z * w) = normSq z * normSq w := normSq_mul z w
+
+example (z w : Complex) : conj (z * w) = conj z * conj w := conj_mul z w
+
+example (z w : Complex) : Complex.abs (z * w) = Complex.abs z * Complex.abs w := abs_mul z w
+
+example (z w : Complex) : Complex.abs (z + w) ≤ Complex.abs z + Complex.abs w := abs_add z w
+
+example (z : Complex) : csqrt z * csqrt z = z := csqrt_mul_self z
+
+example {a b c : Complex} (ha : a ≠ 0) : ∃ x, a * x * x + b * x + c = 0 :=
+  quadratic_has_root ha
+
+example {p : List Real} {z : Complex} (h : Poly.eval (realPoly p) z = 0) :
+    Poly.eval (realPoly p) (conj z) = 0 :=
+  conj_root h
+
+example {z : Complex} (h : Complex.abs z = 1) : Leemath.Field.inv z = conj z := inv_eq_conj h
+
+example (z w : Complex) : normSq (z + w) + normSq (z - w) = 2 * (normSq z + normSq w) :=
+  normSq_add_sub z w
+
+-- the field structure is usable: `(z + w)² = z² + 2zw + w²` by `ring`
+example (z w : Complex) : (z + w) * (z + w) = z * z + (z * w + z * w) + w * w := by ring
+
+end Cx
+
+/-! ## Geometry -/
+
+section Geo
+
+open Leemath.Point
+
+example (p q r : Point) (h : dot (subP p q) (subP r q) = 0) :
+    distSq p r = distSq p q + distSq q r :=
+  pythagoras p q r h
+
+example (p q r : Point) (h : distSq p r = distSq p q + distSq q r) :
+    dot (subP p q) (subP r q) = 0 :=
+  pythagoras_converse p q r h
+
+example (p q r : Point) :
+    distSq p r = distSq p q + distSq r q - 2 * dot (subP p q) (subP r q) :=
+  law_of_cosines p q r
+
+example (P A B : Point) :
+    distSq P A + distSq P B = 2 * distSq P (midpoint A B) + 2 * distSq A (midpoint A B) :=
+  apollonius P A B
+
+example (A B C : Point) (h : distSq C (midpoint A B) = distSq A (midpoint A B)) :
+    dot (subP A C) (subP B C) = 0 :=
+  thales A B C h
+
+example (p q r : Point) : dist p r ≤ dist p q + dist q r := dist_triangle p q r
+
+example (p q : Point) : dist p q = 0 ↔ p = q := dist_eq_zero_iff p q
+
+example (A B C : Point) (h : ¬ collinear A B C) :
+    ∃ O : Point, distSq O A = distSq O B ∧ distSq O A = distSq O C :=
+  circumcenter_exists A B C h
+
+-- a concrete right angle: `(1, 0)`, `(0, 0)`, `(0, 1)`
+example : distSq ((1, 0) : Point) ((0, 1) : Point) =
+    distSq ((1, 0) : Point) ((0, 0) : Point) + distSq ((0, 0) : Point) ((0, 1) : Point) := by
+  apply pythagoras
+  rw [dot_eq, subP_fst, subP_fst, subP_snd, subP_snd]
+  show ((1 : Real) - 0) * (0 - 0) + (0 - 0) * (1 - 0) = 0
+  ring
+
+end Geo
+
+/-! ## ConstructiblePrep -/
+
+section Cons
+
+open Leemath.Constructible Leemath.FieldExt
+
+example : (2 : Real) ∈ ratSubfield := two_mem_rat
+
+example {x y : Real} (hx : x ∈ ratSubfield) (hy : y ∈ ratSubfield) : x * y + 3 ∈ ratSubfield :=
+  ratSubfield.add_mem (ratSubfield.mul_mem hx hy) three_mem_rat
+
+example {x : Real} (hx : x ∈ ratSubfield) :
+    ∃ p : Int, ∃ q : Nat, q ≠ 0 ∧ Nat.gcd p.natAbs q = 1 ∧
+      x * natCast q = (if 0 ≤ p then natCast p.natAbs else -natCast p.natAbs) :=
+  exists_lowest hx
+
+example {F K G : Subfield Real} (hFK : ∀ a, a ∈ F → a ∈ K) (hKG : ∀ a, a ∈ K → a ∈ G)
+    {n m : Nat} (hn : HasDegree F K.carrier n) (hm : HasDegree K G.carrier m) :
+    HasDegree F G.carrier (n * m) :=
+  tower_law_gen hFK hKG hn hm
+
+example (F : Subfield Real) {x : Real} (hxF : x ∈ F) (hx : 0 ≤ x) :
+    HasDegree F (quadExt F hxF hx).carrier 1 ∨ HasDegree F (quadExt F hxF hx).carrier 2 :=
+  quadExt_degree F hxF hx
+
+-- `ℚ(√2)` contains `√2`
+example : sqrt 2 ∈ quadExt ratSubfield two_mem_rat (le_of_lt two_pos) :=
+  sqrt_mem_quadExt ratSubfield two_mem_rat (le_of_lt two_pos)
+
+example (F : Subfield Real) (n : Nat) (e : Leemath.Fin n → Real) :
+    ∃ (m : Nat) (f : Leemath.Fin m → Real), LinIndep F f
+      ∧ (∀ i, ∃ c : Leemath.Fin n → Real, (∀ j, c j ∈ F) ∧ combo e c = f i)
+      ∧ ∀ x, (∃ c : Leemath.Fin n → Real, (∀ j, c j ∈ F) ∧ combo e c = x)
+          → ∃ c : Leemath.Fin m → Real, (∀ j, c j ∈ F) ∧ combo f c = x :=
+  exists_basis_of_spans F n e
+
+end Cons
+
+end GeometryTest

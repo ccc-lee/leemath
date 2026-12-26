@@ -113,9 +113,6 @@ instance decMem {α : Type u} [DecidableEq α] (a : α) : (l : List α) → Deci
 
 /-! ## Basic equations -/
 
-theorem length_nil {α : Type u} : ([] : List α).length = 0 unfolding List.length := rfl
-theorem length_cons {α : Type u} (a : α) (l : List α) : (a :: l).length = l.length + 1
-    unfolding List.length := rfl
 theorem head?_nil {α : Type u} : ([] : List α).head? = none unfolding List.head? := rfl
 theorem head?_cons {α : Type u} (a : α) (l : List α) : (a :: l).head? = some a
     unfolding List.head? := rfl
@@ -126,10 +123,6 @@ theorem getLast?_singleton {α : Type u} (a : α) : [a].getLast? = some a
     unfolding List.getLast? := rfl
 theorem getLast?_cons_cons {α : Type u} (a b : α) (l : List α) :
     (a :: b :: l).getLast? = (b :: l).getLast? unfolding List.getLast? := rfl
-theorem foldr_nil {α : Type u} {β : Type v} (f : α → β → β) (b : β) : ([] : List α).foldr f b = b
-    unfolding List.foldr := rfl
-theorem foldr_cons {α : Type u} {β : Type v} (f : α → β → β) (b : β) (a : α) (l : List α) :
-    (a :: l).foldr f b = f a (l.foldr f b) unfolding List.foldr := rfl
 
 theorem length_pos_of_mem {α : Type u} {a : α} {l : List α} (h : a ∈ l) : 0 < l.length := by
   cases l with
@@ -177,7 +170,6 @@ theorem exists_cons_of_ne_nil {α : Type u} {l : List α} (h : l ≠ []) : ∃ b
   | nil => exact (h rfl).elim
   | cons b l => exact ⟨b, l, rfl⟩
 
-theorem cons_ne_nil {α : Type u} (a : α) (l : List α) : a :: l ≠ [] := fun h => by cases h
 
 theorem append_ne_nil_of_right {α : Type u} (l : List α) {m : List α} (h : m ≠ []) : l ++ m ≠ [] := by
   cases l with

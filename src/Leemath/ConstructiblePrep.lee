@@ -1,0 +1,867 @@
+/-! # Leemath.ConstructiblePrep
+
+**Groundwork for constructible numbers** (the main theorem is in `Constructible`). Ported from
+lean-minilib's `Minilib/ConstructiblePrep.lean`. No axioms beyond those of `Real`; builds on
+`FieldExt` (the tower law), `Sqrt` and `RationalRoot`.
+
+- **The rational subfield** `ratSubfield`: `ℚ ⊆ ℝ`, with carrier "`x·b = ±a` for naturals
+  `a, b`, `b ≠ 0`", avoiding a separate `Rat` type and its embedding. With a **lowest terms
+  representation** `exists_lowest` (coprime numerator and denominator, for the rational root
+  theorem).
+- **The general tower law** `tower_law_gen`: `FieldExt.tower_law` only handles a tower whose
+  top is all of `L`; here three subfields `F ⊆ K ⊆ G` with `[K:F] = n`, `[G:K] = m` give
+  **`[G:F] = n * m`**.
+- **Quadratic extensions** `quadExt F hxF hx`: `F(√x)` with carrier `{a + b√x | a, b ∈ F}`, of
+  degree 1 or 2 (`quadExt_degree`).
+- **Extracting a basis** `exists_basis_of_spans`: a spanning family contains a basis (an
+  inductive version of a maximal independent subfamily), so that `[F:ℚ]` finite gives `[F:K]`
+  finite.
+
+Lee differences:
+- **Statement change** in `exists_lowest`: Lee's `Int` has no `gcd`, so `Int.gcd p q = 1` is
+  written `Nat.gcd p.natAbs q = 1` (the same number). The proof avoids `Nat.coprime_div_gcd_div_gcd`
+  (missing in Lee): a common divisor `g'` of `a/g` and `b/g` makes `g·g'` divide `g`.
+- `ratCarrier`, `ratSubfield`, `quadCarrier`, `quadExt`, `quadVec`, `snoc` are opaque and come
+  with membership or equation lemmas (`mem_ratSubfield`, `mem_quadExt`, `snoc_eq`, …).
+- The two bases in `quadExt_degree` are the named definitions `quadBasis1`, `quadBasis2`; the
+  second family is `quadVec` (`1` at index `0`, `√x` at index `1`), tested on `i.val` rather
+  than on `i = 0`.
+- `basis_product_gen` follows `FieldExt.basis_product` (indices through `divIdx`/`modIdx`).
+- The original's `grind` steps are `ring`/`linarith`, or an explicit difference that `ring`
+  computes.
+-/
+import Leemath.FieldExt
+import Leemath.Sqrt
+import Leemath.RationalRoot
+
+namespace Leemath
+
+namespace Constructible
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real Leemath.FieldExt
+  Leemath.FieldExt.Subfield Leemath.Matrix Leemath.LinearOrderedField Classical
+
+/-! ## The rational subfield `ℚ ⊆ ℝ` -/
+
+/-- `natCast n ≠ 0` for `n ≠ 0`. -/
+theorem natCast_ne_zero {n : Nat} (hn : n ≠ 0) : natCast n ≠ 0 := by
+  intro h
+  have hpos := natCast_pos n (by omega)
+  rw [h] at hpos
+  exact lt_irrefl 0 hpos
+
+/-- **The carrier of the rationals**: `x·b = a` or `x·b = -a` (`a b : Nat`, `b ≠ 0`). -/
+def ratCarrier : Set Real :=
+  fun x => ∃ a b : Nat, b ≠ 0 ∧ (x * natCast b = natCast a ∨ x * natCast b = -natCast a)
+
+theorem mem_ratCarrier {x : Real} : x ∈ ratCarrier ↔
+    ∃ a b : Nat, b ≠ 0 ∧ (x * natCast b = natCast a ∨ x * natCast b = -natCast a)
+    unfolding ratCarrier := Iff.rfl
+
+/-- `x·b = ±a` is closed under addition (by signs; with mixed signs compare the numerators). -/
+theorem ratCarrier_add {x y : Real} (hx : x ∈ ratCarrier) (hy : y ∈ ratCarrier) :
+    x + y ∈ ratCarrier := by
+  obtain ⟨a, b, hb, hxb⟩ := mem_ratCarrier.mp hx
+  obtain ⟨c, d, hd, hyd⟩ := mem_ratCarrier.mp hy
+  have hbd : b * d ≠ 0 := by
+    have := _root_.Nat.mul_pos (show 0 < b by omega) (show 0 < d by omega)
+    omega
+  have key : (x + y) * natCast (b * d)
+      = (x * natCast b) * natCast d + natCast b * (y * natCast d) := by
+    rw [natCast_mul]
+    ring
+  apply mem_ratCarrier.mpr
+  cases hxb with
+  | inl hxb =>
+    cases hyd with
+    | inl hyd =>
+      refine ⟨a * d + b * c, b * d, hbd, Or.inl ?_⟩
+      rw [key, hxb, hyd, natCast_add, natCast_mul, natCast_mul]
+    | inr hyd =>
+      -- `(x + y)·bd = ad − bc`; the sign depends on the sizes
+      have hval : (x + y) * natCast (b * d) = natCast (a * d) - natCast (b * c) := by
+        rw [key, hxb, hyd, natCast_mul, natCast_mul]
+        ring
+      cases em (b * c ≤ a * d) with
+      | inl hle =>
+        refine ⟨a * d - b * c, b * d, hbd, Or.inl ?_⟩
+        rw [hval]
+        have hsub : natCast (a * d - b * c) + natCast (b * c) = natCast (a * d) := by
+          rw [← natCast_add, _root_.Nat.sub_add_cancel hle]
+        linarith
+      | inr hle =>
+        refine ⟨b * c - a * d, b * d, hbd, Or.inr ?_⟩
+        rw [hval]
+        have hsub : natCast (b * c - a * d) + natCast (a * d) = natCast (b * c) := by
+          rw [← natCast_add, _root_.Nat.sub_add_cancel (show a * d ≤ b * c by omega)]
+        linarith
+  | inr hxb =>
+    cases hyd with
+    | inl hyd =>
+      have hval : (x + y) * natCast (b * d) = natCast (b * c) - natCast (a * d) := by
+        rw [key, hxb, hyd, natCast_mul, natCast_mul]
+        ring
+      cases em (a * d ≤ b * c) with
+      | inl hle =>
+        refine ⟨b * c - a * d, b * d, hbd, Or.inl ?_⟩
+        rw [hval]
+        have hsub : natCast (b * c - a * d) + natCast (a * d) = natCast (b * c) := by
+          rw [← natCast_add, _root_.Nat.sub_add_cancel hle]
+        linarith
+      | inr hle =>
+        refine ⟨a * d - b * c, b * d, hbd, Or.inr ?_⟩
+        rw [hval]
+        have hsub : natCast (a * d - b * c) + natCast (b * c) = natCast (a * d) := by
+          rw [← natCast_add, _root_.Nat.sub_add_cancel (show b * c ≤ a * d by omega)]
+        linarith
+    | inr hyd =>
+      refine ⟨a * d + b * c, b * d, hbd, Or.inr ?_⟩
+      rw [key, hxb, hyd, natCast_add, natCast_mul, natCast_mul]
+      ring
+
+theorem ratCarrier_zero : (0 : Real) ∈ ratCarrier :=
+  mem_ratCarrier.mpr ⟨0, 1, by decide, Or.inl (by rw [natCast_zero, zero_mul])⟩
+
+theorem ratCarrier_one : (1 : Real) ∈ ratCarrier :=
+  mem_ratCarrier.mpr ⟨1, 1, by decide, Or.inl (by rw [natCast_one, mul_one])⟩
+
+theorem ratCarrier_neg {x : Real} (hx : x ∈ ratCarrier) : -x ∈ ratCarrier := by
+  obtain ⟨a, b, hb, hx⟩ := mem_ratCarrier.mp hx
+  apply mem_ratCarrier.mpr
+  cases hx with
+  | inl hx => exact ⟨a, b, hb, Or.inr (by rw [neg_mul, hx])⟩
+  | inr hx => exact ⟨a, b, hb, Or.inl (by rw [neg_mul, hx, neg_neg])⟩
+
+theorem ratCarrier_mul {x y : Real} (hx : x ∈ ratCarrier) (hy : y ∈ ratCarrier) :
+    x * y ∈ ratCarrier := by
+  obtain ⟨a, b, hb, hx⟩ := mem_ratCarrier.mp hx
+  obtain ⟨c, d, hd, hy⟩ := mem_ratCarrier.mp hy
+  have hbd : b * d ≠ 0 := by
+    have := _root_.Nat.mul_pos (show 0 < b by omega) (show 0 < d by omega)
+    omega
+  have key : (x * y) * natCast (b * d) = (x * natCast b) * (y * natCast d) := by
+    rw [natCast_mul]
+    ring
+  apply mem_ratCarrier.mpr
+  cases hx with
+  | inl hx =>
+    cases hy with
+    | inl hy => exact ⟨a * c, b * d, hbd, Or.inl (by rw [key, hx, hy, natCast_mul])⟩
+    | inr hy =>
+      exact ⟨a * c, b * d, hbd, Or.inr (by rw [key, hx, hy, natCast_mul, mul_neg])⟩
+  | inr hx =>
+    cases hy with
+    | inl hy =>
+      exact ⟨a * c, b * d, hbd, Or.inr (by rw [key, hx, hy, natCast_mul, neg_mul])⟩
+    | inr hy =>
+      have e : x * y * natCast (b * d) = natCast (a * c) := by
+        rw [key, hx, hy, natCast_mul, neg_mul, mul_neg, neg_neg]
+      exact ⟨a * c, b * d, hbd, Or.inl e⟩
+
+theorem ratCarrier_inv {x : Real} (hx : x ∈ ratCarrier) (hx0 : x ≠ 0) :
+    Field.inv x ∈ ratCarrier := by
+  obtain ⟨a, b, hb, hx⟩ := mem_ratCarrier.mp hx
+  have hb0 := natCast_ne_zero hb
+  have ha : a ≠ 0 := by
+    intro ha
+    subst ha
+    rw [natCast_zero] at hx
+    have hx' : x * natCast b = 0 := by
+      cases hx with
+      | inl h => exact h
+      | inr h => rw [h, neg_zero]
+    cases Field.mul_eq_zero x (natCast b) hx' with
+    | inl h => exact hx0 h
+    | inr h => exact hb0 h
+  have hinv : Field.inv x * x = 1 := Field.inv_mul_cancel x hx0
+  have e : Field.inv x * (x * natCast b) = natCast b := by
+    rw [← mul_assoc, hinv, one_mul]
+  apply mem_ratCarrier.mpr
+  cases hx with
+  | inl hx =>
+    rw [hx] at e
+    exact ⟨b, a, ha, Or.inl e⟩
+  | inr hx =>
+    rw [hx, mul_neg] at e
+    exact ⟨b, a, ha, Or.inr (by linarith)⟩
+
+/-- **The rational subfield `ℚ ⊆ ℝ`**. -/
+def ratSubfield : Subfield Real where
+  carrier := ratCarrier
+  zero_mem := ratCarrier_zero
+  one_mem := ratCarrier_one
+  add_mem := fun hx hy => ratCarrier_add hx hy
+  neg_mem := fun hx => ratCarrier_neg hx
+  mul_mem := fun hx hy => ratCarrier_mul hx hy
+  inv_mem := fun hx hx0 => ratCarrier_inv hx hx0
+
+theorem mem_ratSubfield {x : Real} : x ∈ ratSubfield ↔ x ∈ ratCarrier
+    unfolding ratSubfield := Iff.rfl
+
+/-- The naturals lie in `ℚ`. -/
+theorem natCast_mem_rat (n : Nat) : natCast n ∈ ratSubfield :=
+  mem_ratSubfield.mpr (mem_ratCarrier.mpr ⟨n, 1, by decide, Or.inl (by rw [natCast_one, mul_one])⟩)
+
+/-- `2 ∈ ℚ`. -/
+theorem two_mem_rat : (2 : Real) ∈ ratSubfield := by
+  rw [← natCast_two]
+  exact natCast_mem_rat 2
+
+/-- `natCast 3 = 3`. -/
+theorem natCast_three : natCast 3 = (3 : Real) := by
+  show natCast (2 + 1) = 3
+  rw [natCast_succ, natCast_two]
+  ring
+
+/-- `3 ∈ ℚ`. -/
+theorem three_mem_rat : (3 : Real) ∈ ratSubfield := by
+  rw [← natCast_three]
+  exact natCast_mem_rat 3
+
+/-- Cancelling a common factor: `a = g·a'`, `b = g·b'` with `g = gcd(a, b) ≠ 0`, `b' ≠ 0` ⇒
+    `gcd(a', b') = 1`. -/
+theorem gcd_div_gcd {a b a' b' : Nat} (hg : _root_.Nat.gcd a b ≠ 0) (hb'0 : b' ≠ 0)
+    (ha : a = _root_.Nat.gcd a b * a') (hb : b = _root_.Nat.gcd a b * b') :
+    _root_.Nat.gcd a' b' = 1 := by
+  obtain ⟨u, hu⟩ := Leemath.Nat.dvd_iff.mp (Leemath.Nat.gcd_dvd_left a' b')
+  obtain ⟨v, hv⟩ := Leemath.Nat.dvd_iff.mp (Leemath.Nat.gcd_dvd_right a' b')
+  have h1 : _root_.Nat.gcd a b * _root_.Nat.gcd a' b' ∣ a :=
+    Leemath.Nat.dvd_intro u (by rw [_root_.Nat.mul_assoc, ← hu]; exact ha)
+  have h2 : _root_.Nat.gcd a b * _root_.Nat.gcd a' b' ∣ b :=
+    Leemath.Nat.dvd_intro v (by rw [_root_.Nat.mul_assoc, ← hv]; exact hb)
+  have h3 := Leemath.Nat.le_of_dvd (by omega) (Leemath.Nat.dvd_gcd h1 h2)
+  have h4 : _root_.Nat.gcd a' b' ≠ 0 := by
+    intro h0
+    rw [h0, _root_.Nat.zero_mul] at hv
+    exact hb'0 hv
+  cases em (_root_.Nat.gcd a' b' = 1) with
+  | inl h => exact h
+  | inr h =>
+    have h5 : _root_.Nat.gcd a b * 2 ≤ _root_.Nat.gcd a b * _root_.Nat.gcd a' b' :=
+      _root_.Nat.mul_le_mul_left _ (by omega)
+    omega
+
+/-- **Lowest terms**: a rational number is `p/q` with `p, q` coprime (`x·q = ±|p|`, the sign
+    given by `p`), for the rational root theorem (`NumberTheory.rational_root`).
+    Statement change: `Int.gcd p q` is written `Nat.gcd p.natAbs q` (Lee's `Int` has no
+    `gcd`). -/
+theorem exists_lowest {x : Real} (hx : x ∈ ratSubfield) :
+    ∃ p : Int, ∃ q : Nat, q ≠ 0 ∧ _root_.Nat.gcd p.natAbs q = 1 ∧
+      x * natCast q = (if 0 ≤ p then natCast p.natAbs else -natCast p.natAbs) := by
+  obtain ⟨a, b, hb, hx⟩ := mem_ratCarrier.mp (mem_ratSubfield.mp hx)
+  -- cancel: `g = gcd a b`, `a = g·a'`, `b = g·b'`, `gcd a' b' = 1`
+  obtain ⟨a', ha'⟩ := Leemath.Nat.dvd_iff.mp (Leemath.Nat.gcd_dvd_left a b)
+  obtain ⟨b', hb'⟩ := Leemath.Nat.dvd_iff.mp (Leemath.Nat.gcd_dvd_right a b)
+  have hg : _root_.Nat.gcd a b ≠ 0 := by
+    intro h
+    rw [h, _root_.Nat.zero_mul] at hb'
+    exact hb hb'
+  have hb'0 : b' ≠ 0 := by
+    intro h
+    rw [h, _root_.Nat.mul_zero] at hb'
+    exact hb hb'
+  have hcop : _root_.Nat.gcd a' b' = 1 := gcd_div_gcd hg hb'0 ha' hb'
+  obtain ⟨g, hgdef⟩ : ∃ g, g = _root_.Nat.gcd a b := ⟨_, rfl⟩
+  rw [← hgdef] at ha'
+  rw [← hgdef] at hb'
+  rw [← hgdef] at hg
+  -- cancel the common factor `g`
+  have hgR := natCast_ne_zero hg
+  have h2 : x * natCast b = natCast (g) * (x * natCast b') := by
+    rw [hb', natCast_mul]
+    ring
+  have h1 : natCast a = natCast (g) * natCast a' := by
+    rw [ha', natCast_mul]
+  have hcancel : x * natCast b' = natCast a' ∨ x * natCast b' = -natCast a' := by
+    cases hx with
+    | inl hx =>
+      refine Or.inl (Field.mul_left_cancel _ hgR _ _ ?_)
+      rw [← h2, hx, h1]
+    | inr hx =>
+      refine Or.inr (Field.mul_left_cancel _ hgR _ _ ?_)
+      rw [← h2, hx, h1, mul_neg]
+  cases hcancel with
+  | inl h =>
+    refine ⟨(a' : Int), b', hb'0, ?_, ?_⟩
+    · rw [Int.natAbs_natCast]
+      exact hcop
+    · rw [if_pos (Int.natCast_nonneg a'), Int.natAbs_natCast]
+      exact h
+  | inr h =>
+    refine ⟨-(a' : Int), b', hb'0, ?_, ?_⟩
+    · rw [Int.natAbs_neg, Int.natAbs_natCast]
+      exact hcop
+    · by_cases ha'0 : a' = 0
+      · subst ha'0
+        rw [if_pos (show (0 : Int) ≤ -((0 : Nat) : Int) by decide), Int.natAbs_neg,
+          Int.natAbs_natCast]
+        rw [natCast_zero, neg_zero] at h
+        rw [natCast_zero]
+        exact h
+      · have hneg : ¬ (0 : Int) ≤ -(a' : Int) := by
+          intro hle
+          have := Int.natCast_pos (show 0 < a' by omega)
+          linarith
+        rw [if_neg hneg, Int.natAbs_neg,
+          Int.natAbs_natCast]
+        exact h
+
+/-! ## The general tower law: three subfields `F ⊆ K ⊆ G` -/
+
+section TowerGen
+
+variable {L : Type} [Field L]
+
+/-- **The product family spans (general)**: `e` spans `K` (over `F`), `f` spans `G` (over
+    `K`) ⇒ `{eᵢfⱼ}` spans `G` (over `F`). -/
+theorem spans_product_gen {F K G : Subfield L} {n m : Nat}
+    {e : Fin n → L} {f : Fin m → L}
+    (he : Spans F e K.carrier) (hf : Spans K f G.carrier) :
+    ∀ x, x ∈ G.carrier → ∃ c : Fin n → Fin m → L, (∀ i j, c i j ∈ F) ∧
+      sumFin n (fun i => sumFin m (fun j => c i j * (e i * f j))) = x := by
+  intro x hx
+  obtain ⟨d, hdK, hd⟩ := hf x hx
+  have hex : ∀ j, ∃ c : Fin n → L, (∀ i, c i ∈ F) ∧ combo e c = d j :=
+    fun j => he (d j) (hdK j)
+  have hC : ∃ c' : Fin m → Fin n → L, (∀ j i, c' j i ∈ F) ∧ ∀ j, combo e (c' j) = d j :=
+    ⟨fun j => Classical.choose (hex j), fun j => (Classical.choose_spec (hex j)).1,
+      fun j => (Classical.choose_spec (hex j)).2⟩
+  obtain ⟨c', hc'F, hc'⟩ := hC
+  refine ⟨fun i j => c' j i, fun i j => hc'F j i, ?_⟩
+  rw [← hd, sumFin_comm n m, combo_def]
+  apply sumFin_congr
+  intro j
+  try simp only []
+  rw [← hc' j, combo_def, sumFin_mul]
+  apply sumFin_congr
+  intro i
+  mat_ring L
+
+/-- A family spanning the carrier of a subfield is nonempty (`1` must be spanned). -/
+theorem spans_carrier_pos {K G : Subfield L} {m : Nat} {f : Fin m → L}
+    (h : Spans K f G.carrier) : 0 < m := by
+  cases em (m = 0) with
+  | inr hm => omega
+  | inl hm =>
+    subst hm
+    obtain ⟨c, _, hc⟩ := h 1 G.one_mem
+    rw [combo_def, sumFin_def0] at hc
+    exact absurd hc Ring.zero_ne_one
+
+/-- **The product basis (general)**: `e` a basis of `K/F`, `f` a basis of `G/K` ⇒
+    `prodVec e f` is a basis of `G/F` (`n * m` elements). -/
+def basis_product_gen {F K G : Subfield L}
+    (hFK : ∀ a, a ∈ F → a ∈ K) (hKG : ∀ a, a ∈ K → a ∈ G)
+    {n m : Nat} (b₁ : Basis F K.carrier n) (b₂ : Basis K G.carrier m) :
+    Basis F G.carrier (n * m) where
+  vec := prodVec (spans_carrier_pos b₂.spans) b₁.vec b₂.vec
+  mem k := by
+    rw [prodVec_apply]
+    exact G.mul_mem (hKG _ (b₁.mem _)) (b₂.mem _)
+  indep c hcF hc k := by
+    have hcfun : (fun k => c ⟨(divIdx k).val * m + (modIdx (spans_carrier_pos b₂.spans) k).val,
+        mul_add_lt (divIdx k) (modIdx (spans_carrier_pos b₂.spans) k)⟩) = c :=
+      funext fun k => congrArg c (fin_div_mod_eq (spans_carrier_pos b₂.spans) k)
+    have h := combo_prodVec (spans_carrier_pos b₂.spans) b₁.vec b₂.vec
+      (fun i j => c ⟨i.val * m + j.val, mul_add_lt i j⟩)
+    have hsum := h.symm.trans
+      ((congrArg (combo (prodVec (spans_carrier_pos b₂.spans) b₁.vec b₂.vec)) hcfun).trans hc)
+    have hzero := indep_product hFK b₁.mem b₁.indep b₂.indep
+      (fun i j => c ⟨i.val * m + j.val, mul_add_lt i j⟩)
+      (fun i j => hcF _) hsum (divIdx k) (modIdx (spans_carrier_pos b₂.spans) k)
+    rw [← fin_div_mod_eq (spans_carrier_pos b₂.spans) k]
+    exact hzero
+  spans x hx := by
+    obtain ⟨c, hcF, hc⟩ := spans_product_gen b₁.spans b₂.spans x hx
+    exact ⟨fun k => c (divIdx k) (modIdx (spans_carrier_pos b₂.spans) k), fun k => hcF _ _,
+      (combo_prodVec (spans_carrier_pos b₂.spans) b₁.vec b₂.vec c).trans hc⟩
+
+/-- **The general tower law**: `F ⊆ K ⊆ G`, `[K:F] = n`, `[G:K] = m` ⇒ `[G:F] = n * m`. -/
+theorem tower_law_gen {F K G : Subfield L}
+    (hFK : ∀ a, a ∈ F → a ∈ K) (hKG : ∀ a, a ∈ K → a ∈ G)
+    {n m : Nat} (hn : HasDegree F K.carrier n)
+    (hm : HasDegree K G.carrier m) : HasDegree F G.carrier (n * m) :=
+  ⟨basis_product_gen hFK hKG (Classical.choice hn) (Classical.choice hm)⟩
+
+end TowerGen
+
+/-! ## Quadratic extensions `F(√x)` -/
+
+/-- The carrier `{a + b√x | a, b ∈ F}` of `F(√x)`. -/
+def quadCarrier (F : Subfield Real) (x : Real) : Set Real :=
+  fun y => ∃ a b : Real, a ∈ F ∧ b ∈ F ∧ y = a + b * sqrt x
+
+theorem mem_quadCarrier {F : Subfield Real} {x y : Real} :
+    y ∈ quadCarrier F x ↔ ∃ a b : Real, a ∈ F ∧ b ∈ F ∧ y = a + b * sqrt x
+    unfolding quadCarrier := Iff.rfl
+
+/-- `u = v` from `u - v = c * 0`-style identities: `u − v = w · (s·s − x)` and `s·s = x`. -/
+theorem eq_of_sub_eq_mul {u v w s x : Real} (hs : s * s = x) (h : u - v = w * (s * s - x)) :
+    u = v := by
+  rw [hs, sub_self, mul_zero] at h
+  exact sub_eq_zero h
+
+theorem quad_mul_mem {F : Subfield Real} {x : Real} (hxF : x ∈ F) (hx : 0 ≤ x) {y z : Real}
+    (hy : y ∈ quadCarrier F x) (hz : z ∈ quadCarrier F x) : y * z ∈ quadCarrier F x := by
+  obtain ⟨a, b, ha, hb, hy⟩ := mem_quadCarrier.mp hy
+  obtain ⟨c, d, hc, hd, hz⟩ := mem_quadCarrier.mp hz
+  apply mem_quadCarrier.mpr
+  refine ⟨a * c + b * d * x, a * d + b * c,
+    F.add_mem (F.mul_mem ha hc) (F.mul_mem (F.mul_mem hb hd) hxF),
+    F.add_mem (F.mul_mem ha hd) (F.mul_mem hb hc), ?_⟩
+  rw [hy, hz]
+  exact eq_of_sub_eq_mul (mul_self_sqrt hx) (w := b * d) (by ring)
+
+/-- If `√x ∉ F`, then `a² − b²x ≠ 0` for `a, b ∈ F` with `a + b√x ≠ 0`. -/
+theorem quad_norm_ne_zero {F : Subfield Real} {x : Real} (hx : 0 ≤ x) (hs : ¬ sqrt x ∈ F)
+    {a b : Real} (ha : a ∈ F) (hb : b ∈ F) (hy0 : a + b * sqrt x ≠ 0) :
+    a * a - b * b * x ≠ 0 := by
+  intro hd
+  have haa : a * a = b * b * x := sub_eq_zero hd
+  cases em (b = 0) with
+  | inl hb0 =>
+    subst hb0
+    apply hy0
+    have h : a * a = 0 := by rw [haa, zero_mul, zero_mul]
+    have ha0 : a = 0 := by
+      cases Field.mul_eq_zero a a h with
+      | inl h' => exact h'
+      | inr h' => exact h'
+    rw [ha0, zero_mul, add_zero]
+  | inr hb0 =>
+    apply hs
+    -- `x = (a/b)²`, so `√x = |a/b| ∈ F`
+    have hbb : b * Field.inv b = 1 := Field.mul_inv_cancel b hb0
+    have hbx : x = (a * Field.inv b) * (a * Field.inv b) := by
+      have r1 : (a * Field.inv b) * (a * Field.inv b) = (a * a) * (Field.inv b * Field.inv b) := by
+        ring
+      have r2 : b * b * x * (Field.inv b * Field.inv b) =
+          x * ((b * Field.inv b) * (b * Field.inv b)) := by ring
+      rw [r1, haa, r2, hbb, mul_one, mul_one]
+    have hsqrt_eq : sqrt x = LinearOrderedField.abs (a * Field.inv b) := by
+      rw [hbx]
+      exact sqrt_mul_self_eq_abs _
+    rw [hsqrt_eq]
+    have hab : a * Field.inv b ∈ F := F.mul_mem ha (F.inv_mem hb hb0)
+    cases le_total 0 (a * Field.inv b) with
+    | inl h =>
+      rw [abs_of_nonneg h]
+      exact hab
+    | inr h =>
+      rw [abs_of_nonpos h]
+      exact F.neg_mem hab
+
+theorem quad_inv_mem {F : Subfield Real} {x : Real} (hxF : x ∈ F) (hx : 0 ≤ x) {y : Real}
+    (hy : y ∈ quadCarrier F x) (hy0 : y ≠ 0) : Field.inv y ∈ quadCarrier F x := by
+  obtain ⟨a, b, ha, hb, hy⟩ := mem_quadCarrier.mp hy
+  rw [hy] at hy0
+  rw [hy]
+  apply mem_quadCarrier.mpr
+  cases em (sqrt x ∈ F) with
+  | inl hs =>
+    -- `√x ∈ F`: then `y ∈ F`, and so is its inverse
+    have hyF : a + b * sqrt x ∈ F := F.add_mem ha (F.mul_mem hb hs)
+    exact ⟨Field.inv (a + b * sqrt x), 0, F.inv_mem hyF hy0, F.zero_mem, by
+      rw [zero_mul, add_zero]⟩
+  | inr hs =>
+    -- the conjugate product `d = a² − b²x ≠ 0`; the inverse is `(a − b√x)/d`
+    have hd := quad_norm_ne_zero hx hs ha hb hy0
+    have hdF : a * a - b * b * x ∈ F :=
+      Subfield.sub_mem (F.mul_mem ha ha) (F.mul_mem (F.mul_mem hb hb) hxF)
+    refine ⟨a * Field.inv (a * a - b * b * x),
+      -b * Field.inv (a * a - b * b * x),
+      F.mul_mem ha (F.inv_mem hdF hd),
+      F.mul_mem (F.neg_mem hb) (F.inv_mem hdF hd), ?_⟩
+    apply Field.inv_eq_of_mul_eq_one
+    have hdd : (a * a - b * b * x) * Field.inv (a * a - b * b * x) = 1 :=
+      Field.mul_inv_cancel _ hd
+    rw [← hdd]
+    exact eq_of_sub_eq_mul (mul_self_sqrt hx)
+      (w := -(b * b * Field.inv (a * a - b * b * x))) (by ring)
+
+/-- **The quadratic extension** `F(√x)` (`x ∈ F`, `0 ≤ x`): carrier `{a + b√x | a, b ∈ F}`. -/
+def quadExt (F : Subfield Real) {x : Real} (hxF : x ∈ F) (hx : 0 ≤ x) :
+    Subfield Real where
+  carrier := quadCarrier F x
+  zero_mem := mem_quadCarrier.mpr ⟨0, 0, F.zero_mem, F.zero_mem, by rw [zero_mul, add_zero]⟩
+  one_mem := mem_quadCarrier.mpr ⟨1, 0, F.one_mem, F.zero_mem, by rw [zero_mul, add_zero]⟩
+  add_mem := fun hy hz => by
+    obtain ⟨a, b, ha, hb, hy⟩ := mem_quadCarrier.mp hy
+    obtain ⟨c, d, hc, hd, hz⟩ := mem_quadCarrier.mp hz
+    exact mem_quadCarrier.mpr ⟨a + c, b + d, F.add_mem ha hc, F.add_mem hb hd, by
+      rw [hy, hz]
+      ring⟩
+  neg_mem := fun hy => by
+    obtain ⟨a, b, ha, hb, hy⟩ := mem_quadCarrier.mp hy
+    exact mem_quadCarrier.mpr ⟨-a, -b, F.neg_mem ha, F.neg_mem hb, by
+      rw [hy]
+      ring⟩
+  mul_mem := fun hy hz => quad_mul_mem hxF hx hy hz
+  inv_mem := fun hy hy0 => quad_inv_mem hxF hx hy hy0
+
+theorem mem_quadExt {F : Subfield Real} {x : Real} {hxF : x ∈ F} {hx : 0 ≤ x} {y : Real} :
+    y ∈ quadExt F hxF hx ↔ ∃ a b : Real, a ∈ F ∧ b ∈ F ∧ y = a + b * sqrt x
+    unfolding quadExt quadCarrier := Iff.rfl
+
+theorem mem_quadExt_carrier {F : Subfield Real} {x : Real} {hxF : x ∈ F} {hx : 0 ≤ x}
+    {y : Real} :
+    y ∈ (quadExt F hxF hx).carrier ↔ ∃ a b : Real, a ∈ F ∧ b ∈ F ∧ y = a + b * sqrt x
+    unfolding quadExt quadCarrier := Iff.rfl
+
+/-- `F ⊆ F(√x)`. -/
+theorem subset_quadExt (F : Subfield Real) {x : Real} (hxF : x ∈ F)
+    (hx : 0 ≤ x) : ∀ a, a ∈ F → a ∈ quadExt F hxF hx :=
+  fun a ha => mem_quadExt.mpr ⟨a, 0, ha, F.zero_mem, by rw [zero_mul, add_zero]⟩
+
+/-- `√x ∈ F(√x)`. -/
+theorem sqrt_mem_quadExt (F : Subfield Real) {x : Real} (hxF : x ∈ F)
+    (hx : 0 ≤ x) : sqrt x ∈ quadExt F hxF hx :=
+  mem_quadExt.mpr ⟨0, 1, F.zero_mem, F.one_mem, by rw [one_mul, zero_add]⟩
+
+/-- **Quadratic extensions are monotone**: `F ⊆ G` ⇒ `F(√x) ⊆ G(√x)`. -/
+theorem quadExt_mono {F G : Subfield Real} (hFG : ∀ a, a ∈ F → a ∈ G)
+    {x : Real} (hxF : x ∈ F) (hxG : x ∈ G) (hx : 0 ≤ x) :
+    ∀ a, a ∈ quadExt F hxF hx → a ∈ quadExt G hxG hx := by
+  intro a ha
+  obtain ⟨u, v, hu, hv, e⟩ := mem_quadExt.mp ha
+  exact mem_quadExt.mpr ⟨u, v, hFG u hu, hFG v hv, e⟩
+
+/-- The basis `{1}` of `F(√x)` when `√x ∈ F`. -/
+def quadBasis1 (F : Subfield Real) {x : Real} (hxF : x ∈ F) (hx : 0 ≤ x) (hs : sqrt x ∈ F) :
+    Basis F (quadExt F hxF hx).carrier 1 where
+  vec := fun _ => 1
+  mem _ := subset_quadExt F hxF hx 1 F.one_mem
+  indep c _ hc i := by
+    rw [combo_one, Ring.mul_one] at hc
+    rw [fin_one_eq_zero i]
+    exact hc
+  spans y hy := by
+    obtain ⟨a, b, ha, hb, e⟩ := mem_quadExt_carrier.mp hy
+    exact ⟨fun _ => a + b * sqrt x, fun _ => F.add_mem ha (F.mul_mem hb hs), by
+      rw [combo_one, Ring.mul_one, e]⟩
+
+/-- The family `1, √x` (indexed by `Fin 2`). -/
+noncomputable def quadVec (s : Real) (i : Fin 2) : Real := if i.val = 0 then 1 else s
+
+theorem quadVec_eq (s : Real) (i : Fin 2) : quadVec s i = (if i.val = 0 then 1 else s)
+    unfolding quadVec := rfl
+
+theorem fin2_val_one : (1 : Fin 2).val = 1 := by decide
+
+theorem quadVec_zero (s : Real) : quadVec s 0 = 1 := by
+  rw [quadVec_eq, if_pos (Fin.val_zero 1)]
+
+theorem quadVec_one (s : Real) : quadVec s 1 = s := by
+  rw [quadVec_eq, if_neg (show ¬ (1 : Fin 2).val = 0 by rw [fin2_val_one]; omega)]
+
+/-- Every `i : Fin 2` is `0` or `1`. -/
+theorem fin2_cases (i : Fin 2) : i = 0 ∨ i = 1 := by
+  have h := i.isLt
+  cases em (i.val = 0) with
+  | inl h0 =>
+    left
+    apply Fin.ext
+    rw [Fin.val_zero]
+    exact h0
+  | inr h0 =>
+    right
+    apply Fin.ext
+    rw [fin2_val_one]
+    omega
+
+/-- The basis `{1, √x}` of `F(√x)` when `√x ∉ F`. -/
+def quadBasis2 (F : Subfield Real) {x : Real} (hxF : x ∈ F) (hx : 0 ≤ x) (hs : ¬ sqrt x ∈ F) :
+    Basis F (quadExt F hxF hx).carrier 2 where
+  vec := quadVec (sqrt x)
+  mem i := by
+    cases fin2_cases i with
+    | inl h =>
+      rw [h, quadVec_zero]
+      exact subset_quadExt F hxF hx 1 F.one_mem
+    | inr h =>
+      rw [h, quadVec_one]
+      exact sqrt_mem_quadExt F hxF hx
+  indep c hcF hc i := by
+    have hcombo : c 0 + c 1 * sqrt x = 0 := by
+      rw [combo_def, sumFin_two, quadVec_zero, quadVec_one, Ring.mul_one] at hc
+      exact hc
+    have hc1 : c 1 = 0 := by
+      cases em (c 1 = 0) with
+      | inl h => exact h
+      | inr h =>
+        exfalso
+        apply hs
+        have h1 : c 1 * sqrt x = -(c 0) := by linarith
+        have hsqrt_eq : sqrt x = Field.inv (c 1) * -(c 0) := by
+          rw [← h1, ← mul_assoc, Field.inv_mul_cancel _ h, one_mul]
+        rw [hsqrt_eq]
+        exact F.mul_mem (F.inv_mem (hcF 1) h) (F.neg_mem (hcF 0))
+    have hc0 : c 0 = 0 := by
+      rw [hc1, zero_mul, add_zero] at hcombo
+      exact hcombo
+    cases fin2_cases i with
+    | inl h =>
+      rw [h]
+      exact hc0
+    | inr h =>
+      rw [h]
+      exact hc1
+  spans y hy := by
+    obtain ⟨a, b, ha, hb, e⟩ := mem_quadExt_carrier.mp hy
+    refine ⟨fun i => if i.val = 0 then a else b, ?_, ?_⟩
+    · intro i
+      show (if i.val = 0 then a else b) ∈ F
+      by_cases hi : i.val = 0
+      · rw [if_pos hi]
+        exact ha
+      · rw [if_neg hi]
+        exact hb
+    · rw [combo_def, sumFin_two, quadVec_zero, quadVec_one]
+      show (if (0 : Fin 2).val = 0 then a else b) * 1 +
+        (if (1 : Fin 2).val = 0 then a else b) * sqrt x = y
+      rw [if_pos (Fin.val_zero 1),
+        if_neg (show ¬ (1 : Fin 2).val = 0 by rw [fin2_val_one]; omega), Ring.mul_one, e]
+
+/-- **A quadratic extension has degree 1 or 2**: degree 1 when `√x ∈ F`, otherwise `{1, √x}`
+    is a basis. -/
+theorem quadExt_degree (F : Subfield Real) {x : Real} (hxF : x ∈ F)
+    (hx : 0 ≤ x) :
+    HasDegree F (quadExt F hxF hx).carrier 1
+      ∨ HasDegree F (quadExt F hxF hx).carrier 2 := by
+  cases em (sqrt x ∈ F) with
+  | inl hs => exact Or.inl ⟨quadBasis1 F hxF hx hs⟩
+  | inr hs => exact Or.inr ⟨quadBasis2 F hxF hx hs⟩
+
+/-! ## Extracting a basis from a spanning family -/
+
+section BasisExtraction
+
+variable {L : Type} [Field L]
+
+/-- Append an element at the end of a family. -/
+def snoc {m : Nat} (f : Fin m → L) (z : L) : Fin (m + 1) → L :=
+  fun i => if h : i.val < m then f ⟨i.val, h⟩ else z
+
+theorem snoc_eq {m : Nat} (f : Fin m → L) (z : L) (i : Fin (m + 1)) :
+    snoc f z i = (if h : i.val < m then f ⟨i.val, h⟩ else z) unfolding snoc := rfl
+
+/-- On the first `m` indices `snoc` is `f`. -/
+theorem snoc_castSucc {m : Nat} (f : Fin m → L) (z : L) (i : Fin m) :
+    snoc f z i.castSucc = f i := by
+  rw [snoc_eq, dif_pos (show i.castSucc.val < m by rw [Fin.val_castSucc]; exact i.isLt)]
+  exact congrArg f (Fin.ext (Fin.val_castSucc i))
+
+/-- At the last index `snoc` is `z`. -/
+theorem snoc_last {m : Nat} (f : Fin m → L) (z : L) :
+    snoc f z (Fin.last m) = z := by
+  rw [snoc_eq, dif_neg (show ¬ (Fin.last m).val < m by rw [Fin.val_last]; omega)]
+
+/-- Splitting a combination at the last index. -/
+theorem combo_last_split {n : Nat} (e : Fin (n + 1) → L)
+    (c : Fin (n + 1) → L) :
+    combo e c = combo (fun i => e i.castSucc) (fun i => c i.castSucc)
+      + c (Fin.last n) * e (Fin.last n) := by
+  rw [combo_def, combo_def, sumFin_defS]
+
+/-- A combination of a `snoc` family. -/
+theorem combo_snoc {m : Nat} (f : Fin m → L) (z : L) (c : Fin (m + 1) → L) :
+    combo (snoc f z) c
+      = combo f (fun i => c i.castSucc) + c (Fin.last m) * z := by
+  rw [combo_last_split, snoc_last]
+  have e : combo (fun i => snoc f z i.castSucc) (fun i => c i.castSucc) =
+      combo f (fun i => c i.castSucc) := by
+    rw [combo_def, combo_def]
+    exact sumFin_congr m (fun i => by
+      show c i.castSucc * snoc f z i.castSucc = c i.castSucc * f i
+      rw [snoc_castSucc])
+  rw [e]
+
+/-- Combinations are additive in the coefficients. -/
+theorem combo_add {m : Nat} (f a b : Fin m → L) :
+    combo f (fun i => a i + b i) = combo f a + combo f b := by
+  rw [combo_def, combo_def, combo_def, ← sumFin_add]
+  apply sumFin_congr
+  intro i
+  mat_ring L
+
+/-- Combinations commute with scalar multiplication of the coefficients. -/
+theorem combo_mul_left {m : Nat} (f a : Fin m → L) (k : L) :
+    combo f (fun i => k * a i) = k * combo f a := by
+  rw [combo_def, combo_def, mul_sumFin]
+  apply sumFin_congr
+  intro i
+  mat_ring L
+
+/-- Padding the coefficients with a final `0`. -/
+theorem combo_pad_zero {n : Nat} (e : Fin (n + 1) → L) (c : Fin n → L) :
+    combo e (fun j => if h : j.val < n then c ⟨j.val, h⟩ else 0)
+      = combo (fun i => e i.castSucc) c := by
+  rw [combo_last_split]
+  have h1 : combo (fun i => e i.castSucc)
+      (fun i => (fun j : Fin (n + 1) => if h : j.val < n then c ⟨j.val, h⟩ else 0) i.castSucc)
+      = combo (fun i => e i.castSucc) c := by
+    rw [combo_def, combo_def]
+    apply sumFin_congr
+    intro i
+    show (if h : i.castSucc.val < n then c ⟨i.castSucc.val, h⟩ else 0) * e i.castSucc
+      = c i * e i.castSucc
+    rw [dif_pos (show i.castSucc.val < n by rw [Fin.val_castSucc]; exact i.isLt)]
+    rw [show (⟨i.castSucc.val, by rw [Fin.val_castSucc]; exact i.isLt⟩ : Fin n) = i from
+      Fin.ext (Fin.val_castSucc i)]
+  rw [h1]
+  show combo (fun i => e i.castSucc) c +
+      (if h : (Fin.last n).val < n then c ⟨(Fin.last n).val, h⟩ else 0) * e (Fin.last n) = _
+  rw [dif_neg (show ¬ (Fin.last n).val < n by rw [Fin.val_last]; omega), Ring.zero_mul, Ring.add_zero]
+
+/-- Padded coefficients stay in the subfield. -/
+theorem pad_zero_mem {F : Subfield L} {n : Nat} {c : Fin n → L}
+    (hcF : ∀ j, c j ∈ F) :
+    ∀ j : Fin (n + 1), (if h : j.val < n then c ⟨j.val, h⟩ else 0) ∈ F := by
+  intro j
+  by_cases hj : j.val < n
+  · rw [dif_pos hj]
+    exact hcF _
+  · rw [dif_neg hj]
+    exact F.zero_mem
+
+/-- **Appending keeps independence**: if `z` is not in the span of the independent family `f`,
+    then `snoc f z` is independent. -/
+theorem snoc_indep {F : Subfield L} {m : Nat} {f : Fin m → L} {z : L}
+    (hindep : LinIndep F f)
+    (hz : ¬ ∃ c : Fin m → L, (∀ j, c j ∈ F) ∧ combo f c = z) :
+    LinIndep F (snoc f z) := by
+  intro c hcF hc i
+  rw [combo_snoc] at hc
+  have hlast0 : c (Fin.last m) = 0 := by
+    cases em (c (Fin.last m) = 0) with
+    | inl h => exact h
+    | inr h =>
+      exfalso
+      apply hz
+      refine ⟨fun j => -c j.castSucc * Field.inv (c (Fin.last m)),
+        fun j => F.mul_mem (F.neg_mem (hcF _)) (F.inv_mem (hcF _) h), ?_⟩
+      have hcc : c (Fin.last m) * Field.inv (c (Fin.last m)) = 1 :=
+        Field.mul_inv_cancel _ h
+      have hcombo : combo f (fun j => -c j.castSucc * Field.inv (c (Fin.last m)))
+          = -Field.inv (c (Fin.last m)) * combo f (fun j : Fin m => c j.castSucc) := by
+        rw [← combo_mul_left]
+        rw [combo_def, combo_def]
+        apply sumFin_congr
+        intro j
+        mat_ring L
+      have hS : combo f (fun j : Fin m => c j.castSucc) = -(c (Fin.last m) * z) :=
+        Ring.neg_unique hc
+      rw [hcombo, hS]
+      have r : -Field.inv (c (Fin.last m)) * -(c (Fin.last m) * z) =
+          (c (Fin.last m) * Field.inv (c (Fin.last m))) * z := by mat_ring L
+      rw [r, hcc, Ring.one_mul]
+  have hpre : ∀ j : Fin m, c j.castSucc = 0 := by
+    apply hindep (fun j => c j.castSucc) (fun j => hcF _)
+    rw [hlast0, Ring.zero_mul, Ring.add_zero] at hc
+    exact hc
+  cases Fin.lastCases' i with
+  | inl h =>
+    rw [h]
+    exact hlast0
+  | inr h =>
+    obtain ⟨j, hj⟩ := h
+    rw [hj]
+    exact hpre j
+
+/-- **Extracting a basis**: the span of any family `e` has a basis `f` whose elements lie in
+    the span of `e`. Induction on the size of `e`: a new element already in the span of the old
+    basis is skipped, otherwise it is appended (and the family stays independent). -/
+theorem exists_basis_of_spans (F : Subfield L) :
+    ∀ (n : Nat) (e : Fin n → L), ∃ (m : Nat) (f : Fin m → L),
+      LinIndep F f
+        ∧ (∀ i, ∃ c : Fin n → L, (∀ j, c j ∈ F) ∧ combo e c = f i)
+        ∧ ∀ x, (∃ c : Fin n → L, (∀ j, c j ∈ F) ∧ combo e c = x)
+            → ∃ c : Fin m → L, (∀ j, c j ∈ F) ∧ combo f c = x
+  | 0, e => by
+    refine ⟨0, fun i => Fin.elim0 i, fun c _ _ i => Fin.elim0 i, fun i => Fin.elim0 i, ?_⟩
+    intro x hx
+    obtain ⟨c, _, hc⟩ := hx
+    refine ⟨fun i => Fin.elim0 i, fun i => Fin.elim0 i, ?_⟩
+    rw [← hc, combo_def, combo_def, sumFin_def0, sumFin_def0]
+  | n + 1, e => by
+    obtain ⟨m, f, hindep, hfmem, hfspan⟩ :=
+      exists_basis_of_spans F n (fun i => e i.castSucc)
+    cases em (∃ c : Fin m → L, (∀ j, c j ∈ F) ∧ combo f c = e (Fin.last n)) with
+    | inl hlast =>
+      -- the last element is already in the span: keep `f`
+      refine ⟨m, f, hindep, ?_, ?_⟩
+      · intro i
+        obtain ⟨c, hcF, hc⟩ := hfmem i
+        exact ⟨fun j => if h : j.val < n then c ⟨j.val, h⟩ else 0,
+          pad_zero_mem hcF, (combo_pad_zero e c).trans hc⟩
+      · intro x hx
+        obtain ⟨c, hcF, hc⟩ := hx
+        obtain ⟨d, hdF, hd⟩ := hfspan _
+          ⟨fun i => c i.castSucc, fun i => hcF _, rfl⟩
+        obtain ⟨g, hgF, hg⟩ := hlast
+        refine ⟨fun i => d i + c (Fin.last n) * g i,
+          fun i => F.add_mem (hdF i) (F.mul_mem (hcF _) (hgF i)), ?_⟩
+        have e1 : combo f (fun i => d i + c (Fin.last n) * g i)
+            = combo f d + combo f (fun i => c (Fin.last n) * g i) :=
+          combo_add f d (fun i => c (Fin.last n) * g i)
+        rw [e1, combo_mul_left, hd, hg, ← hc]
+        exact (combo_last_split e c).symm
+    | inr hlast =>
+      -- append the last element
+      refine ⟨m + 1, snoc f (e (Fin.last n)), snoc_indep hindep hlast, ?_, ?_⟩
+      · intro i
+        by_cases hi : i.val < m
+        · obtain ⟨c, hcF, hc⟩ := hfmem ⟨i.val, hi⟩
+          refine ⟨fun j => if h : j.val < n then c ⟨j.val, h⟩ else 0,
+            pad_zero_mem hcF, ?_⟩
+          refine (combo_pad_zero e c).trans ?_
+          rw [hc, snoc_eq, dif_pos hi]
+        · refine ⟨fun j => if j.val = n then 1 else 0, fun j => ?_, ?_⟩
+          · show (if j.val = n then (1 : L) else 0) ∈ F
+            by_cases hj : j.val = n
+            · rw [if_pos hj]
+              exact F.one_mem
+            · rw [if_neg hj]
+              exact F.zero_mem
+          · refine (combo_last_split e _).trans ?_
+            have h1 : combo (fun i => e i.castSucc)
+                (fun i => (fun j : Fin (n + 1) => if j.val = n then (1 : L) else 0) i.castSucc)
+                = 0 := by
+              rw [combo_def]
+              have hzero : sumFin n (fun i =>
+                    (fun j : Fin (n + 1) => if j.val = n then (1 : L) else 0) i.castSucc
+                      * e i.castSucc)
+                  = sumFin n (fun _ => (0 : L)) := by
+                apply sumFin_congr
+                intro j
+                show (if j.castSucc.val = n then (1 : L) else 0) * e j.castSucc = 0
+                rw [if_neg (show ¬ j.castSucc.val = n by
+                  rw [Fin.val_castSucc]; have := j.isLt; omega), Ring.zero_mul]
+              rw [hzero, sumFin_zero]
+            rw [h1, snoc_eq, dif_neg hi]
+            show 0 + (if (Fin.last n).val = n then (1 : L) else 0) * e (Fin.last n) =
+              e (Fin.last n)
+            rw [if_pos (Fin.val_last n), Ring.zero_add, Ring.one_mul]
+      · intro x hx
+        obtain ⟨c, hcF, hc⟩ := hx
+        obtain ⟨d, hdF, hd⟩ := hfspan _
+          ⟨fun i => c i.castSucc, fun i => hcF _, rfl⟩
+        refine ⟨snoc d (c (Fin.last n)), fun i => ?_, ?_⟩
+        · rw [snoc_eq]
+          by_cases hi : i.val < m
+          · rw [dif_pos hi]
+            exact hdF _
+          · rw [dif_neg hi]
+            exact hcF _
+        · rw [combo_snoc, snoc_last]
+          have hpre : (fun i => snoc d (c (Fin.last n)) i.castSucc) = d := by
+            funext i
+            exact snoc_castSucc d _ i
+          rw [hpre, hd, ← hc]
+          exact (combo_last_split e c).symm
+
+end BasisExtraction
+
+end Constructible
+
+end Leemath

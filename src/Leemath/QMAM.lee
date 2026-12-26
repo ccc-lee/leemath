@@ -1,0 +1,49 @@
+/-! # Leemath.QMAM
+
+**Quadratic mean ≥ arithmetic mean**: `(Σ aₖ)² ≤ n·Σ aₖ²`. Ported from lean-minilib's
+`Minilib/QMAM.lean`.
+
+- `partialSum_sq_dev`: `Σ_{k<n} (aₖ − x)² = Q − 2xS + n x²` (`S = Σ aₖ`, `Q = Σ aₖ²`).
+- **`sq_sum_le`**: induction on `n`; the increment is `Q + n x² − 2xS = Σ (aₖ − x)² ≥ 0`.
+
+Lee differences: `grind` steps are `ring`/`linarith`; `show` through `partialSum`/`natCast` is
+`rw` with their equation lemmas. No statement changes.
+-/
+import Leemath.Series
+
+namespace Leemath
+
+namespace Series
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis
+
+theorem partialSum_sq_dev (a : Nat → Real) (x : Real) (n : Nat) :
+    partialSum (fun k => (a k - x) * (a k - x)) n
+      = partialSum (fun k => a k * a k) n - (x + x) * partialSum a n + natCast n * (x * x) := by
+  induction n with
+  | zero =>
+    rw [natCast_zero, partialSum_zero_eq, partialSum_zero_eq, partialSum_zero_eq]
+    ring
+  | succ n ih =>
+    rw [natCast_succ, partialSum_succ, partialSum_succ, partialSum_succ, ih]
+    ring
+
+/-- **`(Σ aₖ)² ≤ n·Σ aₖ²`**. -/
+theorem sq_sum_le (a : Nat → Real) (n : Nat) :
+    partialSum a n * partialSum a n ≤ natCast n * partialSum (fun k => a k * a k) n := by
+  induction n with
+  | zero =>
+    rw [natCast_zero, partialSum_zero_eq]
+    have e : (0 : Real) * 0 = 0 * partialSum (fun k => a k * a k) 0 := by ring
+    rw [e]
+    exact le_refl _
+  | succ n ih =>
+    rw [natCast_succ, partialSum_succ, partialSum_succ]
+    have h := partialSum_nonneg (fun k => sq_nonneg (a k - a n)) n
+    rw [partialSum_sq_dev] at h
+    linarith
+
+end Series
+
+end Leemath

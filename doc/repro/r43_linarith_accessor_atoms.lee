@@ -1,0 +1,8 @@
+-- linarith treats `LinearOrderedField.inv x` (from Order's lemmas) and `Field.inv x` as different atoms
+import Leemath.Series
+
+open Leemath Leemath.LinearOrderedField Leemath.Real
+
+example (x : Real) (hx : 0 < x) : 0 < Field.inv x + 1 := by
+  have h := inv_pos hx
+  linarith

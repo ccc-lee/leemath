@@ -1,0 +1,77 @@
+/-! # Leemath.AMHM
+
+The **arithmetic–harmonic mean inequality** `n² ≤ (Σ aₖ)(Σ 1/aₖ)` for `aₖ > 0`. Ported from
+lean-minilib's `Minilib/AMHM.lean`.
+
+- `add_inv_ge_two`: `a, x > 0` ⇒ `a/x + x/a ≥ 2` (divide `(a − x)² ≥ 0` by `ax`).
+- `cross_sum_ge`: `Σ_{k<n} (aₖ/x + x/aₖ) ≥ 2n`.
+- **`am_hm`**: induction on `n`, using `(S + x)(T + 1/x) = ST + (S/x + xT) + 1`.
+
+Lee differences: `grind` steps are `ring`/`linarith`; `show`/`rfl` through `partialSum` and
+`natCast` are `rw` with `partialSum_succ`, `partialSum_zero_eq`, `natCast_succ`, `natCast_zero`.
+No statement changes.
+-/
+import Leemath.Series
+
+namespace Leemath
+
+namespace Series
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis
+
+theorem add_inv_ge_two {a x : Real} (ha : 0 < a) (hx : 0 < x) :
+    1 + 1 ≤ a * inv x + x * inv a := by
+  have ia : a * inv a = 1 := mul_inv_cancel a (fun e => ha.2 e.symm)
+  have ix : x * inv x = 1 := mul_inv_cancel x (fun e => hx.2 e.symm)
+  have hp : 0 < inv a * inv x := mul_pos (inv_pos ha) (inv_pos hx)
+  have h := mul_le_mul_right (sq_nonneg (a - x)) (le_of_lt hp)
+  have e : (a - x) * (a - x) * (inv a * inv x)
+      = a * inv x * (a * inv a) + x * inv a * (x * inv x)
+        - (a * inv a) * (x * inv x) - (a * inv a) * (x * inv x) := by ring
+  rw [e, ia, ix] at h
+  have e2 : 0 * (inv a * inv x) = 0 := Ring.zero_mul _
+  rw [e2] at h
+  have e3 : a * inv x * 1 + x * inv a * 1 - 1 * 1 - 1 * 1 = a * inv x + x * inv a - (1 + 1) := by
+    ring
+  rw [e3] at h
+  linarith
+
+theorem cross_sum_ge {a : Nat → Real} (ha : ∀ k, 0 < a k) {x : Real} (hx : 0 < x) (n : Nat) :
+    natCast n * (1 + 1) ≤ partialSum a n * inv x + x * partialSum (fun k => inv (a k)) n := by
+  induction n with
+  | zero =>
+    rw [natCast_zero, partialSum_zero_eq, partialSum_zero_eq]
+    have e : (0 : Real) * (1 + 1) = 0 * inv x + x * 0 := by ring
+    rw [e]
+    exact le_refl _
+  | succ n ih =>
+    rw [natCast_succ, partialSum_succ, partialSum_succ]
+    have := add_inv_ge_two (ha n) hx
+    have e : (partialSum a n + a n) * inv x + x * (partialSum (fun k => inv (a k)) n + inv (a n))
+        = (partialSum a n * inv x + x * partialSum (fun k => inv (a k)) n)
+          + (a n * inv x + x * inv (a n)) := by ring
+    rw [e]
+    linarith
+
+/-- **`n² ≤ (Σ aₖ)(Σ 1/aₖ)`**. -/
+theorem am_hm {a : Nat → Real} (ha : ∀ k, 0 < a k) (n : Nat) :
+    natCast n * natCast n ≤ partialSum a n * partialSum (fun k => inv (a k)) n := by
+  induction n with
+  | zero =>
+    rw [natCast_zero, partialSum_zero_eq, partialSum_zero_eq]
+    exact le_refl _
+  | succ n ih =>
+    rw [natCast_succ, partialSum_succ, partialSum_succ]
+    have hc := cross_sum_ge ha (ha n) n
+    have ia : a n * inv (a n) = 1 := mul_inv_cancel _ (fun e => (ha n).2 e.symm)
+    have e : (partialSum a n + a n) * (partialSum (fun k => inv (a k)) n + inv (a n))
+        = partialSum a n * partialSum (fun k => inv (a k)) n
+          + (partialSum a n * inv (a n) + a n * partialSum (fun k => inv (a k)) n)
+          + a n * inv (a n) := by ring
+    rw [e, ia]
+    linarith
+
+end Series
+
+end Leemath

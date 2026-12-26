@@ -1,0 +1,265 @@
+/-! # Leemath.NormedSpace
+
+**Normed vector spaces and Banach spaces** (a first step into functional analysis). Ported from
+lean-minilib's `Minilib/NormedSpace.lean`. No axioms at this level beyond those of `Real`
+(the real example uses completeness through `Sequence`).
+
+- `NormedVS V`: a real vector space (commutative additive group, scalar multiplication) with a
+  norm (nonnegative, definite, homogeneous, triangle inequality).
+- Convergent and Cauchy sequences, **completeness (Banach)**; limits are unique, convergent
+  sequences are Cauchy.
+- **Bounded linear operators** `‖Tv‖ ≤ C‖v‖` are Lipschitz; a composition of bounded operators
+  is bounded (the bounds multiply).
+- **`Real` is a Banach space** (norm `|·|`, Cauchy criterion).
+
+Lee differences:
+- `sub`, `Tendsto`, `Cauchy`, `Complete` are opaque, so they come with equation lemmas
+  (`sub_eq`) or are unfolded in proofs.
+- The original's `calc` chains are `rw` steps; its `grind` steps are `ring`/`linarith`, with
+  `half` from `Order` in place of `ε * inv (1 + 1)`.
+- The helper `mul_le_mul_left'` of `BoundedLinear.comp` is `Order`'s `mul_le_mul_left`.
+- No statement changes.
+-/
+import Leemath.Sequence
+
+namespace Leemath
+
+namespace Functional
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Classical
+
+/-- A **real normed vector space**. -/
+class NormedVS (V : Type) where
+  add : V → V → V
+  zero : V
+  neg : V → V
+  smul : Real → V → V
+  norm : V → Real
+  add_assoc : ∀ u v w, add (add u v) w = add u (add v w)
+  add_comm : ∀ u v, add u v = add v u
+  add_zero : ∀ u, add u zero = u
+  add_neg : ∀ u, add u (neg u) = zero
+  smul_add : ∀ (c : Real) u v, smul c (add u v) = add (smul c u) (smul c v)
+  add_smul : ∀ (c d : Real) u, smul (c + d) u = add (smul c u) (smul d u)
+  mul_smul : ∀ (c d : Real) u, smul (c * d) u = smul c (smul d u)
+  one_smul : ∀ u, smul 1 u = u
+  norm_nonneg : ∀ u, 0 ≤ norm u
+  norm_eq_zero : ∀ u, norm u = 0 → u = zero
+  norm_smul : ∀ (c : Real) u, norm (smul c u) = LinearOrderedField.abs c * norm u
+  norm_add : ∀ u v, norm (add u v) ≤ norm u + norm v
+
+namespace NormedVS
+
+variable {V W : Type} [NormedVS V] [NormedVS W]
+
+/-- `u − v`. -/
+def sub (u v : V) : V := add u (neg v)
+
+theorem sub_eq (u v : V) : sub u v = add u (neg v) unfolding sub := rfl
+
+theorem smul_zero_eq (u : V) : smul (0 : Real) u = zero := by
+  have h := add_smul (0 : Real) 0 u
+  rw [Ring.add_zero] at h
+  have e : smul 0 u = add (add (smul 0 u) (smul 0 u)) (neg (smul 0 u)) := by
+    rw [add_assoc, add_neg, add_zero]
+  rw [← h, add_neg] at e
+  exact e
+
+theorem neg_eq_smul (u : V) : neg u = smul (-1 : Real) u := by
+  have h1 : add u (smul (-1 : Real) u) = zero := by
+    have h := add_smul (1 : Real) (-1) u
+    rw [one_smul, show (1 : Real) + -1 = 0 by ring, smul_zero_eq] at h
+    exact h.symm
+  have e : neg u = add (add u (neg u)) (smul (-1 : Real) u) := by
+    rw [add_comm u (neg u), add_assoc, h1, add_zero]
+  rw [e, add_neg, add_comm, add_zero]
+
+theorem abs_neg_one : LinearOrderedField.abs (-1 : Real) = 1 := by
+  rw [abs_neg]
+  exact abs_of_nonneg (le_of_lt zero_lt_one)
+
+theorem norm_neg (u : V) : norm (neg u) = norm u := by
+  rw [neg_eq_smul, norm_smul, abs_neg_one, Ring.one_mul]
+
+theorem neg_add' (u v : V) : neg (add u v) = add (neg u) (neg v) := by
+  rw [neg_eq_smul, smul_add, ← neg_eq_smul, ← neg_eq_smul]
+
+theorem neg_neg' (u : V) : neg (neg u) = u := by
+  rw [neg_eq_smul, neg_eq_smul u, ← mul_smul, show (-1 : Real) * -1 = 1 by ring, one_smul]
+
+/-- `u = (u − v) + v`. -/
+theorem sub_add_cancel' (u v : V) : add (sub u v) v = u := by
+  rw [sub_eq, add_assoc, add_comm (neg v), add_neg, add_zero]
+
+theorem norm_sub_comm (u v : V) : norm (sub u v) = norm (sub v u) := by
+  have h : sub u v = neg (sub v u) := by
+    rw [sub_eq, sub_eq, neg_add', neg_neg', add_comm]
+  rw [h, norm_neg]
+
+/-- The triangle inequality for differences: `‖u − w‖ ≤ ‖u − v‖ + ‖v − w‖`. -/
+theorem norm_sub_le (u v w : V) : norm (sub u w) ≤ norm (sub u v) + norm (sub v w) := by
+  have e : sub u w = add (sub u v) (sub v w) := by
+    rw [sub_eq, sub_eq, sub_eq, add_assoc, ← add_assoc (neg v) v, add_comm (neg v) v, add_neg,
+      add_comm zero, add_zero]
+  rw [e]
+  exact norm_add _ _
+
+/-- The **reverse triangle inequality** `|‖u‖ − ‖v‖| ≤ ‖u − v‖`. -/
+theorem abs_norm_sub_le (u v : V) :
+    LinearOrderedField.abs (norm u - norm v) ≤ norm (sub u v) := by
+  have h1 : norm u ≤ norm (sub u v) + norm v := by
+    have h := norm_add (sub u v) v
+    rw [sub_add_cancel'] at h
+    exact h
+  have h2 : norm v ≤ norm (sub v u) + norm u := by
+    have h := norm_add (sub v u) u
+    rw [sub_add_cancel'] at h
+    exact h
+  rw [norm_sub_comm v u] at h2
+  apply abs_le.mpr
+  constructor
+  · linarith
+  · linarith
+
+/-- The sequence `u` converges to `L`. -/
+def Tendsto (u : Nat → V) (L : V) : Prop :=
+  ∀ ε, 0 < ε → ∃ N : Nat, ∀ n, N ≤ n → norm (sub (u n) L) < ε
+
+/-- A Cauchy sequence. -/
+def Cauchy (u : Nat → V) : Prop :=
+  ∀ ε, 0 < ε → ∃ N : Nat, ∀ m n, N ≤ m → N ≤ n → norm (sub (u m) (u n)) < ε
+
+/-- **Completeness** (a Banach space): every Cauchy sequence converges. -/
+def Complete (V : Type) [NormedVS V] : Prop := ∀ u : Nat → V, Cauchy u → ∃ L, Tendsto u L
+
+theorem sub_self' (u : V) : sub u u = zero := by
+  rw [sub_eq]
+  exact add_neg u
+
+theorem eq_of_norm_sub_zero {u v : V} (h : norm (sub u v) = 0) : u = v := by
+  have h0 := norm_eq_zero _ h
+  rw [← sub_add_cancel' u v, h0, add_comm, add_zero]
+
+/-- **Limits are unique**. -/
+theorem tendsto_unique {u : Nat → V} {L M : V} (hL : Tendsto u L) (hM : Tendsto u M) :
+    L = M := by
+  unfold Tendsto at hL
+  unfold Tendsto at hM
+  apply eq_of_norm_sub_zero
+  refine le_antisymm _ _ (Classical.byContradiction fun h => ?_) (norm_nonneg _)
+  have hp : 0 < norm (sub L M) := lt_of_not_ge h
+  obtain ⟨N1, h1⟩ := hL _ (half_pos hp)
+  obtain ⟨N2, h2⟩ := hM _ (half_pos hp)
+  have a := h1 (N1 + N2) (by omega)
+  have b := h2 (N1 + N2) (by omega)
+  have t := norm_sub_le L (u (N1 + N2)) M
+  rw [norm_sub_comm L (u (N1 + N2))] at t
+  have e := half_add (norm (sub L M))
+  linarith
+
+/-- **A convergent sequence is Cauchy**. -/
+theorem cauchy_of_tendsto {u : Nat → V} {L : V} (h : Tendsto u L) : Cauchy u := by
+  unfold Tendsto at h
+  unfold Cauchy
+  intro ε hε
+  obtain ⟨N, hN⟩ := h _ (half_pos hε)
+  refine ⟨N, fun m n hm hn => ?_⟩
+  have t := norm_sub_le (u m) L (u n)
+  rw [norm_sub_comm L (u n)] at t
+  have a := hN m hm
+  have b := hN n hn
+  have e := half_add ε
+  linarith
+
+/-- A **bounded linear operator**: linear with `‖Tv‖ ≤ C‖v‖`. -/
+structure BoundedLinear (T : V → W) (C : Real) : Prop where
+  map_add : ∀ u v, T (add u v) = add (T u) (T v)
+  map_smul : ∀ (c : Real) u, T (smul c u) = smul c (T u)
+  bound : ∀ u, norm (T u) ≤ C * norm u
+
+theorem BoundedLinear.map_sub {T : V → W} {C : Real} (h : BoundedLinear T C) (u v : V) :
+    T (sub u v) = sub (T u) (T v) := by
+  rw [sub_eq, sub_eq, h.map_add, neg_eq_smul, h.map_smul, ← neg_eq_smul]
+
+/-- **Bounded ⇒ Lipschitz**: `‖Tu − Tv‖ ≤ C‖u − v‖`. -/
+theorem BoundedLinear.lipschitz {T : V → W} {C : Real} (h : BoundedLinear T C) (u v : V) :
+    norm (sub (T u) (T v)) ≤ C * norm (sub u v) := by
+  rw [← h.map_sub]
+  exact h.bound _
+
+/-- **Composition**: the bounds multiply. -/
+theorem BoundedLinear.comp {X : Type} [NormedVS X] {T : V → W} {S : W → X} {C D : Real}
+    (hT : BoundedLinear T C) (hS : BoundedLinear S D) (hD : 0 ≤ D) :
+    BoundedLinear (fun v => S (T v)) (D * C) := by
+  constructor
+  · intro u v
+    show S (T (add u v)) = add (S (T u)) (S (T v))
+    rw [hT.map_add, hS.map_add]
+  · intro c u
+    show S (T (smul c u)) = smul c (S (T u))
+    rw [hT.map_smul, hS.map_smul]
+  · intro u
+    show norm (S (T u)) ≤ D * C * norm u
+    have h1 := hS.bound (T u)
+    have h2 := mul_le_mul_left (hT.bound u) D hD
+    have e : D * (C * norm u) = D * C * norm u := by ring
+    rw [e] at h2
+    exact le_trans _ _ _ h1 h2
+
+end NormedVS
+
+theorem real_abs_eq_zero {u : Real} (h : LinearOrderedField.abs u = 0) : u = 0 := by
+  have h1 := le_abs_self u
+  have h2 := neg_le_abs_self u
+  rw [h] at h1
+  rw [h] at h2
+  apply le_antisymm
+  · exact h1
+  · linarith
+
+/-- **`Real` is a normed vector space** (with `|·|`). -/
+noncomputable instance realNormed : NormedVS Real where
+  add := fun a b => a + b
+  zero := 0
+  neg := fun a => -a
+  smul := fun c a => c * a
+  norm := LinearOrderedField.abs
+  add_assoc := fun a b c => Ring.add_assoc a b c
+  add_comm := fun a b => Ring.add_comm a b
+  add_zero := fun a => Ring.add_zero a
+  add_neg := fun a => Ring.add_right_neg a
+  smul_add := fun c a b => Ring.left_distrib c a b
+  add_smul := fun c d a => Ring.right_distrib c d a
+  mul_smul := fun c d a => Ring.mul_assoc c d a
+  one_smul := fun a => Ring.one_mul a
+  norm_nonneg := fun a => abs_nonneg a
+  norm_eq_zero := fun u h => real_abs_eq_zero h
+  norm_smul := fun c u => abs_mul c u
+  norm_add := fun u v => abs_triangle u v
+
+/-- In `Real`, `‖u − v‖ = |u − v|`. -/
+theorem real_norm_sub (u v : Real) : NormedVS.norm (NormedVS.sub u v) = LinearOrderedField.abs (u - v) := by
+  rw [NormedVS.sub_eq]
+
+/-- **`Real` is a Banach space**. -/
+theorem real_complete : NormedVS.Complete Real := by
+  unfold NormedVS.Complete
+  intro u hu
+  unfold NormedVS.Cauchy at hu
+  have hc : IsCauchy u := by
+    unfold IsCauchy
+    intro ε hε
+    obtain ⟨N, hN⟩ := hu ε hε
+    exact ⟨N, fun m n hm hn => by rw [← real_norm_sub]; exact hN m n hm hn⟩
+  obtain ⟨L, hL⟩ := cauchy_iff.mp hc
+  unfold SeqTendsTo at hL
+  refine ⟨L, ?_⟩
+  unfold NormedVS.Tendsto
+  intro ε hε
+  obtain ⟨N, hN⟩ := hL ε hε
+  exact ⟨N, fun n hn => by rw [real_norm_sub]; exact hN n hn⟩
+
+end Functional
+
+end Leemath

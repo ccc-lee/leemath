@@ -214,7 +214,7 @@ theorem sqrt2_not_lt {L : Real} (hL0 : 0 ≤ L)
   have hdpos : (0 : Real) < 2 * 2 + 1 := by linarith
   have hd0 : (2 * 2 + 1 : Real) ≠ 0 := fun h => by linarith
   have hδ5 : (2 - L * L) / (2 * 2 + 1) * (2 * 2 + 1) = 2 - L * L := div_mul_cancel _ _ hd0
-  have hδpos : 0 < (2 - L * L) / (2 * 2 + 1) := div_pos (by linarith) hdpos
+  have hδpos : 0 < (2 - L * L) / (2 * 2 + 1) := div_pos (by linarith : (0 : Real) < 2 - L * L) hdpos
   have hex : ∃ δ : Real, δ = (2 - L * L) / (2 * 2 + 1) := ⟨_, rfl⟩
   obtain ⟨δ, hδ⟩ := hex
   rw [← hδ] at hδ5 hδpos

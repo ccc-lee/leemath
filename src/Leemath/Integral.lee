@@ -1,0 +1,1012 @@
+/-! # Leemath.Integral
+
+**The Riemann integral of continuous functions.** No axioms beyond those of `Leemath.Real`.
+Ported from lean-minilib's `Minilib/Integral.lean`.
+
+A **partition** is a start point `a` plus an increasing list `ps` of division points; its end
+point is `lastPt a ps`. The **left-endpoint Riemann sum** is `rsum f a ps = Σ f(xᵢ)(xᵢ₊₁ − xᵢ)`.
+
+- **Local estimate** (`rsum_local`): if `f` is within `ε` of `c` at every division point, then
+  `|S − c·(b − a)| ≤ ε·(b − a)`.
+- **Refinement estimate** (`rsum_refine`): if `zs` contains every point of a fine partition `ps`
+  (each step `< δ`), then `|S(zs) − S(ps)| ≤ ε·(b − a)` (`ε`, `δ` from uniform continuity).
+  The proof finds the next division point inside `zs`, applies the local estimate to the chunk
+  before it, and recurses.
+- **Two fine partitions have close sums** (`rsum_close`): take a common refinement; the error is
+  `≤ 2ε·(b − a)`.
+- **The integral** `integral f a b`: the limit of the Riemann sums of the `n + 1` equal parts;
+  it exists for continuous `f` (`R_cauchy`, by the Cauchy criterion), and **the sum of every
+  fine enough partition approaches it** (`integral_approx`).
+- Properties: `∫ c = c(b − a)`, **linearity**, **monotonicity**, `m(b − a) ≤ ∫ f ≤ M(b − a)`,
+  **additivity over intervals** (`integral_add_interval`).
+
+Lee differences:
+- Lee's core has no `List.Pairwise`: "increasing" is this module's own `Sorted` (`Sorted [] =
+  True`, `Sorted (a :: t) = (∀ p ∈ t, a ≤ p) ∧ Sorted t`, the same unfolding as
+  `List.Pairwise (· ≤ ·)`). **Statement change**: every `List.Pairwise (· ≤ ·) l` of the
+  original is `Sorted l` here (`rsum_local`, `rsum_refine`, `rsum_close`, `rsum_mono`,
+  `le_lastPt`, `pairwise_concat`, `unif_sorted`, `unif_sorted'`, `close_of_cont`,
+  `integral_approx`).
+- The common refinement is the insertion sort `sortR (ps ++ qs)` defined here (the original uses
+  core's `mergeSort` and its lemmas, which Lee lacks).
+- Definitions are opaque: `rsum`, `lastPt`, `Fine`, `Sorted`, `unifPts`, `step`, `unif`, `R`
+  and `integral` come with equation lemmas, and theorems by arms become inductions.
+- `grind` steps are `ring`/`linarith`.
+-/
+import Leemath.RealAnalysis
+import Leemath.Series
+import Std.List
+
+namespace Leemath
+
+namespace Integral
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Classical
+
+/-! ## Sorted lists -/
+
+/-- An increasing list of reals (`List.Pairwise (· ≤ ·)`). -/
+def Sorted : List Real → Prop
+  | [] => True
+  | a :: t => (∀ p, p ∈ t → a ≤ p) ∧ Sorted t
+
+theorem sorted_nil : Sorted [] unfolding Sorted := trivial
+
+theorem sorted_cons {a : Real} {t : List Real} :
+    Sorted (a :: t) ↔ (∀ p, p ∈ t → a ≤ p) ∧ Sorted t unfolding Sorted := Iff.rfl
+
+theorem mem_singleton {p a : Real} : p ∈ [a] ↔ p = a := by
+  constructor
+  · intro h
+    cases List.mem_cons.mp h with
+    | inl e => exact e
+    | inr h' => exact absurd h' (List.not_mem_nil p)
+  · intro e
+    rw [e]
+    exact List.mem_cons_self a []
+
+theorem sorted_singleton (a : Real) : Sorted [a] :=
+  sorted_cons.mpr ⟨fun p hp => absurd hp (List.not_mem_nil p), sorted_nil⟩
+
+/-- `Sorted (l₁ ++ l₂)` splits into the two parts and the order between them. -/
+theorem sorted_append : ∀ (l₁ l₂ : List Real),
+    Sorted (l₁ ++ l₂) ↔ Sorted l₁ ∧ Sorted l₂ ∧ ∀ p, p ∈ l₁ → ∀ q, q ∈ l₂ → p ≤ q := by
+  intro l₁
+  induction l₁ with
+  | nil =>
+    intro l₂
+    rw [List.nil_append]
+    constructor
+    · intro h
+      exact ⟨sorted_nil, h, fun p hp => absurd hp (List.not_mem_nil p)⟩
+    · intro h
+      exact h.right.left
+  | cons x t ih =>
+    intro l₂
+    rw [List.cons_append]
+    constructor
+    · intro h
+      have h1 := sorted_cons.mp h
+      have h2 := (ih l₂).mp h1.right
+      refine ⟨sorted_cons.mpr ⟨fun p hp => h1.left p (List.mem_append_left l₂ hp), h2.left⟩,
+        h2.right.left, fun p hp q hq => ?_⟩
+      cases List.mem_cons.mp hp with
+      | inl e =>
+        rw [e]
+        exact h1.left q (List.mem_append_right t hq)
+      | inr hp' => exact h2.right.right p hp' q hq
+    · intro h
+      have h1 := sorted_cons.mp h.left
+      refine sorted_cons.mpr ⟨fun p hp => ?_, (ih l₂).mpr ⟨h1.right, h.right.left,
+        fun p hp q hq => h.right.right p (List.mem_cons_of_mem x hp) q hq⟩⟩
+      cases List.mem_append.mp hp with
+      | inl hp' => exact h1.left p hp'
+      | inr hp' => exact h.right.right x (List.mem_cons_self x t) p hp'
+
+/-! ## Partitions and Riemann sums -/
+
+/-- The left-endpoint Riemann sum: start at `a` and walk through `ps`. -/
+noncomputable def rsum (f : Real → Real) : Real → List Real → Real
+  | _, [] => 0
+  | a, y :: t => f a * (y - a) + rsum f y t
+
+theorem rsum_nil (f : Real → Real) (a : Real) : rsum f a [] = 0 unfolding rsum := rfl
+
+theorem rsum_cons (f : Real → Real) (a y : Real) (t : List Real) :
+    rsum f a (y :: t) = f a * (y - a) + rsum f y t unfolding rsum := rfl
+
+/-- The end point of a partition. -/
+def lastPt : Real → List Real → Real
+  | a, [] => a
+  | _, y :: t => lastPt y t
+
+theorem lastPt_nil (a : Real) : lastPt a [] = a unfolding lastPt := rfl
+
+theorem lastPt_cons (a y : Real) (t : List Real) : lastPt a (y :: t) = lastPt y t
+    unfolding lastPt := rfl
+
+/-- Every step is shorter than `δ`. -/
+def Fine (δ : Real) : Real → List Real → Prop
+  | _, [] => True
+  | a, y :: t => y - a < δ ∧ Fine δ y t
+
+theorem fine_nil (δ a : Real) : Fine δ a [] unfolding Fine := trivial
+
+theorem fine_cons {δ a y : Real} {t : List Real} :
+    Fine δ a (y :: t) ↔ y - a < δ ∧ Fine δ y t unfolding Fine := Iff.rfl
+
+theorem lastPt_mem : ∀ (a : Real) (ps : List Real), lastPt a ps ∈ a :: ps := by
+  intro a ps
+  revert a
+  induction ps with
+  | nil =>
+    intro a
+    rw [lastPt_nil]
+    exact List.mem_cons_self a []
+  | cons y t ih =>
+    intro a
+    rw [lastPt_cons]
+    exact List.mem_cons_of_mem a (ih y)
+
+/-- Every point of an increasing partition is `≤` its end point. -/
+theorem le_lastPt : ∀ (a : Real) (ps : List Real), Sorted (a :: ps) →
+    ∀ p, p ∈ a :: ps → p ≤ lastPt a ps := by
+  intro a ps
+  revert a
+  induction ps with
+  | nil =>
+    intro a _ p hp
+    rw [lastPt_nil, mem_singleton.mp hp]
+    exact le_refl a
+  | cons y t ih =>
+    intro a h p hp
+    have h' := sorted_cons.mp h
+    rw [lastPt_cons]
+    cases List.mem_cons.mp hp with
+    | inl e =>
+      rw [e]
+      exact le_trans _ _ _ (h'.left y (List.mem_cons_self y t))
+        (ih y h'.right y (List.mem_cons_self y t))
+    | inr hp' => exact ih y h'.right p hp'
+
+theorem lastPt_append (a y : Real) (l₁ l₂ : List Real) :
+    lastPt a (l₁ ++ y :: l₂) = lastPt y l₂ := by
+  revert a
+  induction l₁ with
+  | nil =>
+    intro a
+    rw [List.nil_append, lastPt_cons]
+  | cons z l ih =>
+    intro a
+    rw [List.cons_append, lastPt_cons]
+    exact ih z
+
+theorem rsum_append (f : Real → Real) (a y : Real) (l₁ l₂ : List Real) :
+    rsum f a (l₁ ++ y :: l₂) = rsum f a (l₁ ++ [y]) + rsum f y l₂ := by
+  revert a
+  induction l₁ with
+  | nil =>
+    intro a
+    rw [List.nil_append, List.nil_append, rsum_cons, rsum_cons, rsum_nil]
+    ring
+  | cons z l ih =>
+    intro a
+    rw [List.cons_append, List.cons_append, rsum_cons, rsum_cons, ih z]
+    ring
+
+/-- **Local estimate**: `|f − c| ≤ ε` at the division points ⇒ `|S − c·(b − a)| ≤ ε·(b − a)`. -/
+theorem rsum_local (f : Real → Real) (c ε : Real) :
+    ∀ (a : Real) (ps : List Real), Sorted (a :: ps) →
+    (∀ p, p ∈ a :: ps → abs (f p - c) ≤ ε) →
+    abs (rsum f a ps - c * (lastPt a ps - a)) ≤ ε * (lastPt a ps - a) := by
+  intro a ps
+  revert a
+  induction ps with
+  | nil =>
+    intro a _ _
+    rw [rsum_nil, lastPt_nil]
+    have e1 : (0 : Real) - c * (a - a) = 0 := by ring
+    have e2 : ε * (a - a) = 0 := by ring
+    rw [e1, e2, abs_zero]
+    exact le_refl 0
+  | cons y t ih =>
+    intro a h hc
+    have h' := sorted_cons.mp h
+    have ih' := ih y h'.right (fun p hp => hc p (List.mem_cons_of_mem a hp))
+    have hya : 0 ≤ y - a := sub_nonneg (h'.left y (List.mem_cons_self y t))
+    rw [rsum_cons, lastPt_cons]
+    have e : f a * (y - a) + rsum f y t - c * (lastPt y t - a)
+        = (f a - c) * (y - a) + (rsum f y t - c * (lastPt y t - y)) := by
+      ring
+    rw [e]
+    have t1 := abs_triangle ((f a - c) * (y - a)) (rsum f y t - c * (lastPt y t - y))
+    have t2 : abs ((f a - c) * (y - a)) ≤ ε * (y - a) := by
+      rw [abs_mul, abs_of_nonneg hya]
+      exact mul_le_mul_right (hc a (List.mem_cons_self a (y :: t))) hya
+    linarith
+
+/-- **Refinement estimate**: if on `[lo, hi]` "distance `< δ` ⇒ values within `ε`", each step of
+    `ps` is `< δ`, and the increasing list `zs` contains every point of `ps` and has the same
+    end point, then `|S(zs) − S(ps)| ≤ ε·(b − a)`. -/
+theorem rsum_refine {f : Real → Real} {lo hi ε δ : Real} (hε : 0 ≤ ε)
+    (hu : ∀ p q, lo ≤ p → p ≤ hi → lo ≤ q → q ≤ hi → abs (p - q) < δ → abs (f p - f q) ≤ ε) :
+    ∀ (ps : List Real) (a : Real) (zs : List Real),
+    Sorted (a :: ps) → Sorted (a :: zs) → Fine δ a ps →
+    (∀ p, p ∈ ps → p ∈ a :: zs) → lastPt a zs = lastPt a ps →
+    (∀ p, p ∈ a :: zs → lo ≤ p ∧ p ≤ hi) →
+    abs (rsum f a zs - rsum f a ps) ≤ ε * (lastPt a ps - a) := by
+  intro ps
+  induction ps with
+  | nil =>
+    -- the end point is `a`: every point of `zs` equals `a`, and the Riemann sum is `0`
+    intro a zs _ hz _ _ hlast _
+    have hlast' : lastPt a zs = a := by
+      rw [hlast, lastPt_nil]
+    have hall : ∀ p, p ∈ a :: zs → abs (f p - f a) ≤ ε := by
+      intro p hp
+      have h1 := le_lastPt a zs hz p hp
+      rw [hlast'] at h1
+      have h2 : a ≤ p := by
+        cases List.mem_cons.mp hp with
+        | inl e =>
+          rw [e]
+          exact le_refl a
+        | inr hp' => exact (sorted_cons.mp hz).left p hp'
+      rw [le_antisymm _ _ h1 h2, Ring.sub_self, abs_zero]
+      exact hε
+    have h := rsum_local f (f a) ε a zs hz hall
+    rw [hlast'] at h
+    have e1 : f a * (a - a) = 0 := by ring
+    have e2 : ε * (a - a) = 0 := by ring
+    rw [e1, e2] at h
+    rw [rsum_nil, lastPt_nil, e2]
+    exact h
+  | cons x₁ rest ih =>
+    intro a zs hps hz hfine hmem hlast hbd
+    have hps' := sorted_cons.mp hps
+    have hax : a ≤ x₁ := hps'.left x₁ (List.mem_cons_self x₁ rest)
+    have hfine' := fine_cons.mp hfine
+    have hrestmem : ∀ p, p ∈ rest → p ∈ a :: zs :=
+      fun p hp => hmem p (List.mem_cons_of_mem x₁ hp)
+    rw [lastPt_cons] at hlast
+    rw [rsum_cons, lastPt_cons]
+    cases List.mem_cons.mp (hmem x₁ (List.mem_cons_self x₁ rest)) with
+    | inl hxa =>
+      -- `x₁ = a`
+      subst hxa
+      have ih' := ih x₁ zs hps'.right hz hfine'.right hrestmem hlast hbd
+      have e : rsum f x₁ zs - (f x₁ * (x₁ - x₁) + rsum f x₁ rest)
+          = rsum f x₁ zs - rsum f x₁ rest := by ring
+      rw [e]
+      exact ih'
+    | inr hx =>
+      obtain ⟨pre, post, hsplit⟩ := List.append_of_mem hx
+      subst hsplit
+      have hz' := sorted_cons.mp hz
+      have hsplitP := (sorted_append pre (x₁ :: post)).mp hz'.right
+      have hpost : Sorted (x₁ :: post) := hsplitP.right.left
+      -- the chunk `a :: pre ++ [x₁]` lies in `[a, x₁]`
+      have hle1 : ∀ p, p ∈ pre → p ≤ x₁ :=
+        fun p hp => hsplitP.right.right p hp x₁ (List.mem_cons_self x₁ post)
+      have hchunkP : Sorted (a :: (pre ++ [x₁])) := by
+        refine sorted_cons.mpr ⟨fun p hp => hz'.left p ?_, (sorted_append pre [x₁]).mpr
+          ⟨hsplitP.left, sorted_singleton x₁, fun p hp q hq => ?_⟩⟩
+        · cases List.mem_append.mp hp with
+          | inl h => exact List.mem_append_left _ h
+          | inr h =>
+            rw [mem_singleton.mp h]
+            exact List.mem_append_right pre (List.mem_cons_self x₁ post)
+        · rw [mem_singleton.mp hq]
+          exact hle1 p hp
+      have hchunk : ∀ p, p ∈ a :: (pre ++ [x₁]) → abs (f p - f a) ≤ ε := by
+        intro p hp
+        have hpz : p ∈ a :: (pre ++ x₁ :: post) := by
+          cases List.mem_cons.mp hp with
+          | inl e =>
+            rw [e]
+            exact List.mem_cons_self a _
+          | inr hp' =>
+            cases List.mem_append.mp hp' with
+            | inl h => exact List.mem_cons_of_mem a (List.mem_append_left _ h)
+            | inr h =>
+              rw [mem_singleton.mp h]
+              exact List.mem_cons_of_mem a (List.mem_append_right pre (List.mem_cons_self x₁ post))
+        have hap : a ≤ p := by
+          cases List.mem_cons.mp hpz with
+          | inl e =>
+            rw [e]
+            exact le_refl a
+          | inr h => exact hz'.left p h
+        have hpx : p ≤ x₁ := by
+          cases List.mem_cons.mp hp with
+          | inl e =>
+            rw [e]
+            exact hax
+          | inr hp' =>
+            cases List.mem_append.mp hp' with
+            | inl h => exact hle1 p h
+            | inr h =>
+              rw [mem_singleton.mp h]
+              exact le_refl x₁
+        refine hu p a (hbd p hpz).left (hbd p hpz).right (hbd a (List.mem_cons_self a _)).left
+          (hbd a (List.mem_cons_self a _)).right ?_
+        rw [abs_of_nonneg (sub_nonneg hap)]
+        linarith
+      have hloc := rsum_local f (f a) ε a (pre ++ [x₁]) hchunkP hchunk
+      rw [lastPt_append a x₁ pre [], lastPt_nil] at hloc
+      -- the rest, by induction
+      have hmem2 : ∀ p, p ∈ rest → p ∈ x₁ :: post := by
+        intro p hp
+        have hp1 := hrestmem p hp
+        have hxp : x₁ ≤ p := (sorted_cons.mp hps'.right).left p hp
+        cases List.mem_cons.mp hp1 with
+        | inl e =>
+          have hpx : p = x₁ := le_antisymm _ _ (by rw [e]; exact hax) hxp
+          rw [hpx]
+          exact List.mem_cons_self x₁ post
+        | inr h =>
+          cases List.mem_append.mp h with
+          | inl h' =>
+            rw [le_antisymm _ _ (hle1 p h') hxp]
+            exact List.mem_cons_self x₁ post
+          | inr h' => exact h'
+      have hlast2 : lastPt x₁ post = lastPt x₁ rest := by
+        rw [lastPt_append] at hlast
+        exact hlast
+      have hbd2 : ∀ p, p ∈ x₁ :: post → lo ≤ p ∧ p ≤ hi :=
+        fun p hp => hbd p (List.mem_cons_of_mem a (List.mem_append_right pre hp))
+      have ih' := ih x₁ post hps'.right hpost hfine'.right hmem2 hlast2 hbd2
+      rw [rsum_append]
+      have e : rsum f a (pre ++ [x₁]) + rsum f x₁ post - (f a * (x₁ - a) + rsum f x₁ rest)
+          = (rsum f a (pre ++ [x₁]) - f a * (x₁ - a)) + (rsum f x₁ post - rsum f x₁ rest) := by
+        ring
+      rw [e]
+      have t1 := abs_triangle (rsum f a (pre ++ [x₁]) - f a * (x₁ - a))
+        (rsum f x₁ post - rsum f x₁ rest)
+      linarith
+
+/-! ## A common refinement: insertion sort -/
+
+/-- Insert `x` into an increasing list. -/
+noncomputable def insR (x : Real) : List Real → List Real
+  | [] => [x]
+  | y :: t => if x ≤ y then x :: y :: t else y :: insR x t
+
+theorem insR_nil (x : Real) : insR x [] = [x] unfolding insR := rfl
+
+theorem insR_cons (x y : Real) (t : List Real) :
+    insR x (y :: t) = if x ≤ y then x :: y :: t else y :: insR x t unfolding insR := rfl
+
+/-- Insertion sort. -/
+noncomputable def sortR : List Real → List Real
+  | [] => []
+  | p :: ps => insR p (sortR ps)
+
+theorem sortR_nil : sortR [] = [] unfolding sortR := rfl
+
+theorem sortR_cons (p : Real) (ps : List Real) : sortR (p :: ps) = insR p (sortR ps)
+    unfolding sortR := rfl
+
+theorem mem_insR (x : Real) : ∀ (l : List Real) (p : Real), p ∈ insR x l ↔ p = x ∨ p ∈ l := by
+  intro l
+  induction l with
+  | nil =>
+    intro p
+    rw [insR_nil]
+    constructor
+    · intro h
+      exact Or.inl (mem_singleton.mp h)
+    · intro h
+      cases h with
+      | inl e => exact mem_singleton.mpr e
+      | inr h' => exact absurd h' (List.not_mem_nil p)
+  | cons y t ih =>
+    intro p
+    rw [insR_cons]
+    by_cases hxy : x ≤ y
+    · rw [if_pos hxy]
+      exact List.mem_cons
+    · rw [if_neg hxy]
+      constructor
+      · intro h
+        cases List.mem_cons.mp h with
+        | inl e => exact Or.inr (List.mem_cons.mpr (Or.inl e))
+        | inr h' =>
+          cases (ih p).mp h' with
+          | inl e => exact Or.inl e
+          | inr h'' => exact Or.inr (List.mem_cons_of_mem y h'')
+      · intro h
+        cases h with
+        | inl e => exact List.mem_cons_of_mem y ((ih p).mpr (Or.inl e))
+        | inr h' =>
+          cases List.mem_cons.mp h' with
+          | inl e => exact List.mem_cons.mpr (Or.inl e)
+          | inr h'' => exact List.mem_cons_of_mem y ((ih p).mpr (Or.inr h''))
+
+theorem sorted_insR (x : Real) : ∀ (l : List Real), Sorted l → Sorted (insR x l) := by
+  intro l
+  induction l with
+  | nil =>
+    intro _
+    rw [insR_nil]
+    exact sorted_singleton x
+  | cons y t ih =>
+    intro h
+    have h' := sorted_cons.mp h
+    rw [insR_cons]
+    by_cases hxy : x ≤ y
+    · rw [if_pos hxy]
+      refine sorted_cons.mpr ⟨fun p hp => ?_, h⟩
+      cases List.mem_cons.mp hp with
+      | inl e =>
+        rw [e]
+        exact hxy
+      | inr hp' => exact le_trans _ _ _ hxy (h'.left p hp')
+    · rw [if_neg hxy]
+      refine sorted_cons.mpr ⟨fun p hp => ?_, ih h'.right⟩
+      cases (mem_insR x t p).mp hp with
+      | inl e =>
+        rw [e]
+        exact le_of_lt (lt_of_not_ge hxy)
+      | inr hp' => exact h'.left p hp'
+
+theorem mem_sortR : ∀ (l : List Real) (p : Real), p ∈ sortR l ↔ p ∈ l := by
+  intro l
+  induction l with
+  | nil =>
+    intro p
+    rw [sortR_nil]
+  | cons x t ih =>
+    intro p
+    rw [sortR_cons, mem_insR, List.mem_cons, ih p]
+
+theorem sorted_sortR : ∀ (l : List Real), Sorted (sortR l) := by
+  intro l
+  induction l with
+  | nil =>
+    rw [sortR_nil]
+    exact sorted_nil
+  | cons x t ih =>
+    rw [sortR_cons]
+    exact sorted_insR x _ ih
+
+/-- **Two fine partitions have close Riemann sums**: `ps`, `qs` partitions of `[a, b]` with steps
+    `< δ` ⇒ `|S(ps) − S(qs)| ≤ 2ε·(b − a)`. The common refinement is `sortR (ps ++ qs)`. -/
+theorem rsum_close {f : Real → Real} {a b ε δ : Real} (hε : 0 ≤ ε)
+    (hu : ∀ p q, a ≤ p → p ≤ b → a ≤ q → q ≤ b → abs (p - q) < δ → abs (f p - f q) ≤ ε)
+    {ps qs : List Real} (hp : Sorted (a :: ps)) (hq : Sorted (a :: qs))
+    (hpf : Fine δ a ps) (hqf : Fine δ a qs) (hpl : lastPt a ps = b) (hql : lastPt a qs = b) :
+    abs (rsum f a ps - rsum f a qs) ≤ (ε + ε) * (b - a) := by
+  have hmemz : ∀ p, p ∈ sortR (ps ++ qs) ↔ p ∈ ps ∨ p ∈ qs := by
+    intro p
+    rw [mem_sortR, List.mem_append]
+  have hge : ∀ p, p ∈ sortR (ps ++ qs) → a ≤ p := by
+    intro p hp'
+    cases (hmemz p).mp hp' with
+    | inl h => exact (sorted_cons.mp hp).left p h
+    | inr h => exact (sorted_cons.mp hq).left p h
+  have hle : ∀ p, p ∈ sortR (ps ++ qs) → p ≤ b := by
+    intro p hp'
+    cases (hmemz p).mp hp' with
+    | inl h =>
+      rw [← hpl]
+      exact le_lastPt a ps hp p (List.mem_cons_of_mem a h)
+    | inr h =>
+      rw [← hql]
+      exact le_lastPt a qs hq p (List.mem_cons_of_mem a h)
+  have hz : Sorted (a :: sortR (ps ++ qs)) := sorted_cons.mpr ⟨hge, sorted_sortR _⟩
+  have hab : a ≤ b := by
+    rw [← hpl]
+    exact le_lastPt a ps hp a (List.mem_cons_self a ps)
+  have hbd : ∀ p, p ∈ a :: sortR (ps ++ qs) → a ≤ p ∧ p ≤ b := by
+    intro p hp'
+    cases List.mem_cons.mp hp' with
+    | inl e =>
+      rw [e]
+      exact ⟨le_refl a, hab⟩
+    | inr h => exact ⟨hge p h, hle p h⟩
+  have hlastz : lastPt a (sortR (ps ++ qs)) = b := by
+    refine le_antisymm _ _ (hbd _ (lastPt_mem a _)).right (le_lastPt a _ hz b ?_)
+    have hb := lastPt_mem a ps
+    rw [hpl] at hb
+    cases List.mem_cons.mp hb with
+    | inl e =>
+      rw [e]
+      exact List.mem_cons_self a _
+    | inr h => exact List.mem_cons_of_mem a ((hmemz b).mpr (Or.inl h))
+  have h1 := rsum_refine hε hu ps a (sortR (ps ++ qs)) hp hz hpf
+    (fun p h => List.mem_cons_of_mem a ((hmemz p).mpr (Or.inl h))) (by rw [hlastz, hpl]) hbd
+  have h2 := rsum_refine hε hu qs a (sortR (ps ++ qs)) hq hz hqf
+    (fun p h => List.mem_cons_of_mem a ((hmemz p).mpr (Or.inr h))) (by rw [hlastz, hql]) hbd
+  rw [hpl] at h1
+  rw [hql] at h2
+  have a1 := abs_le.mp h1
+  have a2 := abs_le.mp h2
+  exact abs_le.mpr ⟨by linarith, by linarith⟩
+
+/-! ## Algebra of Riemann sums -/
+
+theorem rsum_add (f g : Real → Real) : ∀ (a : Real) (ps : List Real),
+    rsum (fun x => f x + g x) a ps = rsum f a ps + rsum g a ps := by
+  intro a ps
+  revert a
+  induction ps with
+  | nil =>
+    intro a
+    rw [rsum_nil, rsum_nil, rsum_nil]
+    ring
+  | cons y t ih =>
+    intro a
+    rw [rsum_cons, rsum_cons, rsum_cons, ih y]
+    show (f a + g a) * (y - a) + (rsum f y t + rsum g y t)
+      = f a * (y - a) + rsum f y t + (g a * (y - a) + rsum g y t)
+    ring
+
+theorem rsum_const_mul (c : Real) (f : Real → Real) : ∀ (a : Real) (ps : List Real),
+    rsum (fun x => c * f x) a ps = c * rsum f a ps := by
+  intro a ps
+  revert a
+  induction ps with
+  | nil =>
+    intro a
+    rw [rsum_nil, rsum_nil]
+    ring
+  | cons y t ih =>
+    intro a
+    rw [rsum_cons, rsum_cons, ih y]
+    show c * f a * (y - a) + c * rsum f y t = c * (f a * (y - a) + rsum f y t)
+    ring
+
+/-- A constant function: `Σ c·Δxᵢ = c·(b − a)`. -/
+theorem rsum_const (c : Real) : ∀ (a : Real) (ps : List Real),
+    rsum (fun _ => c) a ps = c * (lastPt a ps - a) := by
+  intro a ps
+  revert a
+  induction ps with
+  | nil =>
+    intro a
+    rw [rsum_nil, lastPt_nil]
+    ring
+  | cons y t ih =>
+    intro a
+    rw [rsum_cons, ih y, lastPt_cons]
+    show c * (y - a) + c * (lastPt y t - y) = c * (lastPt y t - a)
+    ring
+
+/-- `f ≤ g` at the division points ⇒ `S(f) ≤ S(g)`. -/
+theorem rsum_mono {f g : Real → Real} : ∀ (a : Real) (ps : List Real),
+    Sorted (a :: ps) → (∀ p, p ∈ a :: ps → f p ≤ g p) →
+    rsum f a ps ≤ rsum g a ps := by
+  intro a ps
+  revert a
+  induction ps with
+  | nil =>
+    intro a _ _
+    rw [rsum_nil, rsum_nil]
+    exact le_refl _
+  | cons y t ih =>
+    intro a h hfg
+    have h' := sorted_cons.mp h
+    rw [rsum_cons, rsum_cons]
+    refine add_le_add (mul_le_mul_right (hfg a (List.mem_cons_self a _))
+      (sub_nonneg (h'.left y (List.mem_cons_self y t)))) ?_
+    exact ih y h'.right (fun p hp => hfg p (List.mem_cons_of_mem a hp))
+
+/-- Joining two partitions: `S([a, b] ++ [b, c]) = S([a, b]) + S([b, c])`. -/
+theorem rsum_concat (f : Real → Real) : ∀ (a : Real) (ps qs : List Real),
+    rsum f a (ps ++ qs) = rsum f a ps + rsum f (lastPt a ps) qs := by
+  intro a ps qs
+  revert a
+  induction ps with
+  | nil =>
+    intro a
+    rw [List.nil_append, rsum_nil, lastPt_nil]
+    ring
+  | cons y t ih =>
+    intro a
+    rw [List.cons_append, rsum_cons, rsum_cons, ih y, lastPt_cons]
+    ring
+
+theorem lastPt_concat : ∀ (a : Real) (ps qs : List Real),
+    lastPt a (ps ++ qs) = lastPt (lastPt a ps) qs := by
+  intro a ps qs
+  revert a
+  induction ps with
+  | nil =>
+    intro a
+    rw [List.nil_append, lastPt_nil]
+  | cons y t ih =>
+    intro a
+    rw [List.cons_append, lastPt_cons, lastPt_cons]
+    exact ih y
+
+theorem pairwise_concat {a : Real} {ps qs : List Real} (hp : Sorted (a :: ps))
+    (hq : Sorted (lastPt a ps :: qs)) : Sorted (a :: (ps ++ qs)) := by
+  have hle := le_lastPt a ps hp
+  have hq' := sorted_cons.mp hq
+  have hmid : ∀ p, p ∈ a :: ps → ∀ q, q ∈ qs → p ≤ q := fun p hp' q hq'' =>
+    le_trans _ _ _ (hle p hp') (hq'.left q hq'')
+  have h := (sorted_append (a :: ps) qs).mpr ⟨hp, hq'.right, hmid⟩
+  rw [List.cons_append] at h
+  exact h
+
+theorem fine_concat {δ : Real} : ∀ (a : Real) (ps qs : List Real),
+    Fine δ a ps → Fine δ (lastPt a ps) qs → Fine δ a (ps ++ qs) := by
+  intro a ps qs
+  revert a
+  induction ps with
+  | nil =>
+    intro a _ hq
+    rw [List.nil_append]
+    rw [lastPt_nil] at hq
+    exact hq
+  | cons y t ih =>
+    intro a hp hq
+    rw [List.cons_append]
+    rw [lastPt_cons] at hq
+    have hp' := fine_cons.mp hp
+    exact fine_cons.mpr ⟨hp'.left, ih y hp'.right hq⟩
+
+/-! ## Uniform partitions -/
+
+/-- The equally spaced points `a + h, a + 2h, …, a + n·h`. -/
+noncomputable def unifPts (a h : Real) : Nat → List Real
+  | 0 => []
+  | n + 1 => (a + h) :: unifPts (a + h) h n
+
+theorem unifPts_zero (a h : Real) : unifPts a h 0 = [] unfolding unifPts := rfl
+
+theorem unifPts_succ (a h : Real) (n : Nat) :
+    unifPts a h (n + 1) = (a + h) :: unifPts (a + h) h n unfolding unifPts := rfl
+
+theorem unif_lastPt (h : Real) : ∀ (a : Real) (n : Nat),
+    lastPt a (unifPts a h n) = a + natCast n * h := by
+  intro a n
+  revert a
+  induction n with
+  | zero =>
+    intro a
+    rw [unifPts_zero, lastPt_nil, natCast_zero]
+    ring
+  | succ n ih =>
+    intro a
+    rw [unifPts_succ, lastPt_cons, ih (a + h), natCast_succ]
+    ring
+
+theorem unif_ge {h : Real} (hh : 0 ≤ h) : ∀ (a : Real) (n : Nat) (p : Real),
+    p ∈ unifPts a h n → a ≤ p := by
+  intro a n
+  revert a
+  induction n with
+  | zero =>
+    intro a p hp
+    rw [unifPts_zero] at hp
+    exact absurd hp (List.not_mem_nil p)
+  | succ n ih =>
+    intro a p hp
+    rw [unifPts_succ] at hp
+    have ha : a ≤ a + h := le_add_of_nonneg_right hh
+    cases List.mem_cons.mp hp with
+    | inl e =>
+      rw [e]
+      exact ha
+    | inr hp' => exact le_trans _ _ _ ha (ih (a + h) p hp')
+
+theorem unif_sorted {h : Real} (hh : 0 ≤ h) : ∀ (a : Real) (n : Nat),
+    Sorted (a :: unifPts a h n) := by
+  intro a n
+  revert a
+  induction n with
+  | zero =>
+    intro a
+    rw [unifPts_zero]
+    exact sorted_singleton a
+  | succ n ih =>
+    intro a
+    refine sorted_cons.mpr ⟨fun p hp => unif_ge hh a (n + 1) p hp, ?_⟩
+    rw [unifPts_succ]
+    exact ih (a + h)
+
+theorem unif_fine {h δ : Real} (hhδ : h < δ) : ∀ (a : Real) (n : Nat), Fine δ a (unifPts a h n) := by
+  intro a n
+  revert a
+  induction n with
+  | zero =>
+    intro a
+    rw [unifPts_zero]
+    exact fine_nil δ a
+  | succ n ih =>
+    intro a
+    rw [unifPts_succ]
+    exact fine_cons.mpr ⟨by linarith, ih (a + h)⟩
+
+theorem natCast_succ_pos (n : Nat) : (0 : Real) < natCast n + 1 :=
+  lt_of_le_of_lt (natCast_nonneg n) (lt_add_one _)
+
+/-- The step `(b − a)/(n + 1)` of the partition of `[a, b]` into `n + 1` equal parts. -/
+noncomputable def step (a b : Real) (n : Nat) : Real := (b - a) * inv (natCast n + 1)
+
+theorem step_eq (a b : Real) (n : Nat) : step a b n = (b - a) * inv (natCast n + 1)
+    unfolding step := rfl
+
+/-- The partition of `[a, b]` into `n + 1` equal parts. -/
+noncomputable def unif (a b : Real) (n : Nat) : List Real := unifPts a (step a b n) (n + 1)
+
+theorem unif_eq (a b : Real) (n : Nat) : unif a b n = unifPts a (step a b n) (n + 1)
+    unfolding unif := rfl
+
+theorem step_nonneg {a b : Real} (hab : a ≤ b) (n : Nat) : 0 ≤ step a b n := by
+  rw [step_eq]
+  exact mul_nonneg (sub_nonneg hab) (le_of_lt (inv_pos (natCast_succ_pos n)))
+
+theorem unif_last (a b : Real) (n : Nat) : lastPt a (unif a b n) = b := by
+  rw [unif_eq, unif_lastPt, step_eq, natCast_succ]
+  have hmi := Field.mul_inv_cancel _ (Ne.symm (natCast_succ_pos n).right)
+  have k : a + (natCast n + 1) * ((b - a) * inv (natCast n + 1)) - b
+      = (b - a) * ((natCast n + 1) * inv (natCast n + 1) - 1) := by ring
+  rw [hmi] at k
+  linarith
+
+theorem unif_sorted' {a b : Real} (hab : a ≤ b) (n : Nat) : Sorted (a :: unif a b n) := by
+  rw [unif_eq]
+  exact unif_sorted (step_nonneg hab n) a (n + 1)
+
+/-- The step tends to `0`: `∀ δ > 0, ∃ N, ∀ n ≥ N, step < δ`. -/
+theorem step_small (a b : Real) {δ : Real} (hδ : 0 < δ) :
+    ∃ N, ∀ n, N ≤ n → abs (step a b n) < δ := by
+  have h := seq_const_mul (b - a) seq_inv_nat
+  unfold SeqTendsTo at h
+  obtain ⟨N, hN⟩ := h δ hδ
+  refine ⟨N, fun n hn => ?_⟩
+  have h1 : abs ((b - a) * inv (natCast n + 1) - (b - a) * 0) < δ := hN n hn
+  have e : (b - a) * inv (natCast n + 1) - (b - a) * 0 = step a b n := by
+    rw [step_eq]
+    ring
+  rw [e] at h1
+  exact h1
+
+/-! ## The definition of the integral -/
+
+/-- The Riemann sums of the equal partitions. -/
+noncomputable def R (f : Real → Real) (a b : Real) (n : Nat) : Real := rsum f a (unif a b n)
+
+theorem R_eq (f : Real → Real) (a b : Real) (n : Nat) : R f a b n = rsum f a (unif a b n)
+    unfolding R := rfl
+
+/-- **The Riemann integral** `∫ₐᵇ f`: the limit of the Riemann sums of the equal partitions (it
+    exists for continuous `f`, see `R_tendsTo`). -/
+noncomputable def integral (f : Real → Real) (a b : Real) : Real :=
+  if h : ∃ L, SeqTendsTo (R f a b) L then Classical.choose h else 0
+
+/-- Uniform continuity ⇒ for a given `ε` there is a `δ` such that any two partitions with steps
+    `< δ` have sums within `2ε(b − a)`. -/
+theorem close_of_cont {f : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    {ε : Real} (hε : 0 < ε) : ∃ δ, 0 < δ ∧ ∀ ps qs : List Real,
+    Sorted (a :: ps) → Sorted (a :: qs) →
+    Fine δ a ps → Fine δ a qs → lastPt a ps = b → lastPt a qs = b →
+    abs (rsum f a ps - rsum f a qs) ≤ (ε + ε) * (b - a) := by
+  have hu := heine_cantor hab hf
+  unfold UniformContinuousOn at hu
+  obtain ⟨δ, hδ, hu'⟩ := hu ε hε
+  exact ⟨δ, hδ, fun ps qs hp hq hpf hqf hpl hql =>
+    rsum_close (le_of_lt hε) (fun p q h1 h2 h3 h4 h5 => le_of_lt (hu' p q h1 h2 h3 h4 h5))
+      hp hq hpf hqf hpl hql⟩
+
+/-- `|x| ≤ ε·K` for every `ε > 0` ⇒ `x = 0`. -/
+theorem eq_zero_of_abs_le {x K : Real} (hK : 0 ≤ K) (h : ∀ ε, 0 < ε → abs x ≤ ε * K) : x = 0 := by
+  apply by_contra
+  intro hx
+  have hpos := abs_pos_of_ne hx
+  have hK1 : 0 < K + 1 := by linarith
+  have hε : 0 < abs x * inv (K + 1) := mul_pos hpos (inv_pos hK1)
+  have h1 := h _ hε
+  have h2 : abs x * inv (K + 1) * K < abs x * inv (K + 1) * (K + 1) :=
+    mul_lt_mul_left (lt_add_one K) hε
+  have hmi := Field.inv_mul_cancel _ (Ne.symm hK1.right)
+  have k : abs x * inv (K + 1) * (K + 1) = abs x * (inv (K + 1) * (K + 1)) := by ring
+  rw [hmi] at k
+  linarith
+
+/-- **Continuous ⇒ the equal Riemann sums converge** (Cauchy criterion). -/
+theorem R_cauchy {f : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b) :
+    ∃ L, SeqTendsTo (R f a b) L := by
+  apply tendsTo_of_cauchy
+  unfold IsCauchy
+  intro ε hε
+  -- choose `ε₀` with `2ε₀(b − a) < ε`
+  have hK : 0 < (b - a + 1) + (b - a + 1) := by
+    have := sub_nonneg hab
+    linarith
+  obtain ⟨ε₀, hε₀e⟩ : ∃ ε₀, ε₀ = ε * inv ((b - a + 1) + (b - a + 1)) := ⟨_, rfl⟩
+  have hε₀ : 0 < ε₀ := by
+    rw [hε₀e]
+    exact mul_pos hε (inv_pos hK)
+  have hε₀K : ε₀ * ((b - a + 1) + (b - a + 1)) = ε := by
+    rw [hε₀e, Ring.mul_assoc, Field.inv_mul_cancel _ (Ne.symm hK.right), Ring.mul_one]
+  obtain ⟨δ, hδ, hclose⟩ := close_of_cont hab hf hε₀
+  obtain ⟨N, hN⟩ := step_small a b hδ
+  refine ⟨N, fun m n hm hn => ?_⟩
+  rw [R_eq, R_eq]
+  have hmn := hclose _ _ (unif_sorted' hab m) (unif_sorted' hab n)
+    (by rw [unif_eq]; exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN m hm)) a (m + 1))
+    (by rw [unif_eq]; exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN n hn)) a (n + 1))
+    (unif_last a b m) (unif_last a b n)
+  linarith
+
+/-- Continuous ⇒ the equal Riemann sums converge to the integral. -/
+theorem R_tendsTo {f : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b) :
+    SeqTendsTo (R f a b) (integral f a b) := by
+  have h := R_cauchy hab hf
+  unfold integral
+  rw [dif_pos h]
+  exact Classical.choose_spec h
+
+/-- The equal Riemann sums converge to `L` ⇒ the integral is `L`. -/
+theorem integral_eq_of_tendsTo {f : Real → Real} {a b L : Real} (h : SeqTendsTo (R f a b) L) :
+    integral f a b = L := by
+  have hex : ∃ L, SeqTendsTo (R f a b) L := ⟨L, h⟩
+  unfold integral
+  rw [dif_pos hex]
+  exact seq_unique (Classical.choose_spec hex) h
+
+/-- Shifting by `N`: `uₙ → L` ⇒ `uₙ₊N → L`. -/
+theorem seq_shift' (N : Nat) {u : Nat → Real} {L : Real} (hu : SeqTendsTo u L) :
+    SeqTendsTo (fun n => u (n + N)) L := by
+  unfold SeqTendsTo at hu
+  unfold SeqTendsTo
+  intro ε hε
+  obtain ⟨M, hM⟩ := hu ε hε
+  exact ⟨M, fun n hn => hM (n + N) (by omega)⟩
+
+/-- Every `|uₙ| ≤ K` and `uₙ → L` ⇒ `|L| ≤ K`. -/
+theorem abs_le_of_tendsTo {u : Nat → Real} {L K : Real} (hu : SeqTendsTo u L)
+    (h : ∀ n, abs (u n) ≤ K) : abs L ≤ K := by
+  have hle := Series.lim_le_of_le (fun n => le_trans _ _ _ (le_abs_self _) (h n)) hu
+  have hge := Series.lim_le_of_le (fun n => le_trans _ _ _ (neg_le_abs_self _) (h n)) (seq_neg hu)
+  exact abs_le.mpr ⟨by linarith, hle⟩
+
+/-- The points of an equal partition lie in `[a, b]`. -/
+theorem unif_bounds {a b : Real} (hab : a ≤ b) (n : Nat) (p : Real) (hp : p ∈ a :: unif a b n) :
+    a ≤ p ∧ p ≤ b := by
+  refine ⟨?_, ?_⟩
+  · cases List.mem_cons.mp hp with
+    | inl e =>
+      rw [e]
+      exact le_refl a
+    | inr h => exact (sorted_cons.mp (unif_sorted' hab n)).left p h
+  · rw [← unif_last a b n]
+    exact le_lastPt a _ (unif_sorted' hab n) p hp
+
+/-- **The Riemann sum of every fine enough partition is close to the integral**. -/
+theorem integral_approx {f : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    {ε : Real} (hε : 0 < ε) : ∃ δ, 0 < δ ∧ ∀ ps : List Real,
+    Sorted (a :: ps) → Fine δ a ps → lastPt a ps = b →
+    abs (rsum f a ps - integral f a b) ≤ (ε + ε) * (b - a) := by
+  obtain ⟨δ, hδ, hclose⟩ := close_of_cont hab hf hε
+  obtain ⟨N, hN⟩ := step_small a b hδ
+  refine ⟨δ, hδ, fun ps hp hpf hpl => ?_⟩
+  have hlim : SeqTendsTo (fun n => rsum f a ps + -R f a b (n + N))
+      (rsum f a ps + -integral f a b) :=
+    seq_add (seq_const (rsum f a ps)) (seq_neg (seq_shift' N (R_tendsTo hab hf)))
+  have h := abs_le_of_tendsTo hlim (fun n => by
+    show abs (rsum f a ps - R f a b (n + N)) ≤ (ε + ε) * (b - a)
+    rw [R_eq]
+    exact hclose ps _ hp (unif_sorted' hab (n + N)) hpf
+      (by
+        rw [unif_eq]
+        exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN (n + N) (by omega))) a _)
+      hpl (unif_last a b _))
+  exact h
+
+/-! ## Properties of the integral -/
+
+/-- **The integral of a constant**: `∫ₐᵇ c = c·(b − a)`. -/
+theorem integral_const (c a b : Real) : integral (fun _ => c) a b = c * (b - a) := by
+  apply integral_eq_of_tendsTo
+  have e : R (fun _ => c) a b = fun _ => c * (b - a) := by
+    apply funext
+    intro n
+    rw [R_eq, rsum_const, unif_last]
+  rw [e]
+  exact seq_const _
+
+/-- **Linearity**: `∫ (f + g) = ∫ f + ∫ g`. -/
+theorem integral_add {f g : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (hg : ContinuousOn g a b) :
+    integral (fun x => f x + g x) a b = integral f a b + integral g a b := by
+  apply integral_eq_of_tendsTo
+  have e : R (fun x => f x + g x) a b = fun n => R f a b n + R g a b n := by
+    apply funext
+    intro n
+    rw [R_eq, R_eq, R_eq]
+    exact rsum_add f g a _
+  rw [e]
+  exact seq_add (R_tendsTo hab hf) (R_tendsTo hab hg)
+
+/-- **Linearity**: `∫ c·f = c·∫ f`. -/
+theorem integral_const_mul (c : Real) {f : Real → Real} {a b : Real} (hab : a ≤ b)
+    (hf : ContinuousOn f a b) : integral (fun x => c * f x) a b = c * integral f a b := by
+  apply integral_eq_of_tendsTo
+  have e : R (fun x => c * f x) a b = fun n => c * R f a b n := by
+    apply funext
+    intro n
+    rw [R_eq, R_eq]
+    exact rsum_const_mul c f a _
+  rw [e]
+  exact seq_const_mul c (R_tendsTo hab hf)
+
+/-- **Monotonicity**: `f ≤ g` on `[a, b]` ⇒ `∫ f ≤ ∫ g`. -/
+theorem integral_mono {f g : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (hg : ContinuousOn g a b) (hfg : ∀ x, a ≤ x → x ≤ b → f x ≤ g x) :
+    integral f a b ≤ integral g a b := by
+  have hlim := seq_add (R_tendsTo hab hf) (seq_neg (R_tendsTo hab hg))
+  have hn : ∀ n, R f a b n + -R g a b n ≤ 0 := by
+    intro n
+    have hm := rsum_mono (f := f) (g := g) a _ (unif_sorted' hab n)
+      (fun p hp => hfg p (unif_bounds hab n p hp).left (unif_bounds hab n p hp).right)
+    rw [R_eq, R_eq]
+    linarith
+  have h := Series.lim_le_of_le hn hlim
+  linarith
+
+/-- Bounds: `m ≤ f ≤ M` on `[a, b]` ⇒ `m(b − a) ≤ ∫ f ≤ M(b − a)`. -/
+theorem integral_bounds {f : Real → Real} {a b m M : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (hm : ∀ x, a ≤ x → x ≤ b → m ≤ f x) (hM : ∀ x, a ≤ x → x ≤ b → f x ≤ M) :
+    m * (b - a) ≤ integral f a b ∧ integral f a b ≤ M * (b - a) := by
+  have hc : ∀ c : Real, ContinuousOn (fun _ => c) a b := by
+    intro c
+    unfold ContinuousOn
+    intro x _ _
+    exact continuousAt_const c x
+  refine ⟨?_, ?_⟩
+  · rw [← integral_const m a b]
+    exact integral_mono hab (hc m) hf hm
+  · rw [← integral_const M a b]
+    exact integral_mono hab hf (hc M) hM
+
+/-- **Additivity over intervals**: `∫ₐᶜ f = ∫ₐᵇ f + ∫ᵦᶜ f` (`a ≤ b ≤ c`).
+    The equal partitions of `[a, b]` and `[b, c]` joined are a fine partition of `[a, c]`; use
+    `integral_approx`. -/
+theorem integral_add_interval {f : Real → Real} {a b c : Real} (hab : a ≤ b) (hbc : b ≤ c)
+    (hf : ContinuousOn f a c) : integral f a c = integral f a b + integral f b c := by
+  have hac := le_trans _ _ _ hab hbc
+  have hf1 : ContinuousOn f a b := continuousOn_sub hf (le_refl a) hbc
+  have hf2 : ContinuousOn f b c := continuousOn_sub hf hab (le_refl c)
+  have hK : 0 ≤ (c - a) + (c - a) := add_nonneg (sub_nonneg hac) (sub_nonneg hac)
+  have key := eq_zero_of_abs_le (x := integral f a b + integral f b c + -integral f a c) hK
+    (fun ε hε => by
+      obtain ⟨δ, hδ, happ⟩ := integral_approx hac hf hε
+      obtain ⟨N₁, hN₁⟩ := step_small a b hδ
+      obtain ⟨N₂, hN₂⟩ := step_small b c hδ
+      have hlim : SeqTendsTo
+          (fun n => R f a b (n + (N₁ + N₂)) + R f b c (n + (N₁ + N₂)) + -integral f a c)
+          (integral f a b + integral f b c + -integral f a c) :=
+        seq_add (seq_add (seq_shift' (N₁ + N₂) (R_tendsTo hab hf1))
+          (seq_shift' (N₁ + N₂) (R_tendsTo hbc hf2))) (seq_neg (seq_const (integral f a c)))
+      have e2 : (ε + ε) * (c - a) = ε * ((c - a) + (c - a)) := by ring
+      rw [← e2]
+      refine abs_le_of_tendsTo hlim (fun n => ?_)
+      have hp := unif_sorted' hab (n + (N₁ + N₂))
+      have hq := unif_sorted' hbc (n + (N₁ + N₂))
+      have hla := unif_last a b (n + (N₁ + N₂))
+      have h := happ (unif a b (n + (N₁ + N₂)) ++ unif b c (n + (N₁ + N₂)))
+        (pairwise_concat hp (by rw [hla]; exact hq))
+        (fine_concat a _ _
+          (by
+            rw [unif_eq]
+            exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN₁ _ (by omega))) a _)
+          (by
+            rw [hla, unif_eq]
+            exact unif_fine (lt_of_le_of_lt (le_abs_self _) (hN₂ _ (by omega))) b _))
+        (by rw [lastPt_concat, hla, unif_last])
+      rw [rsum_concat, hla] at h
+      show abs (R f a b (n + (N₁ + N₂)) + R f b c (n + (N₁ + N₂)) - integral f a c)
+        ≤ (ε + ε) * (c - a)
+      rw [R_eq, R_eq]
+      exact h)
+  linarith
+
+end Integral
+
+end Leemath

@@ -1,0 +1,740 @@
+/-! # Leemath.CondExp
+
+**Conditional expectation on a finite probability space** (given a finite partition), and the
+definition and basic properties of **martingales**. Ported from lean-minilib's
+`Minilib/CondExp.lean`. Uses only `Real` and the ordered field structure (no completeness),
+at the level of `DiscreteProb`.
+
+Finite model: a list of sample points `xs : List Ω` and weights `w : Ω → Real` (nonnegative;
+they need not sum to 1, so both the uniform model `w ≡ 1` and a probability model `Σ w = 1`
+fit). A partition is given by a label function `c : Ω → Nat`: cell `k` is `{x | c x = k}`,
+the atoms of the sub-σ-algebra the partition generates.
+
+- `wExpect xs w X = Σ_{x∈xs} w x · X x`: the weighted expectation (with `w ≡ 1/|xs|` it is
+  `Stats.expectation`).
+- **`condExp xs w c X x`**: the weighted average of `X` over the cell of `x`,
+  `Σ_{c y = c x} w y X y / Σ_{c y = c x} w y` (`0` when the cell has weight 0).
+- **`expect_condExp`**: `E[E[X|c]] = E[X]` (the law of total expectation).
+- Linearity, **taking out what is known** (`condExp_pull_out`: a factor that is constant on
+  cells comes out), and the conditional expectation of an indicator is the **conditional
+  probability** (`condExp_indicator`).
+- **`tower`**: the tower property for nested partitions, `E[E[X|coarse]|fine] = E[X|coarse]`
+  (where the fine cell has nonzero weight), and `tower_coarse`, `E[E[Y|fine]|coarse] =
+  E[Y|coarse]`.
+- **`IsMartingale`**: a martingale for a filtration of partitions; the **expectation is
+  constant** (`martingale_expect_const`), increments have expectation zero; the **Doob
+  martingale** `Xₙ = E[Y|cₙ]` is a martingale (`doob_martingale`).
+
+Lee differences:
+- `wExpect`, `cellProb`, `cellNum`, `condExp`, `indicator`, `condProb` and `IsMartingale` are
+  opaque. They get equation lemmas, and the list sums get `nil`/`cons` lemmas
+  (`wExpect_cons`, `cellProb_cons`, `cellNum_cons`, …); most proofs are inductions on `xs`
+  with these instead of `listSum_map_congr` on `if`-lambdas (the original's `ite_eq_left` /
+  `ite_eq_right` steps are `if_pos`/`if_neg`).
+- New helpers: `cellAvg` (the cell average `cellNum / cellProb`, so that `condExp` is
+  `cellAvg ∘ c`), `cellProb_nonneg`, `cellNum_congr`, `cellNum_cell_const` (a function constant
+  on cells sums to `h k · cellProb k`), `cellNum_condExp_self`, `indic`, `cellNum_coarse`
+  (regroup a coarse cell by fine cells), `wExpect_congr`.
+- `sumRange_zero (n)` of the original clashes with `Binomial.sumRange_zero`; it is
+  `sumRange_const_zero` here.
+- `tower_coarse` is proved through `cellNum_coarse` and `cellNum_condExp_self` instead of the
+  original's long direct computation; `tower` through `cellNum_cell_const`.
+- `∀ x ∈ xs, P x` binders are written `∀ x, x ∈ xs → P x` (the same term).
+- No statement changes.
+-/
+import Leemath.DiscreteProb
+
+namespace Leemath
+
+open Leemath.Set Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField
+  Leemath.Real Leemath.Stats Leemath.Binomial Classical
+
+/-! ## Finite weighted expectation and partitions -/
+
+/-- The weighted expectation `E[X] = Σ_{x∈xs} w x · X x`. -/
+noncomputable def wExpect {Ω : Type} (xs : List Ω) (w : Ω → Real) (X : Ω → Real) : Real :=
+  listSum (xs.map fun x => w x * X x)
+
+/-- The total weight of cell `k`, `Σ_{c x = k} w x`. -/
+noncomputable def cellProb {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (k : Nat) :
+    Real :=
+  listSum (xs.map fun x => if c x = k then w x else 0)
+
+/-- The sum of `w·X` over cell `k`, `Σ_{c x = k} w x · X x`. -/
+noncomputable def cellNum {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (X : Ω → Real) (k : Nat) : Real :=
+  listSum (xs.map fun x => if c x = k then w x * X x else 0)
+
+/-- **Conditional expectation**: the weighted average of `X` over the cell of `x` (`0` when the
+    cell has weight 0). -/
+noncomputable def condExp {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (X : Ω → Real) (x : Ω) : Real :=
+  cellNum xs w c X (c x) / cellProb xs w c (c x)
+
+/-- The average of `X` over cell `k` (helper: `condExp = cellAvg ∘ c`). -/
+noncomputable def cellAvg {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (X : Ω → Real) (k : Nat) : Real :=
+  cellNum xs w c X k / cellProb xs w c k
+
+section Equations
+
+variable {Ω : Type}
+
+theorem wExpect_eq (xs : List Ω) (w X : Ω → Real) :
+    wExpect xs w X = listSum (xs.map fun x => w x * X x) unfolding wExpect := rfl
+
+theorem cellProb_eq (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (k : Nat) :
+    cellProb xs w c k = listSum (xs.map fun x => if c x = k then w x else 0)
+    unfolding cellProb := rfl
+
+theorem cellNum_eq (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (X : Ω → Real) (k : Nat) :
+    cellNum xs w c X k = listSum (xs.map fun x => if c x = k then w x * X x else 0)
+    unfolding cellNum := rfl
+
+theorem condExp_eq (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (X : Ω → Real) (x : Ω) :
+    condExp xs w c X x = cellNum xs w c X (c x) / cellProb xs w c (c x) unfolding condExp := rfl
+
+theorem cellAvg_eq (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (X : Ω → Real) (k : Nat) :
+    cellAvg xs w c X k = cellNum xs w c X k / cellProb xs w c k unfolding cellAvg := rfl
+
+theorem condExp_eq_cellAvg (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (X : Ω → Real)
+    (x : Ω) : condExp xs w c X x = cellAvg xs w c X (c x) := by
+  rw [condExp_eq, cellAvg_eq]
+
+theorem wExpect_nil (w X : Ω → Real) : wExpect ([] : List Ω) w X = 0 := by
+  rw [wExpect_eq, List.map_nil, listSum_nil]
+
+theorem wExpect_cons (a : Ω) (xs : List Ω) (w X : Ω → Real) :
+    wExpect (a :: xs) w X = w a * X a + wExpect xs w X := by
+  rw [wExpect_eq, wExpect_eq, List.map_cons, listSum_cons]
+
+theorem cellProb_nil (w : Ω → Real) (c : Ω → Nat) (k : Nat) :
+    cellProb ([] : List Ω) w c k = 0 := by
+  rw [cellProb_eq, List.map_nil, listSum_nil]
+
+theorem cellProb_cons (a : Ω) (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (k : Nat) :
+    cellProb (a :: xs) w c k = (if c a = k then w a else 0) + cellProb xs w c k := by
+  rw [cellProb_eq, cellProb_eq, List.map_cons, listSum_cons]
+
+theorem cellNum_nil (w : Ω → Real) (c : Ω → Nat) (X : Ω → Real) (k : Nat) :
+    cellNum ([] : List Ω) w c X k = 0 := by
+  rw [cellNum_eq, List.map_nil, listSum_nil]
+
+theorem cellNum_cons (a : Ω) (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (X : Ω → Real)
+    (k : Nat) :
+    cellNum (a :: xs) w c X k = (if c a = k then w a * X a else 0) + cellNum xs w c X k := by
+  rw [cellNum_eq, cellNum_eq, List.map_cons, listSum_cons]
+
+end Equations
+
+/-- Pointwise equal functions have equal list sums (any sample type). -/
+theorem listSum_map_congr {Ω : Type} {xs : List Ω} {f g : Ω → Real}
+    (h : ∀ x, x ∈ xs → f x = g x) :
+    listSum (xs.map f) = listSum (xs.map g) := by
+  induction xs with
+  | nil => rw [List.map_nil, List.map_nil]
+  | cons a xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons, h a (List.Mem.head xs),
+      ih (fun x hx => h x (List.Mem.tail _ hx))]
+
+/-- Equal on `xs` ⇒ equal weighted expectations. -/
+theorem wExpect_congr {Ω : Type} {xs : List Ω} {w : Ω → Real} {X Y : Ω → Real}
+    (h : ∀ x, x ∈ xs → X x = Y x) : wExpect xs w X = wExpect xs w Y := by
+  induction xs with
+  | nil => rw [wExpect_nil, wExpect_nil]
+  | cons a xs ih =>
+    rw [wExpect_cons, wExpect_cons, h a (List.Mem.head xs),
+      ih (fun x hx => h x (List.Mem.tail _ hx))]
+
+/-- Equal on `xs` ⇒ equal cell sums. -/
+theorem cellNum_congr {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat} {X Y : Ω → Real}
+    (h : ∀ y, y ∈ xs → X y = Y y) (k : Nat) : cellNum xs w c X k = cellNum xs w c Y k := by
+  induction xs with
+  | nil => rw [cellNum_nil, cellNum_nil]
+  | cons a xs ih =>
+    rw [cellNum_cons, cellNum_cons, h a (List.Mem.head xs),
+      ih (fun x hx => h x (List.Mem.tail _ hx))]
+
+/-- The conditional expectation depends only on the cell: points in the same cell get the same
+    value (it is measurable for the partition). -/
+theorem condExp_of_cell_eq {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    {X : Ω → Real} {x y : Ω} (h : c x = c y) :
+    condExp xs w c X x = condExp xs w c X y := by
+  rw [condExp_eq, condExp_eq, h]
+
+/-- Equal on `xs` ⇒ equal conditional expectations. -/
+theorem condExp_congr {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    {X Y : Ω → Real} (h : ∀ y, y ∈ xs → X y = Y y) (x : Ω) :
+    condExp xs w c X x = condExp xs w c Y x := by
+  rw [condExp_eq, condExp_eq, cellNum_congr h]
+
+/-- The sum of right multiples by a constant (any sample type). -/
+theorem listSum_map_mul_right' {Ω : Type} {xs : List Ω} (f : Ω → Real) (a : Real) :
+    listSum (xs.map fun x => f x * a) = listSum (xs.map f) * a := by
+  induction xs with
+  | nil => rw [List.map_nil, List.map_nil, listSum_nil, Ring.zero_mul]
+  | cons b xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons, ih, Ring.right_distrib]
+
+/-- The sum of negations (any sample type). -/
+theorem listSum_map_neg {Ω : Type} {xs : List Ω} (f : Ω → Real) :
+    listSum (xs.map fun x => -f x) = -listSum (xs.map f) := by
+  induction xs with
+  | nil => rw [List.map_nil, List.map_nil, listSum_nil, Ring.neg_zero]
+  | cons b xs ih =>
+    rw [List.map_cons, List.map_cons, listSum_cons, listSum_cons, ih]
+    ring
+
+/-- A list of zeros sums to zero. -/
+theorem listSum_map_zero {Ω : Type} {xs : List Ω} :
+    listSum (xs.map fun _ => (0 : Real)) = 0 := by
+  induction xs with
+  | nil => rw [List.map_nil, listSum_nil]
+  | cons a xs ih =>
+    rw [List.map_cons, listSum_cons, ih]
+    ring
+
+/-! ## Grouping sums by cells -/
+
+/-- A one-point sum: `Σ_{k<n} [j = k]·v = [j < n]·v`. -/
+theorem sumRange_point_eq (j : Nat) (v : Real) (n : Nat) :
+    sumRange (fun k => if j = k then v else 0) n = if j < n then v else 0 := by
+  induction n with
+  | zero =>
+    rw [sumRange_zero, if_neg (_root_.Nat.not_lt_zero j)]
+  | succ n ih =>
+    rw [sumRange_succ, ih]
+    show (if j < n then v else 0) + (if j = n then v else 0) = if j < n + 1 then v else 0
+    by_cases h1 : j < n
+    · rw [if_pos h1, if_neg (by omega : ¬j = n), if_pos (by omega : j < n + 1)]
+      ring
+    · by_cases h2 : j = n
+      · rw [if_neg h1, if_pos h2, if_pos (by omega : j < n + 1)]
+        ring
+      · rw [if_neg h1, if_neg h2, if_neg (by omega : ¬j < n + 1)]
+        ring
+
+/-- A one-point sum: `Σ_{k<n} [j = k]·v = v` (`j < n`). -/
+theorem sumRange_point {j n : Nat} (hj : j < n) (v : Real) :
+    sumRange (fun k => if j = k then v else 0) n = v := by
+  rw [sumRange_point_eq, if_pos hj]
+
+/-- A finite sum of zeros is zero. -/
+theorem sumRange_const_zero (n : Nat) : sumRange (fun _ => (0 : Real)) n = 0 := by
+  induction n with
+  | zero => rw [sumRange_zero]
+  | succ n ih =>
+    rw [sumRange_succ, ih]
+    ring
+
+/-- **Grouping by cells**: the cell sums add up to the expectation,
+    `Σ_{k<n} Σ_{c x = k} w x X x = E[X]` (all labels below `n`). -/
+theorem sumRange_cellNum {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat} {n : Nat}
+    (hc : ∀ x, x ∈ xs → c x < n) (X : Ω → Real) :
+    sumRange (cellNum xs w c X) n = wExpect xs w X := by
+  revert hc
+  induction xs with
+  | nil =>
+    intro _
+    have hz : sumRange (cellNum ([] : List Ω) w c X) n = sumRange (fun _ => (0 : Real)) n :=
+      sumRange_congr (fun k _ => cellNum_nil w c X k)
+    rw [hz, sumRange_const_zero, wExpect_nil]
+  | cons a xs ih =>
+    intro hc
+    have hsplit : sumRange (cellNum (a :: xs) w c X) n
+        = sumRange (fun k => (if c a = k then w a * X a else 0) + cellNum xs w c X k) n :=
+      sumRange_congr (fun k _ => cellNum_cons a xs w c X k)
+    have hadd : sumRange (fun k => (if c a = k then w a * X a else 0) + cellNum xs w c X k) n
+        = sumRange (fun k => if c a = k then w a * X a else 0) n
+          + sumRange (cellNum xs w c X) n :=
+      sumRange_add (fun k => if c a = k then w a * X a else 0) (cellNum xs w c X) n
+    rw [hsplit, hadd, sumRange_point (hc a (List.Mem.head xs)) (w a * X a),
+      ih (fun x hx => hc x (List.Mem.tail _ hx)), wExpect_cons]
+
+/-- **Grouping by cells (functions constant on cells)**: `E[F ∘ c] = Σ_{k<n} F k · P(cell k)`. -/
+theorem wExpect_cell_const {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat} {n : Nat}
+    (hc : ∀ x, x ∈ xs → c x < n) (F : Nat → Real) :
+    wExpect xs w (fun x => F (c x))
+      = sumRange (fun k => F k * cellProb xs w c k) n := by
+  revert hc
+  induction xs with
+  | nil =>
+    intro _
+    have hz : sumRange (fun k => F k * cellProb ([] : List Ω) w c k) n
+        = sumRange (fun _ => (0 : Real)) n :=
+      sumRange_congr (fun k _ => by rw [cellProb_nil]; ring)
+    rw [hz, sumRange_const_zero, wExpect_nil]
+  | cons a xs ih =>
+    intro hc
+    have hsplit : sumRange (fun k => F k * cellProb (a :: xs) w c k) n
+        = sumRange (fun k => (if c a = k then F (c a) * w a else 0)
+            + F k * cellProb xs w c k) n :=
+      sumRange_congr (fun k _ => by
+        rw [cellProb_cons]
+        by_cases h : c a = k
+        · rw [if_pos h, if_pos h, h]
+          ring
+        · rw [if_neg h, if_neg h]
+          ring)
+    have hadd : sumRange (fun k => (if c a = k then F (c a) * w a else 0)
+            + F k * cellProb xs w c k) n
+        = sumRange (fun k => if c a = k then F (c a) * w a else 0) n
+          + sumRange (fun k => F k * cellProb xs w c k) n :=
+      sumRange_add (fun k => if c a = k then F (c a) * w a else 0)
+        (fun k => F k * cellProb xs w c k) n
+    rw [hsplit, hadd, sumRange_point (hc a (List.Mem.head xs)) (F (c a) * w a),
+      ← ih (fun x hx => hc x (List.Mem.tail _ hx)), wExpect_cons]
+    ring
+
+/-! ## The law of total expectation -/
+
+/-- Nonnegative weights ⇒ nonnegative cell weights. -/
+theorem cellProb_nonneg {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (k : Nat) : 0 ≤ cellProb xs w c k := by
+  induction xs with
+  | nil =>
+    rw [cellProb_nil]
+    exact le_refl _
+  | cons a xs ih =>
+    rw [cellProb_cons]
+    have h1 := ih (fun x hx => hw x (List.Mem.tail _ hx))
+    by_cases h : c a = k
+    · rw [if_pos h]
+      have h2 := hw a (List.Mem.head xs)
+      linarith
+    · rw [if_neg h]
+      linarith
+
+/-- A cell of weight zero (nonnegative weights) ⇒ its `cellNum` is zero too. -/
+theorem cellNum_eq_zero_of_cellProb_eq_zero {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Ω → Nat} {X : Ω → Real} {k : Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (h0 : cellProb xs w c k = 0) :
+    cellNum xs w c X k = 0 := by
+  revert h0
+  induction xs with
+  | nil =>
+    intro _
+    rw [cellNum_nil]
+  | cons a xs ih =>
+    intro h0
+    have hw' : ∀ x, x ∈ xs → 0 ≤ w x := fun x hx => hw x (List.Mem.tail _ hx)
+    rw [cellProb_cons] at h0
+    rw [cellNum_cons]
+    have hnn := cellProb_nonneg (c := c) hw' k
+    by_cases h : c a = k
+    · rw [if_pos h] at h0
+      have hz := add_eq_zero_of_nonneg (hw a (List.Mem.head xs)) hnn h0
+      rw [if_pos h, hz.1, ih hw' hz.2]
+      ring
+    · rw [if_neg h] at h0
+      have hz : cellProb xs w c k = 0 := by
+        have e : (0 : Real) + cellProb xs w c k = cellProb xs w c k := by ring
+        rw [← e]
+        exact h0
+      rw [if_neg h, ih hw' hz]
+      ring
+
+/-- `cellAvg k · cellProb k = cellNum k` (nonnegative weights). -/
+theorem cellAvg_mul_cellProb {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (X : Ω → Real) (k : Nat) :
+    cellAvg xs w c X k * cellProb xs w c k = cellNum xs w c X k := by
+  by_cases hp : cellProb xs w c k = 0
+  · rw [hp, cellNum_eq_zero_of_cellProb_eq_zero hw hp]
+    ring
+  · rw [cellAvg_eq, div_eq_mul_inv, Ring.mul_assoc, Field.inv_mul_cancel _ hp]
+    ring
+
+/-- **The law of total expectation**: `E[E[X|c]] = E[X]`. -/
+theorem expect_condExp {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat} {n : Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (hc : ∀ x, x ∈ xs → c x < n) (X : Ω → Real) :
+    wExpect xs w (condExp xs w c X) = wExpect xs w X := by
+  have hF : wExpect xs w (condExp xs w c X)
+      = wExpect xs w (fun x => cellAvg xs w c X (c x)) :=
+    wExpect_congr (fun x _ => condExp_eq_cellAvg xs w c X x)
+  rw [hF, wExpect_cell_const hc (cellAvg xs w c X), ← sumRange_cellNum hc X]
+  apply sumRange_congr
+  intro k _
+  exact cellAvg_mul_cellProb hw X k
+
+/-! ## Linearity and taking out what is known -/
+
+/-- `cellNum` is additive in `X`. -/
+theorem cellNum_add {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (X Y : Ω → Real) (k : Nat) :
+    cellNum xs w c (fun x => X x + Y x) k
+      = cellNum xs w c X k + cellNum xs w c Y k := by
+  induction xs with
+  | nil =>
+    rw [cellNum_nil, cellNum_nil, cellNum_nil]
+    ring
+  | cons a xs ih =>
+    rw [cellNum_cons, cellNum_cons, cellNum_cons, ih]
+    by_cases hc : c a = k
+    · rw [if_pos hc, if_pos hc, if_pos hc]
+      ring
+    · rw [if_neg hc, if_neg hc, if_neg hc]
+      ring
+
+/-- **Linearity of conditional expectation (sums)**. -/
+theorem condExp_add {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (X Y : Ω → Real) (x : Ω) :
+    condExp xs w c (fun y => X y + Y y) x
+      = condExp xs w c X x + condExp xs w c Y x := by
+  rw [condExp_eq, condExp_eq, condExp_eq, cellNum_add, div_eq_mul_inv, div_eq_mul_inv,
+    div_eq_mul_inv]
+  ring
+
+/-- `cellNum` is homogeneous in `X`. -/
+theorem cellNum_smul {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (a : Real) (X : Ω → Real) (k : Nat) :
+    cellNum xs w c (fun x => a * X x) k = a * cellNum xs w c X k := by
+  induction xs with
+  | nil =>
+    rw [cellNum_nil, cellNum_nil]
+    ring
+  | cons b xs ih =>
+    rw [cellNum_cons, cellNum_cons, ih]
+    by_cases hc : c b = k
+    · rw [if_pos hc, if_pos hc]
+      ring
+    · rw [if_neg hc, if_neg hc]
+      ring
+
+/-- **Linearity of conditional expectation (scalars)**. -/
+theorem condExp_smul {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (a : Real) (X : Ω → Real) (x : Ω) :
+    condExp xs w c (fun y => a * X y) x = a * condExp xs w c X x := by
+  rw [condExp_eq, condExp_eq, cellNum_smul, div_eq_mul_inv, div_eq_mul_inv]
+  ring
+
+/-- A function constant on cells (`Y y = h (c y)`) sums over cell `k` to `h k · cellProb k`. -/
+theorem cellNum_cell_const {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    {Y : Ω → Real} {h : Nat → Real} (hY : ∀ y, y ∈ xs → Y y = h (c y)) (k : Nat) :
+    cellNum xs w c Y k = h k * cellProb xs w c k := by
+  induction xs with
+  | nil =>
+    rw [cellNum_nil, cellProb_nil]
+    ring
+  | cons a xs ih =>
+    rw [cellNum_cons, cellProb_cons, ih (fun y hy => hY y (List.Mem.tail _ hy))]
+    by_cases hc : c a = k
+    · rw [if_pos hc, if_pos hc, hY a (List.Mem.head xs), hc]
+      ring
+    · rw [if_neg hc, if_neg hc]
+      ring
+
+/-- The conditional expectation of a constant is the constant (where the cell has nonzero
+    weight). -/
+theorem condExp_const {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    (a : Real) {x : Ω} (hp : cellProb xs w c (c x) ≠ 0) :
+    condExp xs w c (fun _ => a) x = a := by
+  have hnum : cellNum xs w c (fun _ => a) (c x) = cellProb xs w c (c x) * a := by
+    rw [cellNum_cell_const (h := fun _ => a) (fun y _ => rfl) (c x)]
+    ring
+  rw [condExp_eq, hnum, div_eq_mul_inv]
+  have h := Field.mul_inv_cancel (cellProb xs w c (c x)) hp
+  have e : cellProb xs w c (c x) * a * Field.inv (cellProb xs w c (c x))
+      = (cellProb xs w c (c x) * Field.inv (cellProb xs w c (c x))) * a := by ring
+  rw [e, h]
+  ring
+
+/-- **Taking out what is known**: if `Y` is constant on every cell (`Y y = h (c y)`), then
+    `E[Y·X|c] = Y · E[X|c]`. -/
+theorem condExp_pull_out {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    {Y X : Ω → Real} {h : Nat → Real}
+    (hY : ∀ y, y ∈ xs → Y y = h (c y)) (x : Ω) :
+    condExp xs w c (fun y => Y y * X y) x = h (c x) * condExp xs w c X x := by
+  have hnum : ∀ k, cellNum xs w c (fun y => Y y * X y) k = h k * cellNum xs w c X k := by
+    intro k
+    induction xs with
+    | nil =>
+      rw [cellNum_nil, cellNum_nil]
+      ring
+    | cons a xs ih =>
+      rw [cellNum_cons, cellNum_cons, ih (fun y hy => hY y (List.Mem.tail _ hy))]
+      by_cases hc : c a = k
+      · rw [if_pos hc, if_pos hc, hY a (List.Mem.head xs), hc]
+        ring
+      · rw [if_neg hc, if_neg hc]
+        ring
+  rw [condExp_eq, condExp_eq, hnum, div_eq_mul_inv, div_eq_mul_inv]
+  ring
+
+/-! ## Conditional probability -/
+
+/-- The indicator function `1_A` of an event. -/
+noncomputable def indicator {Ω : Type} (A : Set Ω) (x : Ω) : Real := if x ∈ A then 1 else 0
+
+theorem indicator_eq {Ω : Type} (A : Set Ω) (x : Ω) :
+    indicator A x = if x ∈ A then 1 else 0 unfolding indicator := rfl
+
+/-- **Conditional probability** `P(A | c = c x)`: the share of `A` in the weight of the cell
+    of `x`. -/
+noncomputable def condProb {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (A : Set Ω) (x : Ω) : Real :=
+  cellNum xs w c (indicator A) (c x) / cellProb xs w c (c x)
+
+theorem condProb_def {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat) (A : Set Ω)
+    (x : Ω) : condProb xs w c A x = cellNum xs w c (indicator A) (c x) / cellProb xs w c (c x)
+    unfolding condProb := rfl
+
+/-- **The conditional expectation of an indicator is the conditional probability**. -/
+theorem condExp_indicator {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (A : Set Ω) (x : Ω) :
+    condExp xs w c (indicator A) x = condProb xs w c A x := by
+  rw [condExp_eq, condProb_def]
+
+/-- The numerator of the conditional probability is the weight of the points in the same cell
+    that lie in `A`. -/
+theorem condProb_eq {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Ω → Nat)
+    (A : Set Ω) (x : Ω) :
+    condProb xs w c A x
+      = listSum (xs.map fun y => if c y = c x ∧ y ∈ A then w y else 0)
+        / cellProb xs w c (c x) := by
+  have hnum : cellNum xs w c (indicator A) (c x)
+      = listSum (xs.map fun y => if c y = c x ∧ y ∈ A then w y else 0) := by
+    induction xs with
+    | nil => rw [cellNum_nil, List.map_nil, listSum_nil]
+    | cons a xs ih =>
+      rw [cellNum_cons, List.map_cons, listSum_cons, ih]
+      show (if c a = c x then w a * indicator A a else 0)
+          + listSum (xs.map fun y => if c y = c x ∧ y ∈ A then w y else 0)
+        = (if c a = c x ∧ a ∈ A then w a else 0)
+          + listSum (xs.map fun y => if c y = c x ∧ y ∈ A then w y else 0)
+      rw [indicator_eq]
+      by_cases hc : c a = c x
+      · by_cases hA : a ∈ A
+        · rw [if_pos hc, if_pos hA, if_pos (And.intro hc hA)]
+          ring
+        · rw [if_pos hc, if_neg hA, if_neg (fun (h : c a = c x ∧ a ∈ A) => hA h.right)]
+          ring
+      · rw [if_neg hc, if_neg (fun (h : c a = c x ∧ a ∈ A) => hc h.left)]
+  rw [condProb_def, hnum]
+
+/-! ## The tower property -/
+
+/-- **Tower property**: if the coarse partition `c` is determined by the fine partition `d`
+    (`c y = φ (d y)`), then `E[E[X|c]|d] = E[X|c]` (where the fine cell has nonzero weight). -/
+theorem tower {Ω : Type} {xs : List Ω} {w : Ω → Real} {c d : Ω → Nat} {φ : Nat → Nat}
+    (hcd : ∀ y, y ∈ xs → c y = φ (d y)) (X : Ω → Real) {x : Ω}
+    (hcx : c x = φ (d x)) (hp : cellProb xs w d (d x) ≠ 0) :
+    condExp xs w d (condExp xs w c X) x = condExp xs w c X x := by
+  have hY : ∀ y, y ∈ xs → condExp xs w c X y = (fun j => cellAvg xs w c X (φ j)) (d y) := by
+    intro y hy
+    rw [condExp_eq_cellAvg, hcd y hy]
+  have hnum : cellNum xs w d (condExp xs w c X) (d x)
+      = cellAvg xs w c X (φ (d x)) * cellProb xs w d (d x) :=
+    cellNum_cell_const (h := fun j => cellAvg xs w c X (φ j)) hY (d x)
+  have hk := Field.mul_inv_cancel (cellProb xs w d (d x)) hp
+  rw [condExp_eq, hnum, div_eq_mul_inv, condExp_eq_cellAvg, hcx]
+  have e : cellAvg xs w c X (φ (d x)) * cellProb xs w d (d x)
+        * Field.inv (cellProb xs w d (d x))
+      = cellAvg xs w c X (φ (d x))
+        * (cellProb xs w d (d x) * Field.inv (cellProb xs w d (d x))) := by ring
+  rw [e, hk]
+  ring
+
+/-- **Grouping sums (general form)**: `Σ_x G x · F (d x) = Σ_{j<m} F j · Σ_{d x = j} G x`. -/
+theorem listSum_mul_cell_const {Ω : Type} {xs : List Ω} {d : Ω → Nat} {m : Nat}
+    (hd : ∀ x, x ∈ xs → d x < m) (G : Ω → Real) (F : Nat → Real) :
+    listSum (xs.map fun x => G x * F (d x))
+      = sumRange (fun j => F j
+          * listSum (xs.map fun x => if d x = j then G x else 0)) m := by
+  revert hd
+  induction xs with
+  | nil =>
+    intro _
+    have hz : sumRange (fun j => F j
+          * listSum (([] : List Ω).map fun x => if d x = j then G x else 0)) m
+        = sumRange (fun _ => (0 : Real)) m :=
+      sumRange_congr (fun j _ => by rw [List.map_nil, listSum_nil]; ring)
+    rw [hz, sumRange_const_zero, List.map_nil, listSum_nil]
+  | cons a xs ih =>
+    intro hd
+    have hsplit : sumRange (fun j => F j
+          * listSum ((a :: xs).map fun x => if d x = j then G x else 0)) m
+        = sumRange (fun j => (if d a = j then G a * F (d a) else 0)
+          + F j * listSum (xs.map fun x => if d x = j then G x else 0)) m :=
+      sumRange_congr (fun j _ => by
+        rw [List.map_cons, listSum_cons]
+        show F j * ((if d a = j then G a else 0)
+            + listSum (xs.map fun x => if d x = j then G x else 0))
+          = (if d a = j then G a * F (d a) else 0)
+            + F j * listSum (xs.map fun x => if d x = j then G x else 0)
+        by_cases h : d a = j
+        · rw [if_pos h, if_pos h, h]
+          ring
+        · rw [if_neg h, if_neg h]
+          ring)
+    have hadd : sumRange (fun j => (if d a = j then G a * F (d a) else 0)
+          + F j * listSum (xs.map fun x => if d x = j then G x else 0)) m
+        = sumRange (fun j => if d a = j then G a * F (d a) else 0) m
+          + sumRange (fun j => F j * listSum (xs.map fun x => if d x = j then G x else 0)) m :=
+      sumRange_add (fun j => if d a = j then G a * F (d a) else 0)
+        (fun j => F j * listSum (xs.map fun x => if d x = j then G x else 0)) m
+    rw [hsplit, hadd, sumRange_point (hd a (List.Mem.head xs)) (G a * F (d a)),
+      ← ih (fun x hx => hd x (List.Mem.tail _ hx)), List.map_cons, listSum_cons]
+
+/-- `1` on the fine labels `j` with `φ j = k`, else `0` (helper for `tower_coarse`). -/
+noncomputable def indic (φ : Nat → Nat) (k j : Nat) : Real := if φ j = k then 1 else 0
+
+theorem indic_eq (φ : Nat → Nat) (k j : Nat) : indic φ k j = if φ j = k then 1 else 0
+    unfolding indic := rfl
+
+/-- A coarse cell sum, regrouped by fine cells: `c = φ ∘ d` ⇒
+    `cellNum c Z k = Σ_{j<m} [φ j = k] · cellNum d Z j`. -/
+theorem cellNum_coarse {Ω : Type} {xs : List Ω} {w : Ω → Real} {c d : Ω → Nat}
+    {φ : Nat → Nat} {m : Nat} (hd : ∀ x, x ∈ xs → d x < m)
+    (hcd : ∀ y, y ∈ xs → c y = φ (d y)) (Z : Ω → Real) (k : Nat) :
+    cellNum xs w c Z k = sumRange (fun j => indic φ k j * cellNum xs w d Z j) m := by
+  have hterm : ∀ y, y ∈ xs →
+      (if c y = k then w y * Z y else 0) = w y * Z y * indic φ k (d y) := by
+    intro y hy
+    rw [indic_eq, hcd y hy]
+    by_cases h : φ (d y) = k
+    · rw [if_pos h, if_pos h]
+      ring
+    · rw [if_neg h, if_neg h]
+      ring
+  have h1 : cellNum xs w c Z k = listSum (xs.map fun y => w y * Z y * indic φ k (d y)) := by
+    rw [cellNum_eq]
+    exact listSum_map_congr hterm
+  have h2 : listSum (xs.map fun y => w y * Z y * indic φ k (d y))
+      = sumRange (fun j => indic φ k j
+          * listSum (xs.map fun x => if d x = j then w x * Z x else 0)) m :=
+    listSum_mul_cell_const hd (fun y => w y * Z y) (indic φ k)
+  rw [h1, h2]
+  apply sumRange_congr
+  intro j _
+  rw [cellNum_eq]
+
+/-- Averaging over the same partition keeps the cell sums: `cellNum d (E[Y|d]) j = cellNum d Y j`
+    (nonnegative weights). -/
+theorem cellNum_condExp_self {Ω : Type} {xs : List Ω} {w : Ω → Real} {d : Ω → Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (Y : Ω → Real) (j : Nat) :
+    cellNum xs w d (condExp xs w d Y) j = cellNum xs w d Y j := by
+  rw [cellNum_cell_const (h := cellAvg xs w d Y) (fun y _ => condExp_eq_cellAvg xs w d Y y) j]
+  exact cellAvg_mul_cellProb hw Y j
+
+/-- **Tower property (coarsening)**: if the coarse partition `c` is determined by the fine
+    partition `d`, then `E[E[Y|d]|c] = E[Y|c]` (unconditionally). -/
+theorem tower_coarse {Ω : Type} {xs : List Ω} {w : Ω → Real} {c d : Ω → Nat}
+    {φ : Nat → Nat} {m : Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (hd : ∀ x, x ∈ xs → d x < m)
+    (hcd : ∀ y, y ∈ xs → c y = φ (d y)) (Y : Ω → Real) (x : Ω) :
+    condExp xs w c (condExp xs w d Y) x = condExp xs w c Y x := by
+  have hnum : cellNum xs w c (condExp xs w d Y) (c x) = cellNum xs w c Y (c x) := by
+    rw [cellNum_coarse hd hcd (condExp xs w d Y) (c x), cellNum_coarse hd hcd Y (c x)]
+    apply sumRange_congr
+    intro j _
+    rw [cellNum_condExp_self hw Y j]
+  rw [condExp_eq, condExp_eq, hnum]
+
+/-! ## Martingales -/
+
+/-- **Martingale** for a filtration of partitions `cₙ` (labels bounded by `bnd n`): `Xₙ` is
+    measurable for `cₙ` (adapted), and `E[Xₙ₊₁|cₙ] = Xₙ` (at points of nonzero weight). -/
+def IsMartingale {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Nat → Ω → Nat)
+    (bnd : Nat → Nat) (X : Nat → Ω → Real) : Prop :=
+  (∀ n x, x ∈ xs → c n x < bnd n)
+    ∧ (∀ n, ∃ h : Nat → Real, ∀ x, x ∈ xs → X n x = h (c n x))
+    ∧ (∀ n x, x ∈ xs → w x ≠ 0 → condExp xs w (c n) (X (n + 1)) x = X n x)
+
+theorem isMartingale_iff {Ω : Type} (xs : List Ω) (w : Ω → Real) (c : Nat → Ω → Nat)
+    (bnd : Nat → Nat) (X : Nat → Ω → Real) :
+    IsMartingale xs w c bnd X ↔
+      ((∀ n x, x ∈ xs → c n x < bnd n)
+        ∧ (∀ n, ∃ h : Nat → Real, ∀ x, x ∈ xs → X n x = h (c n x))
+        ∧ (∀ n x, x ∈ xs → w x ≠ 0 → condExp xs w (c n) (X (n + 1)) x = X n x))
+    unfolding IsMartingale := Iff.rfl
+
+/-- Equal on the support ⇒ equal expectations. -/
+theorem wExpect_congr_support {Ω : Type} {xs : List Ω} {w : Ω → Real} {X Y : Ω → Real}
+    (h : ∀ x, x ∈ xs → w x ≠ 0 → X x = Y x) :
+    wExpect xs w X = wExpect xs w Y := by
+  induction xs with
+  | nil => rw [wExpect_nil, wExpect_nil]
+  | cons a xs ih =>
+    rw [wExpect_cons, wExpect_cons, ih (fun x hx hw => h x (List.Mem.tail _ hx) hw)]
+    by_cases hw : w a = 0
+    · rw [hw]
+      ring
+    · rw [h a (List.Mem.head xs) hw]
+
+/-- **A martingale has constant expectation**: `E[Xₙ] = E[X₀]`. -/
+theorem martingale_expect_const {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {X : Nat → Ω → Real}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (hM : IsMartingale xs w c bnd X) :
+    ∀ n, wExpect xs w (X n) = wExpect xs w (X 0) := by
+  have hM' := (isMartingale_iff xs w c bnd X).mp hM
+  intro n
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    have hstep : wExpect xs w (X (n + 1)) = wExpect xs w (X n) := by
+      rw [← expect_condExp hw (fun x hx => hM'.left n x hx) (X (n + 1))]
+      exact wExpect_congr_support (fun x hx hwx => hM'.right.right n x hx hwx)
+    rw [hstep, ih]
+
+/-- **Martingale increments have expectation zero**: `E[Xₙ₊₁ − Xₙ] = 0`. -/
+theorem martingale_increment_expect {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {X : Nat → Ω → Real}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (hM : IsMartingale xs w c bnd X) (n : Nat) :
+    wExpect xs w (fun x => X (n + 1) x - X n x) = 0 := by
+  have hsub : ∀ ys : List Ω, wExpect ys w (fun x => X (n + 1) x - X n x)
+      = wExpect ys w (X (n + 1)) - wExpect ys w (X n) := by
+    intro ys
+    induction ys with
+    | nil =>
+      rw [wExpect_nil, wExpect_nil, wExpect_nil]
+      ring
+    | cons a ys ih =>
+      rw [wExpect_cons, wExpect_cons, wExpect_cons, ih]
+      ring
+  rw [hsub xs, martingale_expect_const hw hM (n + 1), martingale_expect_const hw hM n]
+  ring
+
+/-- A support point's cell has positive weight. -/
+theorem cellProb_pos_of_mem {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) {x : Ω} (hx : x ∈ xs) (hwx : 0 < w x) :
+    0 < cellProb xs w c (c x) := by
+  revert hx
+  induction xs with
+  | nil =>
+    intro hx
+    cases hx
+  | cons a xs ih =>
+    intro hx
+    have hw' : ∀ y, y ∈ xs → 0 ≤ w y := fun y hy => hw y (List.Mem.tail _ hy)
+    rw [cellProb_cons]
+    have hnn := cellProb_nonneg (c := c) hw' (c x)
+    cases List.mem_cons.mp hx with
+    | inl e =>
+      rw [← e, if_pos rfl]
+      linarith
+    | inr hx' =>
+      have h1 := ih hw' hx'
+      by_cases hc : c a = c x
+      · rw [if_pos hc]
+        have := hw a (List.Mem.head xs)
+        linarith
+      · rw [if_neg hc]
+        linarith
+
+/-- **Doob martingale**: for nested partitions `cₙ = φₙ ∘ cₙ₊₁` (coarsening),
+    `Xₙ = E[Y|cₙ]` is a martingale. -/
+theorem doob_martingale {Ω : Type} {xs : List Ω} {w : Ω → Real}
+    {c : Nat → Ω → Nat} {bnd : Nat → Nat} {φ : Nat → Nat → Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x)
+    (hbnd : ∀ n x, x ∈ xs → c n x < bnd n)
+    (hnest : ∀ n y, y ∈ xs → c n y = φ n (c (n + 1) y))
+    (Y : Ω → Real) :
+    IsMartingale xs w c bnd (fun n => condExp xs w (c n) Y) := by
+  apply (isMartingale_iff xs w c bnd (fun n => condExp xs w (c n) Y)).mpr
+  refine ⟨hbnd, fun n => ⟨cellAvg xs w (c n) Y,
+    fun x _ => condExp_eq_cellAvg xs w (c n) Y x⟩, ?_⟩
+  intro n x _ _
+  show condExp xs w (c n) (condExp xs w (c (n + 1)) Y) x = condExp xs w (c n) Y x
+  exact tower_coarse hw (fun y hy => hbnd (n + 1) y hy) (hnest n) Y x
+
+end Leemath

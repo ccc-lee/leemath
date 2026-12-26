@@ -1,0 +1,500 @@
+/-! # Leemath.Geometry
+
+**Plane geometry in coordinates**: a point is a pair `Point := Real × Real`. Ported from
+lean-minilib's `Minilib/Geometry.lean`. No axioms beyond those of `Real`.
+
+Distances are first handled as squared distances `distSq` (most theorems need no square root);
+the true distance `dist = √distSq` and the triangle inequality come from `Sqrt`.
+
+- Dot product `dot`, cross product `cross`, collinearity `collinear`, vector operations
+  (`subP`, `pneg`, `+`, `scale`), the midpoint.
+- **Pythagoras** and its converse, the parallelogram law, the **law of cosines**,
+  **Apollonius's** median formula, **Thales's theorem**.
+- `dist` is a metric (`dist_self`, `dist_comm`, `dist_eq_zero_iff`, `dist_triangle`).
+- **The circumcenter exists** (`circumcenter_exists`): solve the perpendicular bisector
+  equations with `Matrix.cramer2`.
+
+Lee differences:
+- `Point` is an `abbrev` (a `def` would be opaque in Lee, hiding the pair).
+- The definitions (`distSq`, `subP`, `dot`, `cross`, `collinear`, `zero`, `pneg`, `scale`,
+  `midpoint`, `dist`) are opaque, so each comes with equation lemmas (`distSq_eq`,
+  `subP_fst`, …); the proofs expand them into coordinates and finish with `ring` or
+  `linarith`, instead of the original's chains of `rw` and `grind`.
+- The midpoint uses the literal `inv 2`; `inv_two_add_inv_two` replaces `Real`'s
+  `inv_natCast_pair` (in Leemath the literal `2` is an `IntCast`, not `natCast 2`).
+- `circumcenter_exists` writes the Cramer solution out instead of using `generalize`.
+- No statement changes.
+-/
+import Leemath.Sqrt
+import Leemath.Matrix
+
+namespace Leemath
+
+/-- A point of the plane. -/
+abbrev Point := Real × Real
+
+namespace Point
+
+open Leemath.Ring Leemath.CommRing Leemath.LinearOrderedField Leemath.Field Leemath.Real
+
+/-- Two points with equal coordinates are equal. -/
+theorem ext : {p q : Point} → p.1 = q.1 → p.2 = q.2 → p = q
+  | (p1, p2), (q1, q2), h1, h2 => by
+    have e1 : p1 = q1 := h1
+    have e2 : p2 = q2 := h2
+    rw [e1, e2]
+
+/-- The squared distance of two points. -/
+noncomputable def distSq (p q : Point) : Real :=
+  sq (p.1 - q.1) + sq (p.2 - q.2)
+
+theorem distSq_eq (p q : Point) : distSq p q = sq (p.1 - q.1) + sq (p.2 - q.2)
+    unfolding distSq := rfl
+
+/-- The vector (as a point) `p − q`. -/
+noncomputable def subP (p q : Point) : Point := (p.1 - q.1, p.2 - q.2)
+
+theorem subP_fst (p q : Point) : (subP p q).1 = p.1 - q.1 unfolding subP := rfl
+theorem subP_snd (p q : Point) : (subP p q).2 = p.2 - q.2 unfolding subP := rfl
+
+/-- The dot product. -/
+noncomputable def dot (u v : Point) : Real := u.1 * v.1 + u.2 * v.2
+
+theorem dot_eq (u v : Point) : dot u v = u.1 * v.1 + u.2 * v.2 unfolding dot := rfl
+
+/-- The cross product (the two-dimensional scalar determinant). -/
+noncomputable def cross (u v : Point) : Real := u.1 * v.2 - u.2 * v.1
+
+theorem cross_eq (u v : Point) : cross u v = u.1 * v.2 - u.2 * v.1 unfolding cross := rfl
+
+/-- Three points are collinear: `(q − p) × (r − p) = 0`. -/
+def collinear (p q r : Point) : Prop := cross (subP q p) (subP r p) = 0
+
+theorem collinear_iff (p q r : Point) : collinear p q r ↔ cross (subP q p) (subP r p) = 0
+    unfolding collinear := Iff.rfl
+
+/-- The zero vector. -/
+noncomputable def zero : Point := (0, 0)
+
+theorem zero_fst : zero.1 = 0 unfolding zero := rfl
+theorem zero_snd : zero.2 = 0 unfolding zero := rfl
+
+/-- The squared distance is reflexive: `distSq p p = 0`. -/
+theorem distSq_self (p : Point) : distSq p p = 0 := by
+  rw [distSq_eq, sub_self, sub_self, sq_eq, mul_zero, add_zero]
+
+/-- The squared distance is symmetric. -/
+theorem distSq_comm (p q : Point) : distSq p q = distSq q p := by
+  have h1 : sq (q.1 - p.1) = sq (p.1 - q.1) := by rw [sub_swap, sq_neg]
+  have h2 : sq (q.2 - p.2) = sq (p.2 - q.2) := by rw [sub_swap, sq_neg]
+  rw [distSq_eq, distSq_eq, h1, h2]
+
+/-- The cross product with the zero vector on the left is zero. -/
+theorem cross_zero_left (v : Point) : cross zero v = 0 := by
+  rw [cross_eq, zero_fst, zero_snd, zero_mul, zero_mul, sub_self]
+
+/-- The cross product with the zero vector on the right is zero. -/
+theorem cross_zero_right (u : Point) : cross u zero = 0 := by
+  rw [cross_eq, zero_fst, zero_snd, mul_zero, mul_zero, sub_self]
+
+/-- The cross product of a vector with itself is zero. -/
+theorem cross_self (u : Point) : cross u u = 0 := by
+  rw [cross_eq, CommRing.mul_comm u.1 u.2, sub_self]
+
+/-- The squared distance vanishes exactly for equal points. -/
+theorem distSq_eq_zero_iff (p q : Point) : distSq p q = 0 ↔ p = q := by
+  constructor
+  · intro h
+    rw [distSq_eq] at h
+    have h1 : sq (p.1 - q.1) = 0 :=
+      (add_eq_zero_of_nonneg (by rw [sq_eq]; exact sq_nonneg _)
+        (by rw [sq_eq]; exact sq_nonneg _) h).left
+    have h2 : sq (p.2 - q.2) = 0 :=
+      (add_eq_zero_of_nonneg (by rw [sq_eq]; exact sq_nonneg _)
+        (by rw [sq_eq]; exact sq_nonneg _) h).right
+    exact ext (sub_eq_zero (Field.sq_eq_zero h1)) (sub_eq_zero (Field.sq_eq_zero h2))
+  · intro h
+    rw [h]
+    exact distSq_self q
+
+/-- The vector from a point to itself is zero. -/
+theorem subP_self (p : Point) : subP p p = zero :=
+  ext (by rw [subP_fst, sub_self, zero_fst]) (by rw [subP_snd, sub_self, zero_snd])
+
+/-- Degenerate collinearity: `(p, q, p)`. -/
+theorem collinear_left (p q : Point) : collinear p q p := by
+  rw [collinear_iff, subP_self]
+  exact cross_zero_right (subP q p)
+
+/-- Degenerate collinearity: `(p, p, q)`. -/
+theorem collinear_self (p q : Point) : collinear p p q := by
+  rw [collinear_iff, subP_self]
+  exact cross_zero_left (subP q p)
+
+theorem collinear_right (p q : Point) : collinear p q q := by
+  rw [collinear_iff]
+  exact cross_self (subP q p)
+
+/-- The dot product is commutative. -/
+theorem dot_comm (u v : Point) : dot u v = dot v u := by
+  rw [dot_eq, dot_eq, CommRing.mul_comm u.1 v.1, CommRing.mul_comm u.2 v.2]
+
+/-- The dot product with the zero vector on the left is zero. -/
+theorem dot_zero_left (v : Point) : dot zero v = 0 := by
+  rw [dot_eq, zero_fst, zero_snd, zero_mul, zero_mul, add_zero]
+
+/-- The dot product with the zero vector on the right is zero. -/
+theorem dot_zero_right (u : Point) : dot u zero = 0 := by
+  rw [dot_comm, dot_zero_left]
+
+/-- The dot product with the opposite vector (on the right) is the opposite. -/
+theorem dot_neg_right (u v : Point) :
+    dot u ((-v.1, -v.2) : Point) = -(dot u v) := by
+  rw [dot_eq, dot_eq]
+  show u.1 * -v.1 + u.2 * -v.2 = -(u.1 * v.1 + u.2 * v.2)
+  ring
+
+/-- The squared distance is the dot product of the difference with itself (the step before
+    Pythagoras). -/
+theorem distSq_eq_dot_self (p q : Point) :
+    distSq p q = dot (subP p q) (subP p q) := by
+  rw [distSq_eq, dot_eq, subP_fst, subP_snd, sq_eq, sq_eq]
+
+/-- The squared distance is nonnegative. -/
+theorem distSq_nonneg (p q : Point) : 0 ≤ distSq p q := by
+  rw [distSq_eq, sq_eq, sq_eq]
+  exact add_nonneg (sq_nonneg _) (sq_nonneg _)
+
+/-- Subtracting the zero vector changes nothing. -/
+theorem subP_zero_left (p : Point) : subP p zero = p :=
+  ext (by rw [subP_fst, zero_fst, sub_zero]) (by rw [subP_snd, zero_snd, sub_zero])
+
+/-- The cross product with the opposite vector (on the left) is the opposite. -/
+theorem cross_neg_left (u v : Point) :
+    cross ((-u.1, -u.2) : Point) v = -(cross u v) := by
+  rw [cross_eq, cross_eq]
+  show -u.1 * v.2 - -u.2 * v.1 = -(u.1 * v.2 - u.2 * v.1)
+  ring
+
+/-- The cross product with the opposite vector (on the right) is the opposite. -/
+theorem cross_neg_right (u v : Point) :
+    cross u ((-v.1, -v.2) : Point) = -(cross u v) := by
+  rw [cross_eq, cross_eq]
+  show u.1 * -v.2 - u.2 * -v.1 = -(u.1 * v.2 - u.2 * v.1)
+  ring
+
+/-- The opposite vector. -/
+noncomputable def pneg (u : Point) : Point := (-u.1, -u.2)
+
+theorem pneg_fst (u : Point) : (pneg u).1 = -u.1 unfolding pneg := rfl
+theorem pneg_snd (u : Point) : (pneg u).2 = -u.2 unfolding pneg := rfl
+
+/-- Vector addition (componentwise). -/
+noncomputable instance instAddPoint : Add Point := ⟨fun a b => (a.1 + b.1, a.2 + b.2)⟩
+
+theorem add_fst (u v : Point) : (u + v).1 = u.1 + v.1 := rfl
+theorem add_snd (u v : Point) : (u + v).2 = u.2 + v.2 := rfl
+
+/-- The dot product distributes over addition on the left. -/
+theorem dot_add_left (u v w : Point) :
+    dot (u + v) w = dot u w + dot v w := by
+  rw [dot_eq, dot_eq, dot_eq, add_fst, add_snd]
+  ring
+
+/-- The dot product distributes over addition on the right. -/
+theorem dot_add_right (u v w : Point) :
+    dot u (v + w) = dot u v + dot u w := by
+  rw [dot_comm, dot_add_left, dot_comm v u, dot_comm w u]
+
+theorem dot_pneg_left (u v : Point) : dot (pneg u) v = -(dot u v) := by
+  rw [dot_eq, dot_eq, pneg_fst, pneg_snd]
+  ring
+
+theorem dot_pneg_right (u v : Point) : dot u (pneg v) = -(dot u v) := by
+  rw [dot_comm, dot_pneg_left, dot_comm]
+
+theorem dot_pneg_both (u v : Point) : dot (pneg u) (pneg v) = dot u v := by
+  rw [dot_pneg_left, dot_pneg_right, neg_neg]
+
+/-- The core of the perpendicular decomposition: for `u ⊥ w`,
+    `dot (u + pneg w) (u + pneg w) = dot u u + dot w w`. -/
+theorem dot_add_pneg_self (u w : Point) (h : dot u w = 0) :
+    dot (u + pneg w) (u + pneg w) = dot u u + dot w w := by
+  rw [dot_add_left u (pneg w) (u + pneg w),
+    dot_add_right u u (pneg w), dot_add_right (pneg w) u (pneg w),
+    dot_pneg_right u w, dot_pneg_left w u, dot_pneg_both w w,
+    dot_comm w u, h, neg_zero, add_zero, zero_add]
+
+/-- **Pythagoras**: perpendicular vectors add their squared lengths. -/
+theorem pythagoras (p q r : Point) (h : dot (subP p q) (subP r q) = 0) :
+    distSq p r = distSq p q + distSq q r := by
+  have hcomp : subP p r = subP p q + pneg (subP r q) := by
+    apply ext
+    · rw [add_fst, subP_fst, subP_fst, pneg_fst, subP_fst]
+      ring
+    · rw [add_snd, subP_snd, subP_snd, pneg_snd, subP_snd]
+      ring
+  rw [distSq_eq_dot_self p r, hcomp,
+    dot_add_pneg_self (subP p q) (subP r q) h,
+    distSq_eq_dot_self p q, distSq_comm q r, distSq_eq_dot_self r q]
+
+/-- Expansion `|u+w|² = |u|² + 2(u·w) + |w|²` (without the literal `2`). -/
+theorem dot_add_self (u w : Point) :
+    dot (u + w) (u + w)
+      = dot u u + (dot u w + dot u w) + dot w w := by
+  rw [dot_add_left u w (u + w), dot_add_right u u w, dot_add_right w u w,
+    dot_comm w u]
+  ring
+
+/-- Expansion `|u−w|² = |u|² − 2(u·w) + |w|²` (without the literal `2`). -/
+theorem dot_sub_self (u w : Point) :
+    dot (u + pneg w) (u + pneg w)
+      = dot u u + (-(dot u w) + -(dot u w)) + dot w w := by
+  rw [dot_add_left u (pneg w) (u + pneg w), dot_add_right u u (pneg w),
+    dot_add_right (pneg w) u (pneg w), dot_pneg_right u w, dot_pneg_left w u,
+    dot_pneg_both w w, dot_comm w u]
+  ring
+
+/-- **The parallelogram law**: `|u+w|² + |u−w|² = 2|u|² + 2|w|²`. -/
+theorem parallelogram (u w : Point) :
+    dot (u + w) (u + w) + dot (u + pneg w) (u + pneg w)
+      = (dot u u + dot u u) + (dot w w + dot w w) := by
+  rw [dot_add_self u w, dot_sub_self u w]
+  ring
+
+/-- The one-dimensional law of cosines: `(x − z)² = (x − y)² + (z − y)² − 2(x − y)(z − y)`. -/
+theorem sq_sub_sub (x y z : Real) :
+    sq (x - z) = sq (x - y) + sq (z - y) - 2 * ((x - y) * (z - y)) := by
+  rw [sq_eq, sq_eq, sq_eq]
+  ring
+
+/-- **The law of cosines (vector form)**: `|p − r|² = |p − q|² + |r − q|² − 2 (p − q)·(r − q)`.
+    For `(p − q)·(r − q) = 0` this is Pythagoras. -/
+theorem law_of_cosines (p q r : Point) :
+    distSq p r = distSq p q + distSq r q - 2 * dot (subP p q) (subP r q) := by
+  rw [distSq_eq, distSq_eq, distSq_eq, dot_eq, subP_fst, subP_fst, subP_snd, subP_snd,
+    sq_sub_sub p.1 q.1 r.1, sq_sub_sub p.2 q.2 r.2]
+  ring
+
+/-- **The converse of Pythagoras**: if the squared lengths add up, the vectors are
+    perpendicular. -/
+theorem pythagoras_converse (p q r : Point)
+    (h : distSq p r = distSq p q + distSq q r) :
+    dot (subP p q) (subP r q) = 0 := by
+  rw [distSq_eq, distSq_eq, distSq_eq, sq_eq, sq_eq, sq_eq, sq_eq, sq_eq, sq_eq] at h
+  rw [dot_eq, subP_fst, subP_fst, subP_snd, subP_snd]
+  linarith
+
+/-- Scalar multiplication (componentwise). -/
+noncomputable def scale (c : Real) (u : Point) : Point := (c * u.1, c * u.2)
+
+theorem scale_fst (c : Real) (u : Point) : (scale c u).1 = c * u.1 unfolding scale := rfl
+theorem scale_snd (c : Real) (u : Point) : (scale c u).2 = c * u.2 unfolding scale := rfl
+
+/-- The dot product with a scaled left factor. -/
+theorem dot_scale_left (c : Real) (u v : Point) :
+    dot (scale c u) v = c * dot u v := by
+  rw [dot_eq, dot_eq, scale_fst, scale_snd]
+  ring
+
+/-- The dot product with a scaled right factor. -/
+theorem dot_scale_right (c : Real) (u v : Point) :
+    dot u (scale c v) = c * dot u v := by
+  rw [dot_comm, dot_scale_left, dot_comm]
+
+/-- The cross product is antisymmetric. -/
+theorem cross_comm (u v : Point) : cross u v = -(cross v u) := by
+  rw [cross_eq, cross_eq]
+  ring
+
+/-- The cross product with a scaled left factor. -/
+theorem cross_scale_left (c : Real) (u v : Point) :
+    cross (scale c u) v = c * cross u v := by
+  rw [cross_eq, cross_eq, scale_fst, scale_snd]
+  ring
+
+/-- The cross product with a scaled right factor. -/
+theorem cross_scale_right (c : Real) (u v : Point) :
+    cross u (scale c v) = c * cross u v := by
+  rw [cross_comm, cross_scale_left, cross_comm, mul_neg, neg_neg]
+
+/-- Scaling commutes with differences. -/
+theorem subP_scale (c : Real) (p q : Point) :
+    subP (scale c p) (scale c q) = scale c (subP p q) := by
+  apply ext
+  · rw [subP_fst, scale_fst, scale_fst, scale_fst, subP_fst]
+    ring
+  · rw [subP_snd, scale_snd, scale_snd, scale_snd, subP_snd]
+    ring
+
+/-- Scaling the squared distance: `distSq (c·p) (c·q) = c²·distSq p q`. -/
+theorem distSq_scale (c : Real) (p q : Point) :
+    distSq (scale c p) (scale c q) = c * c * distSq p q := by
+  rw [distSq_eq, distSq_eq, scale_fst, scale_fst, scale_snd, scale_snd,
+    ← mul_sub c p.1 q.1, ← mul_sub c p.2 q.2, sq_mul, sq_mul, ← left_distrib]
+
+/-- Scaling preserves collinearity. -/
+theorem collinear_scale (c : Real) (p q r : Point) (h : collinear p q r) :
+    collinear (scale c p) (scale c q) (scale c r) := by
+  rw [collinear_iff] at h
+  rw [collinear_iff, subP_scale, subP_scale, cross_scale_left, cross_scale_right, h,
+    Ring.mul_zero, Ring.mul_zero]
+
+/-! ## The midpoint -/
+
+/-- `inv 2 + inv 2 = 1` in `Real`. -/
+theorem inv_two_add_inv_two : inv (2 : Real) + inv 2 = 1 := by
+  rw [two_eq]
+  exact inv_half_add_half
+
+/-- The midpoint. -/
+noncomputable def midpoint (p q : Point) : Point := scale (inv 2) (p + q)
+
+theorem midpoint_eq (p q : Point) : midpoint p q = scale (inv 2) (p + q) unfolding midpoint := rfl
+
+/-- `x − k(x + y) = k(x − y)` when `k + k = 1`. -/
+theorem sub_half_sum {k x y : Real} (hk : k + k = 1) : x - k * (x + y) = k * (x - y) := by
+  have e : x - k * (x + y) - k * (x - y) = x * (1 - (k + k)) := by ring
+  rw [hk] at e
+  have e2 : x * (1 - 1) = 0 := by ring
+  rw [e2] at e
+  exact sub_eq_zero e
+
+/-- The vector from the start point to the midpoint is half the difference. -/
+theorem subP_midpoint_left (p q : Point) :
+    subP p (midpoint p q) = scale (inv 2) (subP p q) := by
+  rw [midpoint_eq]
+  apply ext
+  · rw [subP_fst, scale_fst, add_fst, scale_fst, subP_fst]
+    exact sub_half_sum inv_two_add_inv_two
+  · rw [subP_snd, scale_snd, add_snd, scale_snd, subP_snd]
+    exact sub_half_sum inv_two_add_inv_two
+
+/-! ## Distance (with square roots) -/
+
+/-- The one-dimensional median identity: for `m = k(a + b)` and `k + k = 1`,
+    `(x − a)² + (x − b)² = 2(x − m)² + 2(a − m)²`. -/
+theorem apollonius_coord (x a b k : Real) (hk : k + k = 1) :
+    sq (x - a) + sq (x - b) = 2 * sq (x - k * (a + b)) + 2 * sq (a - k * (a + b)) := by
+  rw [sq_eq, sq_eq, sq_eq, sq_eq]
+  have e : (x - a) * (x - a) + (x - b) * (x - b) -
+      (2 * ((x - k * (a + b)) * (x - k * (a + b))) +
+        2 * ((a - k * (a + b)) * (a - k * (a + b)))) =
+      (a + b) * ((k + k) - 1) * (2 * x - b * (1 + (k + k)) + a * (1 - (k + k))) := by ring
+  rw [hk] at e
+  have e2 : (a + b) * (1 - 1) * (2 * x - b * (1 + 1) + a * (1 - 1)) = 0 := by ring
+  rw [e2] at e
+  exact sub_eq_zero e
+
+/-- **The median formula (Apollonius)**: if `M` is the midpoint of `AB`, then
+    `|PA|² + |PB|² = 2|PM|² + 2|AM|²`. -/
+theorem apollonius (P A B : Point) :
+    distSq P A + distSq P B = 2 * distSq P (midpoint A B) + 2 * distSq A (midpoint A B) := by
+  rw [distSq_eq, distSq_eq, distSq_eq, distSq_eq, midpoint_eq, scale_fst, scale_snd, add_fst,
+    add_snd]
+  have h1 := apollonius_coord P.1 A.1 B.1 (inv 2) inv_two_add_inv_two
+  have h2 := apollonius_coord P.2 A.2 B.2 (inv 2) inv_two_add_inv_two
+  linarith
+
+/-- The distance `√distSq` of two points. -/
+noncomputable def dist (p q : Point) : Real := Real.sqrt (distSq p q)
+
+theorem dist_eq (p q : Point) : dist p q = Real.sqrt (distSq p q) unfolding dist := rfl
+
+theorem dist_nonneg (p q : Point) : 0 ≤ dist p q := by
+  rw [dist_eq]
+  exact Real.sqrt_nonneg _
+
+/-- `dist² = distSq`. -/
+theorem mul_self_dist (p q : Point) : dist p q * dist p q = distSq p q := by
+  rw [dist_eq]
+  exact Real.mul_self_sqrt (distSq_nonneg p q)
+
+theorem dist_self (p : Point) : dist p p = 0 := by
+  rw [dist_eq, distSq_self, Real.sqrt_zero]
+
+theorem dist_comm (p q : Point) : dist p q = dist q p := by
+  rw [dist_eq, dist_eq, distSq_comm]
+
+theorem dist_eq_zero_iff (p q : Point) : dist p q = 0 ↔ p = q := by
+  constructor
+  · intro h
+    rw [dist_eq] at h
+    exact (distSq_eq_zero_iff p q).mp
+      (Real.eq_zero_of_sqrt_eq_zero (distSq_nonneg p q) h)
+  · intro h
+    rw [h]
+    exact dist_self q
+
+/-- **The triangle inequality**: `dist p r ≤ dist p q + dist q r`. -/
+theorem dist_triangle (p q r : Point) : dist p r ≤ dist p q + dist q r := by
+  have h1 : p.1 - r.1 = (p.1 - q.1) + (q.1 - r.1) := (sub_add_sub_cancel _ _ _).symm
+  have h2 : p.2 - r.2 = (p.2 - q.2) + (q.2 - r.2) := (sub_add_sub_cancel _ _ _).symm
+  rw [dist_eq, dist_eq, dist_eq, distSq_eq, distSq_eq, distSq_eq, h1, h2]
+  repeat rw [sq_eq]
+  exact Real.sqrt_add_le _ _ _ _
+
+/-- **Thales's theorem**: if `M` is the midpoint of `AB` and `|CM| = |AM|` (`C` lies on the
+    circle with diameter `AB`), then `(A − C)·(B − C) = 0` (the angle in a semicircle is a right
+    angle). The median formula gives `|CA|² + |CB|² = |AB|²`; then the converse of
+    Pythagoras. -/
+theorem thales (A B C : Point) (h : distSq C (midpoint A B) = distSq A (midpoint A B)) :
+    dot (subP A C) (subP B C) = 0 := by
+  have h1 := apollonius C A B
+  have h2 := apollonius A A B
+  rw [distSq_self, zero_add] at h2
+  rw [h] at h1
+  rw [← h2, distSq_comm C A] at h1
+  exact pythagoras_converse A C B h1.symm
+
+/-! ## The circumcenter -/
+
+/-- A one-dimensional expansion: `(a + p − b)² + (b − a)·2p = p² + (b − a)²`. -/
+theorem sq_shift (a p b : Real) :
+    sq (a + p - b) + (b - a) * (p + p) = sq (a + p - a) + sq (b - a) := by
+  rw [sq_eq, sq_eq, sq_eq]
+  ring
+
+/-- If `2 (B − A)·P = |B − A|²`, then `O = A + P` is equidistant from `A` and `B`. -/
+theorem equidist_of_dot (A B : Point) (p1 p2 : Real)
+    (h : (B.1 - A.1) * (p1 + p1) + (B.2 - A.2) * (p2 + p2) = sq (B.1 - A.1) + sq (B.2 - A.2)) :
+    distSq ((A.1 + p1, A.2 + p2) : Point) A = distSq ((A.1 + p1, A.2 + p2) : Point) B := by
+  rw [distSq_eq, distSq_eq]
+  show sq (A.1 + p1 - A.1) + sq (A.2 + p2 - A.2) = sq (A.1 + p1 - B.1) + sq (A.2 + p2 - B.2)
+  have s1 := sq_shift A.1 p1 B.1
+  have s2 := sq_shift A.2 p2 B.2
+  linarith
+
+/-- `p + p = X` for `p = inv 2 * X`. -/
+theorem half_add_half_mul (X : Real) : inv 2 * X + inv 2 * X = X := by
+  rw [← right_distrib, inv_two_add_inv_two, one_mul]
+
+/-- **The circumcenter of a triangle exists**: three non-collinear points have a point
+    equidistant from all three. -/
+theorem circumcenter_exists (A B C : Point) (h : ¬ collinear A B C) :
+    ∃ O : Point, distSq O A = distSq O B ∧ distSq O A = distSq O C := by
+  -- with `u = B − A` and `v = C − A`, solve `u·Q = |u|²`, `v·Q = |v|²` (Cramer) and take
+  -- `O = A + Q/2`
+  have hD : (B.1 - A.1) * (C.2 - A.2) - (B.2 - A.2) * (C.1 - A.1) ≠ 0 := by
+    intro h0
+    apply h
+    rw [collinear_iff, cross_eq, subP_fst, subP_fst, subP_snd, subP_snd]
+    exact h0
+  obtain ⟨h1, h2⟩ := Matrix.cramer2 (B.1 - A.1) (B.2 - A.2) (C.1 - A.1) (C.2 - A.2)
+    (sq (B.1 - A.1) + sq (B.2 - A.2)) (sq (C.1 - A.1) + sq (C.2 - A.2)) hD
+  refine ⟨(A.1 + inv 2 * (((sq (B.1 - A.1) + sq (B.2 - A.2)) * (C.2 - A.2)
+      - (B.2 - A.2) * (sq (C.1 - A.1) + sq (C.2 - A.2))) *
+        inv ((B.1 - A.1) * (C.2 - A.2) - (B.2 - A.2) * (C.1 - A.1))),
+    A.2 + inv 2 * (((B.1 - A.1) * (sq (C.1 - A.1) + sq (C.2 - A.2))
+      - (sq (B.1 - A.1) + sq (B.2 - A.2)) * (C.1 - A.1)) *
+        inv ((B.1 - A.1) * (C.2 - A.2) - (B.2 - A.2) * (C.1 - A.1)))), ?_, ?_⟩
+  · apply equidist_of_dot A B
+    rw [half_add_half_mul, half_add_half_mul]
+    exact h1
+  · apply equidist_of_dot A C
+    rw [half_add_half_mul, half_add_half_mul]
+    exact h2
+
+end Point
+
+end Leemath

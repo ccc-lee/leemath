@@ -1,0 +1,76 @@
+/-! # Leemath.HeineBorelCover
+
+**Heine–Borel (open cover form)**: if countably many open intervals `(aₙ, bₙ)` cover `[p, q]`,
+then the first `N` of them already do. No axioms beyond those of `Leemath.Real` (it uses
+completeness through Bolzano–Weierstrass). Ported from lean-minilib's
+`Minilib/HeineBorelCover.lean`.
+
+By contradiction: if for every `N` some `x_N ∈ [p, q]` lies outside the first `N` intervals, take
+a cluster point `L ∈ [p, q]`; `L ∈ (a_k, b_k)`, and `x_n` comes close to `L` for infinitely many
+`n > k`, so it lands in `(a_k, b_k)`: a contradiction.
+
+Lee differences: Lee has no `Classical.axiomOfChoice`, so the sequence `x_N` is
+`fun N => Classical.choose …`; the original's `grind [abs]` steps are `linarith` with
+`abs_lt_mp` and `le_abs_self`/`neg_le_abs_self`. No statement changes.
+-/
+import Leemath.Sequence
+
+namespace Leemath
+
+namespace RealAnalysis
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real Classical
+
+/-- **Heine–Borel (open cover form)**. -/
+theorem finite_subcover {p q : Real} {a b : Nat → Real}
+    (h : ∀ x, p ≤ x → x ≤ q → ∃ n, a n < x ∧ x < b n) :
+    ∃ N, ∀ x, p ≤ x → x ≤ q → ∃ n, n < N ∧ a n < x ∧ x < b n := by
+  apply by_contra
+  intro hno
+  have hx : ∀ N, ∃ x, (p ≤ x ∧ x ≤ q) ∧ ∀ n, n < N → ¬ (a n < x ∧ x < b n) := by
+    intro N
+    apply by_contra
+    intro hN
+    apply hno
+    refine ⟨N, fun x h1 h2 => ?_⟩
+    apply by_contra
+    intro hx'
+    exact hN ⟨x, ⟨h1, h2⟩, fun n hn hin => hx' ⟨n, hn, hin⟩⟩
+  obtain ⟨u, hu⟩ : ∃ u : Nat → Real, ∀ N,
+      (p ≤ u N ∧ u N ≤ q) ∧ ∀ n, n < N → ¬ (a n < u N ∧ u N < b n) :=
+    ⟨fun N => Classical.choose (hx N), fun N => Classical.choose_spec (hx N)⟩
+  have hp1 := le_abs_self p
+  have hp2 := neg_le_abs_self p
+  have hq1 := le_abs_self q
+  have hq2 := neg_le_abs_self q
+  have hB : ∀ n, abs (u n) ≤ abs p + abs q := by
+    intro n
+    have h1 := (hu n).left
+    exact abs_le.mpr ⟨by linarith, by linarith⟩
+  obtain ⟨L, hL⟩ := bolzano_weierstrass hB
+  -- `L ∈ [p, q]`
+  have hLp : p ≤ L := by
+    apply le_of_not_lt
+    intro hc
+    obtain ⟨n, _, hn⟩ := hL (p - L) (sub_pos hc) 0
+    have h1 := (hu n).left
+    have h2 := abs_lt_mp hn
+    linarith
+  have hLq : L ≤ q := by
+    apply le_of_not_lt
+    intro hc
+    obtain ⟨n, _, hn⟩ := hL (L - q) (sub_pos hc) 0
+    have h1 := (hu n).left
+    have h2 := abs_lt_mp hn
+    linarith
+  obtain ⟨k, hk1, hk2⟩ := h L hLp hLq
+  -- `ε = min(L − aₖ, bₖ − L)`
+  obtain ⟨n, hn, hnL⟩ := hL (min (L - a k) (b k - L)) (lt_min (sub_pos hk1) (sub_pos hk2)) (k + 1)
+  have m1 := min_le_left (L - a k) (b k - L)
+  have m2 := min_le_right (L - a k) (b k - L)
+  have h2 := abs_lt_mp hnL
+  exact (hu n).right k (by omega) ⟨by linarith, by linarith⟩
+
+end RealAnalysis
+
+end Leemath

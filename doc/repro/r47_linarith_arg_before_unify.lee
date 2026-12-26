@@ -1,0 +1,13 @@
+-- #47 (regression in 2.6/2.7): a `by linarith` argument of `div_pos` fails with
+-- "failed to synthesize instance `Leemath.CommRing ?m`" when the context holds a
+-- division fact (hδ5). lee 2.4.0: ok.  lee 2.7.0: error.
+-- Workaround: ascribe the argument, `(by linarith : (0 : Real) < 2 - L * L)`.
+import Leemath.Real
+open Leemath Leemath.LinearOrderedField
+
+example (L : Real) (hlt : L * L < 2) : True := by
+  have hdpos : (0 : Real) < 2 * 2 + 1 := by linarith
+  have hd0 : (2 * 2 + 1 : Real) ≠ 0 := fun h => by linarith
+  have hδ5 : (2 - L * L) / (2 * 2 + 1) * (2 * 2 + 1) = 2 - L * L := div_mul_cancel _ _ hd0
+  have hδpos : 0 < (2 - L * L) / (2 * 2 + 1) := div_pos (by linarith) hdpos
+  trivial

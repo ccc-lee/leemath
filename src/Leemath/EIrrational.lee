@@ -1,0 +1,224 @@
+/-! # Leemath.EIrrational
+
+**`e` is irrational**. Ported from lean-minilib's `Minilib/EIrrational.lean`. Uses completeness
+(through `exp`).
+
+- `n! · (1/n!) = 1` (`fact_mul_expTerm`); `N! · Σ_{k ≤ N} 1/k!` is a natural number
+  (`fact_mul_partialSum`).
+- **Tail estimate**: `0 < e − Σ_{k ≤ N} 1/k! ≤ 2/(N + 1)!` (the ratio of consecutive terms is
+  `≤ 1/2`, `tail_bounds`).
+- **`e` is irrational** (`e_irrational`): if `e = p/q`, take `N = q + 2`; then `N!·e` and
+  `N!·Σ_{k≤N} 1/k!` are both natural numbers, but their difference lies in
+  `(0, 2/(N + 1)] ⊂ (0, 1)`, a contradiction.
+
+Lee differences:
+- `e` is opaque and gets the equation lemma `e_eq`; `show`/`rfl` through `fact`, `expTerm`,
+  `partialSum` and `natCast` are `rw` with their equation lemmas.
+- `fact_dvd_fact` takes the hypothesis `a ≤ b` after the colon (it is proved by induction
+  on `b`); the statement is the same.
+- `grind` steps are `ring`/`linarith`, with products set up by `mul_le_mul_right`.
+- No statement changes.
+-/
+import Leemath.Series
+import Leemath.NumberTheory
+
+namespace Leemath
+
+namespace Series
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis Leemath.NumberTheory
+
+/-- `e = exp 1`. -/
+noncomputable def e : Real := exp 1
+
+theorem e_eq : e = exp 1 unfolding e := rfl
+
+theorem fact_succ' (n : Nat) : fact (n + 1) = (n + 1) * fact n := fact_succ n
+
+theorem fact_dvd_fact {a : Nat} (b : Nat) : a ≤ b → fact a ∣ fact b := by
+  induction b with
+  | zero =>
+    intro h
+    have ha : a = 0 := by omega
+    rw [ha]
+    exact Leemath.Nat.dvd_refl _
+  | succ b ih =>
+    intro h
+    by_cases hl : a < b + 1
+    · exact Leemath.Nat.dvd_trans (ih (by omega))
+        (Leemath.Nat.dvd_intro (b + 1) (by rw [fact_succ]; exact _root_.Nat.mul_comm _ _))
+    · have ha : a = b + 1 := by omega
+      rw [ha]
+      exact Leemath.Nat.dvd_refl _
+
+/-- `n! · (1/n!) = 1`. -/
+theorem fact_mul_expTerm (n : Nat) : natCast (fact n) * expTerm 1 n = 1 := by
+  induction n with
+  | zero =>
+    rw [fact_zero, natCast_one, expTerm_zero]
+    ring
+  | succ n ih =>
+    have hk : (natCast n + 1) * Field.inv (natCast n + 1) = 1 :=
+      Field.mul_inv_cancel _ (Ne.symm (natCast_succ_pos n).right)
+    rw [fact_succ, natCast_mul, natCast_succ, expTerm_succ]
+    have e1 : (natCast n + 1) * natCast (fact n) * (expTerm 1 n * 1 * Field.inv (natCast n + 1))
+        = (natCast (fact n) * expTerm 1 n) * ((natCast n + 1) * Field.inv (natCast n + 1)) := by
+      ring
+    rw [e1, ih, hk]
+    ring
+
+/-- `N! · Σ_{k < n} 1/k!` is a natural number (`n ≤ N + 1`). -/
+theorem fact_mul_partialSum (N : Nat) (n : Nat) : n ≤ N + 1 →
+    ∃ m : Nat, natCast (fact N) * partialSum (expTerm 1) n = natCast m := by
+  induction n with
+  | zero =>
+    intro _
+    refine ⟨0, ?_⟩
+    rw [partialSum_zero_eq, natCast_zero]
+    ring
+  | succ n ih =>
+    intro h
+    obtain ⟨m, hm⟩ := ih (by omega)
+    obtain ⟨c, hc⟩ := Leemath.Nat.dvd_iff.mp (fact_dvd_fact (a := n) N (by omega))
+    refine ⟨m + c, ?_⟩
+    have h1 := fact_mul_expTerm n
+    have key : natCast (fact N) * expTerm 1 n = natCast c := by
+      rw [hc, natCast_mul]
+      have e1 : natCast (fact n) * natCast c * expTerm 1 n
+          = (natCast (fact n) * expTerm 1 n) * natCast c := by ring
+      rw [e1, h1]
+      ring
+    rw [partialSum_succ, natCast_add, ← hm]
+    have e2 : natCast (fact N) * (partialSum (expTerm 1) n + expTerm 1 n)
+        = natCast (fact N) * partialSum (expTerm 1) n + natCast (fact N) * expTerm 1 n := by
+      ring
+    rw [e2, key]
+
+theorem expTerm_one_pos (n : Nat) : 0 < expTerm 1 n := by
+  induction n with
+  | zero =>
+    rw [expTerm_zero]
+    exact zero_lt_one
+  | succ n ih =>
+    rw [expTerm_succ]
+    have h1 : 0 < expTerm 1 n * 1 := by linarith
+    exact mul_pos h1 (inv_pos (natCast_succ_pos n))
+
+/-- The ratio of consecutive terms is `≤ 1/2` (`k ≥ 1`): `2·t_{k+1} ≤ t_k`. -/
+theorem two_mul_expTerm_le {k : Nat} (hk : 1 ≤ k) : 2 * expTerm 1 (k + 1) ≤ expTerm 1 k := by
+  have hpos := expTerm_one_pos k
+  have hc : (2 : Real) ≤ natCast k + 1 := by
+    have := natCast_le_natCast hk
+    rw [natCast_one] at this
+    linarith
+  have hi : (natCast k + 1) * Field.inv (natCast k + 1) = 1 :=
+    Field.mul_inv_cancel _ (Ne.symm (natCast_succ_pos k).right)
+  have hi0 : 0 ≤ Field.inv (natCast k + 1) := le_of_lt (inv_pos (natCast_succ_pos k))
+  have h1 : 2 * Field.inv (natCast k + 1)
+      ≤ (natCast k + 1) * Field.inv (natCast k + 1) := mul_le_mul_right hc hi0
+  rw [hi] at h1
+  have h2 : 2 * Field.inv (natCast k + 1) * expTerm 1 k ≤ 1 * expTerm 1 k :=
+    mul_le_mul_right h1 (le_of_lt hpos)
+  rw [expTerm_succ]
+  linarith
+
+/-- The partial sums of the tail are `≤ 2 t_K` (`K ≥ 1`). -/
+theorem tail_partialSum_le {K : Nat} (hK : 1 ≤ K) (m : Nat) :
+    partialSum (fun i => expTerm 1 (K + i)) m + 2 * expTerm 1 (K + m) ≤ 2 * expTerm 1 K := by
+  induction m with
+  | zero =>
+    rw [partialSum_zero_eq, _root_.Nat.add_zero]
+    linarith
+  | succ m ih =>
+    have h := two_mul_expTerm_le (k := K + m) (by omega)
+    have e : K + (m + 1) = K + m + 1 := by omega
+    rw [partialSum_succ, e]
+    show partialSum (fun i => expTerm 1 (K + i)) m + expTerm 1 (K + m)
+        + 2 * expTerm 1 (K + m + 1) ≤ 2 * expTerm 1 K
+    linarith
+
+/-- **Tail estimate**: `t_{N+1} ≤ e − Σ_{k ≤ N} 1/k! ≤ 2 t_{N+1}`. -/
+theorem tail_bounds (N : Nat) :
+    expTerm 1 (N + 1) ≤ e - partialSum (expTerm 1) (N + 1) ∧
+    e - partialSum (expTerm 1) (N + 1) ≤ 2 * expTerm 1 (N + 1) := by
+  have hs := hasSum_exp 1
+  unfold HasSum at hs
+  have h0 : ∀ n, 0 ≤ expTerm 1 n := fun n => le_of_lt (expTerm_one_pos n)
+  rw [e_eq]
+  constructor
+  · have h := le_lim_of_mono (partialSum_mono h0) hs (N + 2)
+    have e2 : partialSum (expTerm 1) (N + 2)
+        = partialSum (expTerm 1) (N + 1) + expTerm 1 (N + 1) := partialSum_succ _ (N + 1)
+    rw [e2] at h
+    linarith
+  · -- take the limit along `N + 1 + m`
+    have hshift : SeqTendsTo (fun m => partialSum (expTerm 1) (N + 1 + m)) (exp 1) := by
+      unfold SeqTendsTo at hs
+      unfold SeqTendsTo
+      intro ε hε
+      obtain ⟨M, hM⟩ := hs ε hε
+      exact ⟨M, fun n hn => hM (N + 1 + n) (by omega)⟩
+    have hle : ∀ m, (fun m => partialSum (expTerm 1) (N + 1 + m)) m
+        ≤ partialSum (expTerm 1) (N + 1) + 2 * expTerm 1 (N + 1) := fun m => by
+      show partialSum (expTerm 1) (N + 1 + m)
+        ≤ partialSum (expTerm 1) (N + 1) + 2 * expTerm 1 (N + 1)
+      rw [partialSum_split]
+      have h1 := tail_partialSum_le (K := N + 1) (by omega) m
+      have h2 := h0 (N + 1 + m)
+      linarith
+    have := lim_le_of_le hle hshift
+    linarith
+
+/-- The difference of two naturals cannot lie in `(0, 1)`. -/
+theorem natCast_sub_not_mem (a b : Nat) (h0 : natCast b < natCast a)
+    (h1 : natCast a - natCast b < (1 : Real)) : False := by
+  cases _root_.Nat.lt_or_ge b a with
+  | inl h =>
+    have h2 : b + 1 ≤ a := h
+    have := natCast_le_natCast h2
+    rw [natCast_succ] at this
+    linarith
+  | inr h =>
+    have := natCast_le_natCast h
+    linarith
+
+/-- **`e` is irrational**: for all naturals `p` and `q ≥ 1`, `q·e ≠ p`. -/
+theorem e_irrational (p q : Nat) (hq : 0 < q) : natCast q * e ≠ natCast p := by
+  intro he
+  obtain ⟨N, hN⟩ : ∃ N, N = q + 2 := ⟨_, rfl⟩
+  -- `N!·e = (N!/q)·p` is a natural number
+  obtain ⟨c, hc⟩ := Leemath.Nat.dvd_iff.mp (dvd_fact (m := q) (n := N) (by omega) (by omega))
+  have hA : natCast (fact N) * e = natCast (c * p) := by
+    rw [hc, natCast_mul, natCast_mul, ← he]
+    ring
+  obtain ⟨m, hm⟩ := fact_mul_partialSum N (N + 1) (_root_.Nat.le_refl _)
+  obtain ⟨hlo, hhi⟩ := tail_bounds N
+  have hf := fact_mul_expTerm (N + 1)
+  have hfpos : (0 : Real) < natCast (fact N) := natCast_pos _ (fact_pos N)
+  have hx := expTerm_one_pos (N + 1)
+  have hlo' := mul_lt_mul_left (lt_of_lt_of_le hx hlo) hfpos
+  have hhi' : (e - partialSum (expTerm 1) (N + 1)) * natCast (fact N)
+      ≤ 2 * expTerm 1 (N + 1) * natCast (fact N) := mul_le_mul_right hhi (le_of_lt hfpos)
+  -- `N!·2 t_{N+1} = 2/(N + 1) < 1`
+  have hsmall : natCast (fact N) * (2 * expTerm 1 (N + 1)) < 1 := by
+    rw [fact_succ, natCast_mul, natCast_succ] at hf
+    have hN2n : 0 + 1 + 1 ≤ N := by omega
+    have hN2 := natCast_le_natCast hN2n
+    rw [natCast_succ, natCast_succ, natCast_zero] at hN2
+    have hF : 0 < natCast (fact N) * expTerm 1 (N + 1) := mul_pos hfpos hx
+    have h3 : (0 + 1 + 1 + 1 : Real) * (natCast (fact N) * expTerm 1 (N + 1))
+        ≤ (natCast N + 1) * (natCast (fact N) * expTerm 1 (N + 1)) :=
+      mul_le_mul_right (by linarith) (le_of_lt hF)
+    have e3 : (natCast N + 1) * (natCast (fact N) * expTerm 1 (N + 1)) = 1 := by
+      have e4 : (natCast N + 1) * (natCast (fact N) * expTerm 1 (N + 1))
+          = (natCast N + 1) * natCast (fact N) * expTerm 1 (N + 1) := by ring
+      rw [e4, hf]
+    rw [e3] at h3
+    linarith
+  exact natCast_sub_not_mem (c * p) m (by rw [← hA, ← hm]; linarith)
+    (by rw [← hA, ← hm]; linarith)
+
+end Series
+
+end Leemath

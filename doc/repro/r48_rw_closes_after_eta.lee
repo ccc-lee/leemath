@@ -1,0 +1,15 @@
+-- #48 (behaviour change in 2.6, #15 structure eta): `rw` now closes a goal
+-- `G ⟨k.val, k.isLt⟩ = G k` by rfl, so a following tactic fails "no goals left".
+-- Not a bug in itself, but it is a transparency change that breaks proofs that
+-- checked on 2.4/2.5 (FieldExt.natExt_val); please call such changes out.
+import Std.Fin
+def f {N : Nat} (G : Fin N → Nat) (t : Nat) : Nat := if h : t < N then G ⟨t, h⟩ else 0
+
+theorem f_lt {N : Nat} (G : Fin N → Nat) {t : Nat} (h : t < N) : f G t = G ⟨t, h⟩ := by
+  unfold f
+  rw [dif_pos h]
+
+theorem f_val {N : Nat} (G : Fin N → Nat) (k : Fin N) : f G k.val = G k := by
+  rw [f_lt G k.isLt]
+  have ek : (⟨k.val, k.isLt⟩ : Fin N) = k := Fin.ext rfl
+  rw [ek]

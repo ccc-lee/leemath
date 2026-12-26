@@ -285,7 +285,7 @@ where clearing them helped.
 More cases from the reciprocity port: `(8 * t + 1) % 4 = 1`, and `(2 * m + 1) % 4 = 1` from
 `m % 2 = 0`.
 
-**Status.** partly fixed in lee 1.4.17: `a3` passes; `a1`, `a2` still fail (need integer bound tightening; planned for v2.x).
+**Status.** fixed in lee 2.3.0.
 
 ## 19. `linarith` over a non-`Rat` `Std.OrderedField`: `=` facts and the carrier's own `0`/`1`
 
@@ -442,7 +442,7 @@ side of the `∨` from the negation of the other").
 
 **Workaround.** Local proofs, as listed.
 
-**Status.** requested 2026-12-26 (found porting Bertrand; fails on 1.4.17).
+**Status.** fixed in lee 2.3.0.
 
 ## 29. A failing `rw` inside `try`/`first`/`repeat` leaks its instance metavariable
 
@@ -500,7 +500,7 @@ theorem t {α : Type} [C α] (l : List α) : P l (l.map (fun s => g s)) := by
 (`rw [List.cons_append p pre (pv :: rest), …] at h` in `GaussElim.RowOp.cons` and
 `GaussElim.echelon_exists`).
 
-**Status.** requested 2026-12-26 (found porting the matrix chain; fails on 1.4.17).
+**Status.** fixed in lee 2.4.0.
 
 ## 31. `variable` instances are not in scope in `inductive` and `structure` declarations
 
@@ -570,7 +570,7 @@ binding, as Lean does.
 
 **Workaround.** Rename the binder (`GaussElim.Echelon` uses `(k r : Nat) → Sys k F → Prop`).
 
-**Status.** requested 2026-12-26 (found migrating GaussElim to lee 2.2).
+**Status.** fixed in lee 2.4.0.
 
 ## 34. `linarith` over a non-`Rat` ordered field: numeral division, and `One.one`
 
@@ -587,7 +587,7 @@ binding, as Lean does.
 - (a) Multiply out by hand with `div_mul_cancel`, then call `linarith` on the products.
 - (b) `rw [zero_mul, add_zero]; exact le_refl _`, or `show … 1 …`.
 
-**Status.** requested 2026-12-26 (found porting Real).
+**Status.** fixed in lee 2.7.0.
 
 ## 35. An instance field given a theorem with an instance-implicit argument fails
 
@@ -615,7 +615,7 @@ In leemath it showed up as `zero_ne_one := matZero_ne_one` in `Matrix.matRing`
 **Workaround.** Eta-expand the field: `zero_ne_one := fun h => matZero_ne_one h`. This is the
 same workaround as #5.
 
-**Status.** requested 2026-12-26 (found porting CayleyHamilton; fails on 2.4.0).
+**Status.** fixed in lee 2.8.0.
 
 ## 36. Goals in `| m + 1 =>` arms show `Nat.succ m`
 
@@ -636,7 +636,7 @@ the *next* tactic's position, not at the `unfold` line, which makes it hard to f
 **Workaround.** One `unfold … at h` line per hypothesis (`RealAnalysis.rolle`,
 `cauchy_mvt`, and most `SeqTendsTo` proofs in `Sequence`/`Series`).
 
-**Status.** requested 2026-12-26 (fails on 2.4.0).
+**Status.** fixed in lee 2.8.0.
 
 ## 38. `rw` does not match an inherited accessor against the parent's accessor
 
@@ -653,7 +653,7 @@ should match up to these accessor unfoldings (they are reducible projections).
 rewriting: `have h : Field.inv (natCast n + 1) ≤ Field.inv (Field.inv ε) := inv_le_inv …`
 (`Sequence.seq_inv_nat`).
 
-**Status.** requested 2026-12-26 (fails on 2.4.0).
+**Status.** fixed in lee 2.7.0.
 
 ## 39. Small core lemmas missing: `Or.resolve_left`, `List.cons_ne_nil`
 
@@ -666,7 +666,7 @@ to `Std.List` (Lean has both; ported code uses them often).
 `Stats.cons_ne_nil a l : a :: l ≠ [] := fun h => by cases h` (`Leemath.ListBasic` has its own
 copy under another namespace).
 
-**Status.** requested 2026-12-26 (fails on 2.4.0).
+**Status.** fixed in lee 2.8.0.
 
 ## 40. `lee check` stops at the first failing declaration
 
@@ -680,7 +680,7 @@ theorems; `lee check` prints one error.
 **Workaround.** Fix one error per run. Porting `DiscreteProb.lee` (about 40 theorems) took 8
 check runs of 10–35 s each, and every run surfaced exactly one independent error.
 
-**Status.** requested 2026-12-26 (also sent as an improvement idea; lee plans `--all-errors`).
+**Status.** fixed in lee 2.8.0 (`lee check --all-errors`).
 
 ## 41. Improvement ideas from the analysis and probability ports
 
@@ -718,5 +718,181 @@ check runs of 10–35 s each, and every run surfaced exactly one independent err
    `abs_lt_mpr` / `abs_sub_lt_of_lt` plus `linarith`. A `linarith` preprocessing option that
    splits `abs t < e` hypotheses (and `abs t < e` goals) into the two linear facts would turn most
    of these into one-liners.
+
+**Status.** improvement ideas, 2026-12-26.
+
+## 42. `linarith` compares atoms up to bound-variable names
+
+**Request.** `linarith` (over `Real` through `OrderBridge`) treats two atoms that differ only in
+the names of bound variables as different: `partialSum (fun k => v (a + k)) c` and
+`partialSum (fun i => v (a + i)) c` are two atoms. Atoms should be compared up to
+α-equivalence (de Bruijn indices).
+
+**Reproducer.** `doc/repro/r42_linarith_lambda_atoms.lee` (fails on 2.4.0; the same goal
+with the hypothesis written with `fun i` passes).
+
+**Workaround.** Use the order lemma directly (`le_add_of_nonneg_right`), or state the
+hypothesis with a type ascription that uses the goal's binder names.
+
+**Status.** requested 2026-12-26 (fails on 2.4.0).
+
+## 43. `linarith` atoms: an inherited accessor and the parent's accessor differ
+
+**Request.** Same root as lee-requests #38 (there for `rw`), but in `linarith`: a fact from an
+`Order.lee` lemma shows `LinearOrderedField.inv x`, the goal shows `Field.inv x`, and `linarith`
+treats them as two atoms although they are defeq by reducible projections. Atoms should be
+compared after unfolding such accessors (or normalised to the parent's accessor).
+
+**Reproducer.** `doc/repro/r43_linarith_accessor_atoms.lee` (fails on 2.4.0).
+
+**Workaround.** Restate each such fact with a type ascription in `Field.inv` terms:
+`have h : 0 < Field.inv x := inv_pos hx` (`InvSquares.partialSum_invSq_le`).
+
+(Also reported by the calculus port. The linarith side of #38.)
+
+**Status.** requested 2026-12-26 (fails on 2.4.0).
+
+## 44. Goals keep β-redexes `(fun t => e) a`; `ring` and `rw` do not see through them
+
+**Request.** When a function-valued argument is instantiated with a lambda (the implicit `f''`
+of `taylor2`, the `f` of `PosAtTop f`, `HasDerivAt f`, `ContinuousOn f` after `unfold`), the
+goal keeps the redex `(fun t => e) a`. `ring` treats the redex as an opaque atom, and `rw [h]`
+finds no instance of `h`'s left side inside it. Lean β-reduces when it instantiates (`headBeta`
+in `instantiateMVars`) and `ring`/`rw` work on the reduced form. Either β-reduce goals after
+`unfold`, `intro` and `refine`, or let `ring`/`rw` (and `linarith`'s atom collection) reduce
+β-redexes first.
+
+**Reproducer.** `doc/repro/r44_beta_redex.lee` (fails on 2.4.0 at the `ring` example; the
+`rw` example fails too when checked on its own, see lee-requests #40).
+
+**Workaround.** `show` the β-reduced goal first, then `ring`/`rw`
+(`Exp.taylor_partialSum`, `PolyCalculus.const_pos`, `Integral.integral_approx`,
+`Integral.integral_add_interval`). When a lemma's derivative argument must stay a redex for
+higher-order unification (`taylor2`'s `f''`), state the derivative fact with the redex and
+prove it with `refine deriv_eq_of … ?_; show …; ring`.
+
+**Status.** requested 2026-12-26 (fails on 2.4.0).
+
+## 45. Library gaps
+
+**Request.** Add Lean's `Nat.gcd_pos_of_pos_right`/`_left`, `Nat.eq_of_mul_eq_mul_left`,
+`Nat.div_mul_cancel`, `Nat.coprime_div_gcd_div_gcd` and a small `Nat.Coprime` API
+(`Coprime.symm`, `Coprime.mul_right`, `Coprime.eq_one_of_dvd`) to `Std` (extends
+lee-requests #3/#22/#28). `Minilib/SqrtIrrational.lean` is written entirely in these terms.
+
+**Reproducer.** `#check @Nat.gcd_pos_of_pos_right` and `#check @Nat.eq_of_mul_eq_mul_left`
+report "no field or function" on 2.4.0.
+
+**Workaround.** Write `x = g·a`, `y = g·b` with `Leemath.Nat.dvd_iff`, get `gcd a b = 1`
+from core `Nat.gcd_mul_right` and `Nat.eq_of_mul_eq_mul`, and use `Divides`' `coprime_mul`,
+`dvd_gcd`, `dvd_one` (`SqrtIrrational.sq_of_mul_self_eq`).
+
+**Request.** Lean core has `List.Pairwise` (with `pairwise_cons`, `pairwise_append`,
+`pairwise_singleton`, `Pairwise.imp`), the `List.mergeSort` lemmas `mem_mergeSort` and
+`pairwise_mergeSort`, and `Classical.axiomOfChoice`. Lee 2.4.0 has `List.mergeSort` but no
+lemma about it, and neither `List.Pairwise` nor `Classical.axiomOfChoice` (`List.append_of_mem`
+and the `mem_*` lemmas do exist).
+
+**Reproducer.** Not a bug; `#check @List.Pairwise` and `#check @Classical.axiomOfChoice` fail on
+2.4.0 (with `import Std.List` and `import Std.Classical`).
+
+**Workaround.** `Integral.lee` defines its own `Sorted : List Real → Prop` (the same unfolding as
+`List.Pairwise (· ≤ ·)`), `sorted_append`, and an insertion sort `sortR` with `mem_sortR` and
+`sorted_sortR`; this is a statement change (every `List.Pairwise (· ≤ ·) l` is `Sorted l`).
+`HeineBorelCover` and `Topology` build the chosen sequence as
+`⟨fun N => Classical.choose (hx N), fun N => Classical.choose_spec (hx N)⟩`.
+
+**Status.** requested 2026-12-26 (library).
+
+## 46. Improvement ideas from the calculus and inequality ports
+
+1. **`linarith` atom normalisation** (A and B above) cost the most time in this batch: the
+   failure message prints both atoms identically or nearly so (`fun k` vs `fun i`,
+   `LinearOrderedField.inv` vs `Field.inv`). Until atoms are compared up to α-equivalence and
+   accessor unfolding, a hint in the error listing atoms that are defeq but were kept apart
+   would make the cause obvious.
+2. **`#check` stops at the first unknown name** (as in lee-requests #40): probing four core
+   lemma names took four runs of the whole import chain (about 15 s each). Reporting every
+   failing `#check` in a file would make API exploration one run.
+3. **Anonymous `fun` against an `if_neg` argument.** `rw [if_neg (fun h => hA h.right)]`
+   fails with "no field `right` for `h` of type `?m`": the binder type is not taken from the
+   goal's `if` condition. It needs `(fun (h : c a = c x ∧ a ∈ A) => …)`. Postponing the
+   lambda until `rw` has matched the pattern (as Lean's elaborator does with postponed
+   problems) would avoid the annotation.
+4. **Equation lemmas for every opaque `def`.** Each of these modules needed 2–8
+   `*_eq`/`*_cons`/`*_nil` lemmas (`invSq_eq`, `tri_succ`, `enum_succ`, `step_eq`, `diag_eq`,
+   `e_eq`, `phi_eq`, `dotN_eq`, `pairSeq_eq`, `wExpect_cons`, `cellNum_cons`, …). Generating
+   `f.eq_1 …` lemmas per arm automatically (Lee already has `f.eq_def` for term bodies)
+   would remove most of this boilerplate (same as the `show … unfolding` idea in #41).
+
+1. **`linear_combination`** (or `linarith` multiplying equation hypotheses by monomials). Many
+   steps need a field identity such as `x * inv x = 1` inside a product
+   (`(n + 1) * inv (n + 1) = 1` in `Exp.deriv_expTerm`, `Integral.unif_last`,
+   `Contraction.contraction_fixed`). The workaround is three steps every time: state the
+   difference as a multiple of `x * inv x − 1` and prove it with `ring`, `rw [mul_inv_cancel]`
+   in it, then `linarith`. `linear_combination e₁ * h₁ + e₂ * h₂` would make this one line, as
+   in Mathlib.
+2. **`field_simp` for any `LinearOrderedField`** (it exists for `Rat` only). It would remove most
+   of the `inv` bookkeeping above.
+3. **`lee report` speed**: it re-elaborates the whole import chain each time (about 15 s per
+   module here, nine modules took over two minutes). Reusing the proof cache, or accepting
+   several files in one run, would help.
+
+**Status.** improvement ideas, 2026-12-26.
+
+## 47. Regression in 2.6/2.7: a `by linarith` argument runs before the expected type is known
+
+**Request.** `div_pos (by linarith) hdpos` elaborates `by linarith` before `div_pos`'s carrier
+and instance are unified with the expected type, then fails with "failed to synthesize
+instance `Leemath.CommRing ?m`". This only happens when the context holds a division fact
+(`hδ5`). It checks on 2.4.0 and fails on 2.7.0. Lean postpones tactic blocks until the
+expected type is known.
+
+**Reproducer.** `doc/repro/r47_linarith_arg_before_unify.lee` (2.4.0 ok; 2.7.0 and 2.8.0 error).
+
+**Workaround.** Ascribe the argument: `(by linarith : (0 : Real) < 2 - L * L)`
+(`Real.sqrt2_not_lt`).
+
+**Status.** requested 2026-12-26.
+
+## 48. Transparency change in 2.6 (structure eta, #15) breaks proofs
+
+**Request.** Since #15, `rw [natExt_lt G k.isLt]` closes `G ⟨k.val, k.isLt⟩ = G k` by `rfl`,
+so the following `have`/`rw` fails with "no goals left". The new behaviour is right. The 2.6/2.7
+release notes said proofs checking on 2.4/2.5 would still check, but this one does not. Please
+call out changes like this, which change what `rw`'s closing `rfl` accepts, in the release
+notes (as agreed for #6 in the improvement list).
+
+**Reproducer.** `doc/repro/r48_rw_closes_after_eta.lee` (2.4.0 ok; 2.7.0 and 2.8.0 "no goals left").
+
+**Workaround.** `exact natExt_lt G k.isLt` (`FieldExt.natExt_val`).
+
+**Status.** reported 2026-12-26 (not a bug; release-notes request).
+
+## 49. Improvement ideas from the geometry and complex ports
+
+- **`lee check` reports only the first failing declaration.** One check of a 700-line file takes
+  15–20 s, so each error costs a full round. Reporting every failing declaration, as `lee lsp`
+  does, would save many rounds.
+- **A `rw [...]` list inside a term-mode `by` cannot continue on the next line.** In
+  `⟨…, Or.inl (by rw [a, b,` newline `c])⟩`, the continuation `c])⟩` is rejected as "not
+  indented enough". Workaround: a separate `have`.
+- **`rw` cannot match `Fin (Nat.succ n)` against `Fin (n + 1)`.** In a theorem defined by arms
+  (`| n + 1, e => …`), `e : Fin (Nat.succ n) → L`, and `rw [combo_pad_zero]` (stated for
+  `Fin (n + 1)`) fails with "could not infer every argument". Workarounds: `exact (lemma e c).trans h`
+  or `refine (lemma e _).trans ?_`. Showing the arm's binder types as `n + 1` would avoid this.
+- **In a generic `[Field L]` section, `rw [one_mul]` / `zero_mul` / `add_zero` failed** ("did not
+  find `1 * ?m`") right after other rewrites succeeded, while `Ring.one_mul` etc. work. The
+  error does not say which constant the name resolved to. Naming the resolved constant in `rw`
+  failures would help.
+- **Missing `Nat` lemmas:** `Nat.eq_zero_of_mul_eq_zero`, `Nat.le_add_left`, `Nat.le_add_right`
+  (worked around with `Nat.mul_pos` + `omega`, and `by omega`).
+- **No `generalize` tactic** (the original `circumcenter_exists` uses it): the Cramer solution is
+  written out in full instead.
+- **`Int` goals in `omega`:** `0 ≤ ((n : Nat) : Int)` is not proved by `omega`. Use
+  `Int.natCast_nonneg`, `Int.natCast_pos` + `linarith`, or `decide` for closed goals.
+- **`subst` left an unfolded `Add.rec … Ring.toAdd …` term** in `Geometry.quad_mul_mem` on
+  2.4.0, which `ring` could not read. Workaround: `rw [hy]`. No small reproducer fails, and the
+  candidate passes on 2.7.0, so this is only a note.
 
 **Status.** improvement ideas, 2026-12-26.

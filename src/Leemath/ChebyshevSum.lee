@@ -1,0 +1,64 @@
+/-! # Leemath.ChebyshevSum
+
+**Chebyshev's sum inequality**: if `a` and `b` are both increasing, then
+`(Σ aₖ)(Σ bₖ) ≤ n·Σ aₖbₖ`. Ported from lean-minilib's `Minilib/ChebyshevSum.lean`.
+
+- `partialSum_cross`: `Σ_{k<n} (x − aₖ)(y − bₖ) = nxy − x·Σb − y·Σa + Σab`.
+- **`chebyshev_sum`**: induction on `n`; since `a` and `b` increase together, every
+  `(aₙ − aₖ)(bₙ − bₖ) ≥ 0`.
+
+Lee differences: `grind` steps are `ring`/`linarith`; `show` through `partialSum`/`natCast` is
+`rw` with their equation lemmas. No statement changes.
+-/
+import Leemath.Series
+
+namespace Leemath
+
+namespace Series
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis
+
+theorem partialSum_cross (a b : Nat → Real) (x y : Real) (n : Nat) :
+    partialSum (fun k => (x - a k) * (y - b k)) n
+      = natCast n * (x * y) - x * partialSum b n - y * partialSum a n
+        + partialSum (fun k => a k * b k) n := by
+  induction n with
+  | zero =>
+    rw [natCast_zero, partialSum_zero_eq, partialSum_zero_eq, partialSum_zero_eq,
+      partialSum_zero_eq]
+    ring
+  | succ n ih =>
+    rw [natCast_succ, partialSum_succ, partialSum_succ, partialSum_succ, partialSum_succ, ih]
+    ring
+
+/-- **Chebyshev's sum inequality** `(Σ aₖ)(Σ bₖ) ≤ n·Σ aₖbₖ` (`a`, `b` both increasing). -/
+theorem chebyshev_sum {a b : Nat → Real} (ha : ∀ i j, i ≤ j → a i ≤ a j)
+    (hb : ∀ i j, i ≤ j → b i ≤ b j) (n : Nat) :
+    partialSum a n * partialSum b n ≤ natCast n * partialSum (fun k => a k * b k) n := by
+  induction n with
+  | zero =>
+    rw [natCast_zero, partialSum_zero_eq, partialSum_zero_eq]
+    have e : (0 : Real) * 0 = 0 * partialSum (fun k => a k * b k) 0 := by ring
+    rw [e]
+    exact le_refl _
+  | succ n ih =>
+    rw [natCast_succ, partialSum_succ, partialSum_succ, partialSum_succ]
+    -- same monotonicity: `(aₙ − aₖ)(bₙ − bₖ) ≥ 0` for every `k`
+    have hterm : ∀ k, 0 ≤ (a n - a k) * (b n - b k) := fun k => by
+      cases _root_.Nat.le_total k n with
+      | inl h =>
+        have h1 := ha k n h
+        have h2 := hb k n h
+        exact mul_nonneg (by linarith) (by linarith)
+      | inr h =>
+        have h1 := ha n k h
+        have h2 := hb n k h
+        exact mul_nonneg_of_nonpos (by linarith) (by linarith)
+    have hnn := partialSum_nonneg hterm n
+    rw [partialSum_cross] at hnn
+    linarith
+
+end Series
+
+end Leemath

@@ -1,0 +1,19 @@
+-- Goals that contain a β-redex `(fun t => e) a` (left by instantiating a function-valued
+-- implicit such as `f''` of `taylor2`, or by unfolding a predicate on a lambda) are not
+-- β-reduced: `ring` and `rw` see the redex as an opaque atom.
+import Leemath.RealAnalysis
+
+open Leemath Leemath.LinearOrderedField
+
+/-- `ring`: the right side is the redex `(fun s => g s * 2) t`. -/
+example (g : Real → Real) (t : Real) : g t * 2 + 0 = (fun s => g s * 2) t := by
+  ring
+
+/-- `rw`: `he` does not rewrite inside the redex. -/
+def PosFn (f : Real → Real) : Prop := ∀ x, 0 ≤ f x
+
+example (g : Real → Real) (he : ∀ x, g x = 1) : PosFn (fun x => g x) := by
+  unfold PosFn
+  intro x
+  rw [he]
+  exact zero_le_one

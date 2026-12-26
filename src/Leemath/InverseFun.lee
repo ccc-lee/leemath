@@ -1,0 +1,123 @@
+/-! # Leemath.InverseFun
+
+**The inverse function theorem on the reals.** No axioms beyond those of `Leemath.Real` (it uses
+completeness through the IVT). Ported from lean-minilib's `Minilib/InverseFun.lean`.
+
+If `f` is continuous and strictly increasing on `[a, b]`, it has an inverse
+`g : [f a, f b] → [a, b]`:
+
+- `f(g y) = y` and `g(f x) = x` (the IVT gives existence, strict monotonicity uniqueness);
+- **`g` is continuous at interior points** (monotonicity gives the `δ` directly);
+- **`g'(f x) = 1/f'(x)`** when `f'(x) ≠ 0` (by `deriv_inverse_local`).
+
+Lee differences: the inverse is the top-level definition `invOn f a b` (the original builds it
+inside the proof with a `dite` over `Classical.choose`). The original's `grind [abs]` steps are
+`linarith` with `abs_lt_mp`/`abs_lt_mpr`, and the choice of `η` uses Order's `half`. No
+statement changes.
+-/
+import Leemath.RealAnalysis
+
+namespace Leemath
+
+namespace RealAnalysis
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real Classical
+
+/-- The inverse of `f` on `[a, b]`: some `x ∈ [a, b]` with `f x = y` if there is one, else `a`. -/
+noncomputable def invOn (f : Real → Real) (a b y : Real) : Real :=
+  if h : (∃ x, a ≤ x ∧ x ≤ b ∧ f x = y) then Classical.choose h else a
+
+/-- The specification of `invOn`. -/
+theorem invOn_spec {f : Real → Real} {a b y : Real} (h : ∃ x, a ≤ x ∧ x ≤ b ∧ f x = y) :
+    a ≤ invOn f a b y ∧ invOn f a b y ≤ b ∧ f (invOn f a b y) = y := by
+  unfold invOn
+  rw [dif_pos h]
+  exact Classical.choose_spec h
+
+/-- **The inverse function theorem on the reals.** -/
+theorem inverse_function {f : Real → Real} {a b : Real} (hab : a < b) (hc : ContinuousOn f a b)
+    (hmono : ∀ x y, a ≤ x → x < y → y ≤ b → f x < f y) :
+    ∃ g : Real → Real, (∀ y, f a ≤ y → y ≤ f b → a ≤ g y ∧ g y ≤ b ∧ f (g y) = y) ∧
+      (∀ x, a ≤ x → x ≤ b → g (f x) = x) ∧ (∀ x, a < x → x < b → ContinuousAt g (f x)) ∧
+      (∀ x d, a < x → x < b → HasDerivAt f x d → d ≠ 0 → HasDerivAt g (f x) (inv d)) := by
+  -- strictly increasing ⇒ injective
+  have hinj : ∀ x y, a ≤ x → x ≤ b → a ≤ y → y ≤ b → f x = f y → x = y := by
+    intro x y h1 h2 h3 h4 e
+    cases le_total x y with
+    | inl h =>
+      by_cases e' : x = y
+      · exact e'
+      · exact absurd e (hmono x y h1 ⟨h, e'⟩ h4).right
+    | inr h =>
+      by_cases e' : y = x
+      · exact e'.symm
+      · exact absurd e.symm (hmono y x h3 ⟨h, e'⟩ h2).right
+  have hml : ∀ x y, a ≤ x → x ≤ y → y ≤ b → f x ≤ f y := by
+    intro x y h1 h2 h3
+    by_cases e : x = y
+    · rw [e]
+      exact le_refl _
+    · exact (hmono x y h1 ⟨h2, e⟩ h3).left
+  have spec : ∀ y, f a ≤ y → y ≤ f b →
+      a ≤ invOn f a b y ∧ invOn f a b y ≤ b ∧ f (invOn f a b y) = y :=
+    fun y h1 h2 => invOn_spec (IVT (le_of_lt hab) hc h1 h2)
+  have left : ∀ x, a ≤ x → x ≤ b → invOn f a b (f x) = x := by
+    intro x h1 h2
+    obtain ⟨s1, s2, s3⟩ := spec (f x) (hml a x (le_refl _) h1 h2) (hml x b h1 h2 (le_refl _))
+    exact hinj _ _ s1 s2 h1 h2 s3
+  have cont : ∀ x0, a < x0 → x0 < b → ContinuousAt (invOn f a b) (f x0) := by
+    intro x0 hx1 hx2
+    unfold ContinuousAt TendsTo
+    intro ε hε
+    have hm := lt_min (lt_min (sub_pos hx1) (sub_pos hx2)) hε
+    have m1 := min_le_left (min (x0 - a) (b - x0)) ε
+    have m2 := min_le_right (min (x0 - a) (b - x0)) ε
+    have m3 := min_le_left (x0 - a) (b - x0)
+    have m4 := min_le_right (x0 - a) (b - x0)
+    obtain ⟨η, hηe⟩ : ∃ η, η = half (min (min (x0 - a) (b - x0)) ε) := ⟨_, rfl⟩
+    have hη : 0 < η := by
+      rw [hηe]
+      exact half_pos hm
+    have hηlt : η < min (min (x0 - a) (b - x0)) ε := by
+      rw [hηe]
+      exact half_lt_self hm
+    have hηa : a ≤ x0 - η := by linarith
+    have hηb : x0 + η ≤ b := by linarith
+    have hlo := hmono (x0 - η) x0 hηa (by linarith) (le_of_lt hx2)
+    have hhi := hmono x0 (x0 + η) (le_of_lt hx1) (by linarith) hηb
+    refine ⟨min (f x0 - f (x0 - η)) (f (x0 + η) - f x0), lt_min (sub_pos hlo) (sub_pos hhi),
+      fun y _ hd => ?_⟩
+    rw [dist_eq_abs] at hd
+    have d1 := lt_of_lt_of_le hd (min_le_left _ _)
+    have d2 := lt_of_lt_of_le hd (min_le_right _ _)
+    have a1 := abs_lt_mp d1
+    have a2 := abs_lt_mp d2
+    have fa := hml a (x0 - η) (le_refl _) hηa (by linarith)
+    have fb := hml (x0 + η) b (by linarith) hηb (le_refl _)
+    obtain ⟨s1, s2, s3⟩ := spec y (by linarith) (by linarith)
+    have g1 : x0 - η < invOn f a b y := by
+      apply lt_of_not_ge
+      intro h
+      have := hml (invOn f a b y) (x0 - η) s1 h (by linarith)
+      linarith
+    have g2 : invOn f a b y < x0 + η := by
+      apply lt_of_not_ge
+      intro h
+      have := hml (x0 + η) (invOn f a b y) (by linarith) h s2
+      linarith
+    rw [left x0 (le_of_lt hx1) (le_of_lt hx2)]
+    exact abs_lt_mpr (by linarith) (by linarith)
+  refine ⟨invOn f a b, spec, left, cont, fun x0 d hx1 hx2 hd hd0 => ?_⟩
+  have h1 := hmono a x0 (le_refl _) hx1 (le_of_lt hx2)
+  have h2 := hmono x0 b (le_of_lt hx1) hx2 (le_refl _)
+  exact deriv_inverse_local hd hd0 (r := min (f x0 - f a) (f b - f x0))
+    (lt_min (sub_pos h1) (sub_pos h2))
+    (fun y hy => by
+      have d1 := abs_lt_mp (lt_of_lt_of_le hy (min_le_left _ _))
+      have d2 := abs_lt_mp (lt_of_lt_of_le hy (min_le_right _ _))
+      exact (spec y (by linarith) (by linarith)).right.right)
+    (left x0 (le_of_lt hx1) (le_of_lt hx2)) (cont x0 hx1 hx2)
+
+end RealAnalysis
+
+end Leemath

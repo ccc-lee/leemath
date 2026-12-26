@@ -1,0 +1,16 @@
+/-! # Leemath.Calculus
+
+**Umbrella module for the calculus layer** (kept for compatibility with lean-minilib's
+`import Minilib.Calculus`). It declares nothing itself.
+
+| Module | Content | Axioms |
+|---|---|---|
+| `Leemath.Order` | generic ordered fields, order lemmas, `abs` / `min` / `max` | 0 |
+| `Leemath.Real` | `Real`, `natCast`, the Archimedean property, `√2` | 3 |
+| `Leemath.Limits` | ε-δ limits, derivatives, continuity (generic) | 0 |
+| `Leemath.RealAnalysis` | EVT, IVT, Rolle, MVT (use completeness) | 0 |
+-/
+import Leemath.Order
+import Leemath.Real
+import Leemath.Limits
+import Leemath.RealAnalysis

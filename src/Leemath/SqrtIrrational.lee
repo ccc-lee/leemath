@@ -1,0 +1,97 @@
+/-! # Leemath.SqrtIrrational
+
+**`√n` is irrational unless `n` is a perfect square**. Ported from lean-minilib's
+`Minilib/SqrtIrrational.lean`. Uses completeness through square roots.
+
+- **`sq_of_mul_self_eq`** (naturals): `x² = n·y²`, `y ≠ 0` ⇒ `n = r²`. Cancel `g = gcd(x, y)`:
+  `x = ga`, `y = gb` with `a, b` coprime and `a² = n b²`, so `b² ∣ a²` while
+  `gcd(b², a²) = 1`, hence `b² = 1`.
+- **`sqrt_irrational`**: `x/y = √n` ⇒ `n` is a perfect square.
+
+Lee differences:
+- Lee's core has no `Nat.coprime_div_gcd_div_gcd`, `Nat.Coprime` API or
+  `Nat.gcd_pos_of_pos_right`. The proof writes `x = g·a`, `y = g·b` with `Leemath.Nat.dvd_iff`,
+  gets `gcd(a, b) = 1` from `gcd(ga, gb) = gcd(a, b)·g` (core `Nat.gcd_mul_right`), and uses
+  `Divides`' `coprime_mul`, `dvd_gcd`, `dvd_one`.
+- `grind` steps are `ring` plus `rw`.
+- No statement changes.
+-/
+import Leemath.Sqrt
+
+namespace Leemath
+
+namespace NumberTheory
+
+open Leemath.Nat
+
+/-- **`x² = n·y²` (`y ≠ 0`) ⇒ `n` is a perfect square**. -/
+theorem sq_of_mul_self_eq {x y n : Nat} (hy : y ≠ 0) (h : x * x = n * (y * y)) :
+    ∃ r, n = r * r := by
+  obtain ⟨g, hg⟩ : ∃ g, g = _root_.Nat.gcd x y := ⟨_, rfl⟩
+  have hgpos : 0 < g := by
+    rw [hg]
+    exact pos_of_dvd_of_pos (gcd_dvd_right x y) (_root_.Nat.pos_of_ne_zero hy)
+  obtain ⟨a, ha⟩ := dvd_iff.mp (gcd_dvd_left x y)
+  obtain ⟨b, hb⟩ := dvd_iff.mp (gcd_dvd_right x y)
+  rw [← hg] at ha
+  rw [← hg] at hb
+  -- `gcd(a, b) = 1`
+  have h1 : _root_.Nat.gcd x y = _root_.Nat.gcd a b * g := by
+    rw [ha, hb, _root_.Nat.mul_comm g a, _root_.Nat.mul_comm g b, _root_.Nat.gcd_mul_right]
+  rw [← hg] at h1
+  have hcop : _root_.Nat.gcd a b = 1 := by
+    have e : _root_.Nat.gcd a b * g = 1 * g := by rw [← h1, _root_.Nat.one_mul]
+    exact _root_.Nat.eq_of_mul_eq_mul hgpos e
+  -- `a² = n·b²`
+  have hgg : 0 < g * g := _root_.Nat.mul_pos hgpos hgpos
+  have h2 : a * a = n * (b * b) := by
+    apply _root_.Nat.eq_of_mul_eq_mul hgg
+    have e1 : a * a * (g * g) = g * a * (g * a) := by ring
+    have e2 : n * (g * b * (g * b)) = n * (b * b) * (g * g) := by ring
+    rw [ha, hb] at h
+    rw [e1, h, e2]
+  -- `gcd(b², a²) = 1`, so `b² = 1`
+  have hba : _root_.Nat.gcd b a = 1 := by rw [gcd_comm]; exact hcop
+  have c1 : _root_.Nat.gcd (b * b) a = 1 := coprime_mul hba hba
+  have c1' : _root_.Nat.gcd a (b * b) = 1 := by rw [gcd_comm]; exact c1
+  have c2 : _root_.Nat.gcd (a * a) (b * b) = 1 := coprime_mul c1' c1'
+  have c3 : _root_.Nat.gcd (b * b) (a * a) = 1 := by rw [gcd_comm]; exact c2
+  have hdvd : b * b ∣ a * a := dvd_intro n (by rw [h2, _root_.Nat.mul_comm])
+  have hbb := dvd_gcd (dvd_refl (b * b)) hdvd
+  rw [c3] at hbb
+  have hb1 : b * b = 1 := dvd_one hbb
+  exact ⟨a, by rw [h2, hb1, _root_.Nat.mul_one]⟩
+
+end NumberTheory
+
+namespace Real
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field
+
+/-- **`x/y = √n` ⇒ `n` is a perfect square** (the square root of a non-square is irrational). -/
+theorem sqrt_irrational {n x y : Nat} (hy : y ≠ 0)
+    (h : natCast x * Field.inv (natCast y) = sqrt (natCast n)) : ∃ r, n = r * r := by
+  have hypos : (0 : Real) < natCast y := natCast_pos y (_root_.Nat.pos_of_ne_zero hy)
+  have hw : Field.inv (natCast y) * natCast y = 1 := Field.inv_mul_cancel _ (Ne.symm hypos.right)
+  have hsq : natCast x * Field.inv (natCast y) * (natCast x * Field.inv (natCast y))
+      = natCast n := by
+    rw [h]
+    exact mul_self_sqrt (natCast_nonneg n)
+  have hreal : natCast x * natCast x = natCast n * (natCast y * natCast y) := by
+    have e1 : natCast x * natCast x
+          * (Field.inv (natCast y) * natCast y * (Field.inv (natCast y) * natCast y))
+        = natCast x * Field.inv (natCast y) * (natCast x * Field.inv (natCast y))
+          * (natCast y * natCast y) := by ring
+    rw [hw, hsq] at e1
+    have e2 : natCast x * natCast x * ((1 : Real) * 1) = natCast x * natCast x := by ring
+    rw [e2] at e1
+    exact e1
+  have hnat : x * x = n * (y * y) := by
+    apply natCast_inj
+    rw [natCast_mul, natCast_mul, natCast_mul]
+    exact hreal
+  exact NumberTheory.sq_of_mul_self_eq hy hnat
+
+end Real
+
+end Leemath

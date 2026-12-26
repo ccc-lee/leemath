@@ -663,9 +663,7 @@ theorem natExt_lt {N : Nat} (G : Fin N → L) {t : Nat} (h : t < N) : natExt G t
   rw [dif_pos h]
 
 theorem natExt_val {N : Nat} (G : Fin N → L) (k : Fin N) : natExt G k.val = G k := by
-  rw [natExt_lt G k.isLt]
-  have ek : (⟨k.val, k.isLt⟩ : Fin N) = k := Fin.ext rfl
-  rw [ek]
+  exact natExt_lt G k.isLt
 
 /-- **Reindexing**: a sum over `Fin (n * m)` of `H (k / m) (k % m)` is the double sum. -/
 theorem sumFin_prod_index {n m : Nat} (hm : 0 < m) (H : Fin n → Fin m → L) :

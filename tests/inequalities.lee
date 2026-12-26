@@ -1,0 +1,115 @@
+-- Inequalities and related results: AM–HM, Chebyshev's sum, QM–AM, Σ 1/k², double series,
+-- e and √n irrational, Binet, vector norms, finite measures, conditional expectation.
+import Leemath.AMHM
+import Leemath.ChebyshevSum
+import Leemath.QMAM
+import Leemath.InvSquares
+import Leemath.DoubleSeries
+import Leemath.EIrrational
+import Leemath.SqrtIrrational
+import Leemath.Binet
+import Leemath.VectorNorm
+import Leemath.Measure
+import Leemath.CondExp
+
+open Leemath Leemath.LinearOrderedField Leemath.Field Leemath.Real Leemath.Series
+  Leemath.NumberTheory Leemath.MeasureTheory Leemath.Stats
+
+namespace InequalitiesTest
+
+/-! ## Mean inequalities -/
+
+example {a : Nat → Real} (ha : ∀ k, 0 < a k) (n : Nat) :
+    natCast n * natCast n ≤ partialSum a n * partialSum (fun k => inv (a k)) n :=
+  am_hm ha n
+
+example {a b : Nat → Real} (ha : ∀ i j, i ≤ j → a i ≤ a j) (hb : ∀ i j, i ≤ j → b i ≤ b j)
+    (n : Nat) : partialSum a n * partialSum b n ≤ natCast n * partialSum (fun k => a k * b k) n :=
+  chebyshev_sum ha hb n
+
+example (a : Nat → Real) (n : Nat) :
+    partialSum a n * partialSum a n ≤ natCast n * partialSum (fun k => a k * a k) n :=
+  sq_sum_le a n
+
+/-! ## Series -/
+
+example : ∃ L, HasSum invSq L ∧ L ≤ 2 := invSq_summable
+
+example (i j : Nat) : enum (tri (i + j) + i) = (i, j) := enum_surj i j
+
+example (u : Nat → Nat → Real) (hu : ∀ i j, 0 ≤ u i j) {s : Nat → Real}
+    (hs : ∀ i, HasSum (u i) (s i)) {S : Real} (hS : HasSum s S) :
+    ∃ T, HasSum (fun m => u (enum m).1 (enum m).2) T ∧ T ≤ S :=
+  hasSum_enum_le u hu hs hS
+
+/-! ## Irrationality -/
+
+example (p q : Nat) (hq : 0 < q) : natCast q * e ≠ natCast p := e_irrational p q hq
+
+example (N : Nat) : e - partialSum (expTerm 1) (N + 1) ≤ 2 * expTerm 1 (N + 1) :=
+  (tail_bounds N).2
+
+example {x y n : Nat} (hy : y ≠ 0) (h : x * x = n * (y * y)) : ∃ r, n = r * r :=
+  sq_of_mul_self_eq hy h
+
+example {n x y : Nat} (hy : y ≠ 0) (h : natCast x * inv (natCast y) = sqrt (natCast n)) :
+    ∃ r, n = r * r :=
+  sqrt_irrational hy h
+
+/-! ## Binet's formula -/
+
+example : phi * phi = phi + 1 := phi_sq.1
+
+example (n : Nat) : sqrt5 * natCast (fib n) = Leemath.npow phi n - Leemath.npow psi n :=
+  binet n
+
+/-! ## Vector norms -/
+
+example (n : Nat) (a b : Nat → Real) : abs (dotN n a b) ≤ normN n a * normN n b :=
+  abs_dot_le n a b
+
+example (n : Nat) (a b : Nat → Real) :
+    normN n (fun k => a k + b k) ≤ normN n a + normN n b :=
+  norm_add_le n a b
+
+example (n : Nat) (a b c : Nat → Real) :
+    normN n (fun k => a k - c k)
+      ≤ normN n (fun k => a k - b k) + normN n (fun k => b k - c k) :=
+  dist_triangle_n n a b c
+
+/-! ## Finite measures -/
+
+example {α : Type} {M : SigmaAlgebra α} (m : FiniteMeasure M) {s t : Set α}
+    (hs : M.meas s) (ht : M.meas t) (hd : ∀ a, a ∈ s → a ∈ t → False) :
+    m.μ (s ∪ t) = m.μ s + m.μ t :=
+  m.add_disjoint hs ht hd
+
+example {α : Type} {M : SigmaAlgebra α} (m : FiniteMeasure M) {s t : Set α}
+    (hs : M.meas s) (ht : M.meas t) (h : s ⊆ t) : m.μ s ≤ m.μ t :=
+  m.mono hs ht h
+
+example {α : Type} {M : SigmaAlgebra α} (m : FiniteMeasure M) {s t : Set α}
+    (hs : M.meas s) (ht : M.meas t) : m.μ (s ∪ t) ≤ m.μ s + m.μ t :=
+  m.union_le hs ht
+
+/-! ## Conditional expectation and martingales -/
+
+example {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Ω → Nat} {n : Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (hc : ∀ x, x ∈ xs → c x < n) (X : Ω → Real) :
+    wExpect xs w (condExp xs w c X) = wExpect xs w X :=
+  expect_condExp hw hc X
+
+example {Ω : Type} {xs : List Ω} {w : Ω → Real} {c d : Ω → Nat} {φ : Nat → Nat} {m : Nat}
+    (hw : ∀ x, x ∈ xs → 0 ≤ w x) (hd : ∀ x, x ∈ xs → d x < m)
+    (hcd : ∀ y, y ∈ xs → c y = φ (d y)) (Y : Ω → Real) (x : Ω) :
+    condExp xs w c (condExp xs w d Y) x = condExp xs w c Y x :=
+  tower_coarse hw hd hcd Y x
+
+example {Ω : Type} {xs : List Ω} {w : Ω → Real} {c : Nat → Ω → Nat} {bnd : Nat → Nat}
+    {φ : Nat → Nat → Nat} (hw : ∀ x, x ∈ xs → 0 ≤ w x)
+    (hbnd : ∀ n x, x ∈ xs → c n x < bnd n)
+    (hnest : ∀ n y, y ∈ xs → c n y = φ n (c (n + 1) y)) (Y : Ω → Real) (n : Nat) :
+    wExpect xs w (condExp xs w (c n) Y) = wExpect xs w (condExp xs w (c 0) Y) :=
+  martingale_expect_const hw (doob_martingale hw hbnd hnest Y) n
+
+end InequalitiesTest

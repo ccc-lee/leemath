@@ -1,0 +1,99 @@
+/-! # Leemath.VectorNorm
+
+The **Euclidean norm** of `n`-dimensional vectors and the **triangle inequality**. Ported from
+lean-minilib's `Minilib/VectorNorm.lean`. Uses completeness through square roots.
+
+A vector is the first `n` components of `a : ℕ → ℝ`; `‖a‖ = √(Σ_{k<n} aₖ²)`.
+
+- The norm form of Cauchy–Schwarz (`Series.cauchy_schwarz_sum`): `|a·b| ≤ ‖a‖·‖b‖`
+  (`abs_dot_le`).
+- **Triangle inequality** (`norm_add_le`): `‖a + b‖ ≤ ‖a‖ + ‖b‖`; the triangle inequality for
+  distances (`dist_triangle_n`).
+
+Lee differences:
+- `dotN` and `normN` are opaque and get equation lemmas (`dotN_eq`, `normN_eq`).
+- `dist_triangle_n` rewrites with a new lemma `normN_congr` (equal components ⇒ equal norms)
+  instead of `funext`.
+- `grind` steps are `ring`/`linarith`. No statement changes.
+-/
+import Leemath.Series
+import Leemath.Sqrt
+
+namespace Leemath
+
+namespace Series
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+
+/-- The dot product `a·b = Σ_{k<n} aₖ bₖ`. -/
+noncomputable def dotN (n : Nat) (a b : Nat → Real) : Real := partialSum (fun k => a k * b k) n
+
+/-- The norm `‖a‖ = √(a·a)`. -/
+noncomputable def normN (n : Nat) (a : Nat → Real) : Real := Real.sqrt (dotN n a a)
+
+theorem dotN_eq (n : Nat) (a b : Nat → Real) :
+    dotN n a b = partialSum (fun k => a k * b k) n unfolding dotN := rfl
+
+theorem normN_eq (n : Nat) (a : Nat → Real) : normN n a = Real.sqrt (dotN n a a)
+    unfolding normN := rfl
+
+theorem dotN_self_nonneg (n : Nat) (a : Nat → Real) : 0 ≤ dotN n a a := by
+  rw [dotN_eq]
+  exact partialSum_nonneg (fun k => sq_nonneg (a k)) n
+
+theorem normN_nonneg (n : Nat) (a : Nat → Real) : 0 ≤ normN n a := by
+  rw [normN_eq]
+  exact Real.sqrt_nonneg _
+
+theorem normN_mul_self (n : Nat) (a : Nat → Real) : normN n a * normN n a = dotN n a a := by
+  rw [normN_eq]
+  exact Real.mul_self_sqrt (dotN_self_nonneg n a)
+
+/-- Equal components ⇒ equal norms. -/
+theorem normN_congr (n : Nat) (u v : Nat → Real) (h : ∀ k, u k = v k) : normN n u = normN n v := by
+  rw [normN_eq, normN_eq, dotN_eq, dotN_eq]
+  have hc : partialSum (fun k => u k * u k) n = partialSum (fun k => v k * v k) n :=
+    partialSum_congr (fun k => by rw [h k]) n
+  rw [hc]
+
+/-- **Cauchy–Schwarz** (norm form): `|a·b| ≤ ‖a‖‖b‖`. -/
+theorem abs_dot_le (n : Nat) (a b : Nat → Real) :
+    LinearOrderedField.abs (dotN n a b) ≤ normN n a * normN n b := by
+  refine le_of_mul_self_le (mul_nonneg (normN_nonneg n a) (normN_nonneg n b)) ?_
+  rw [← LinearOrderedField.abs_mul, abs_of_nonneg (sq_nonneg (dotN n a b))]
+  have e : normN n a * normN n b * (normN n a * normN n b)
+      = (normN n a * normN n a) * (normN n b * normN n b) := by ring
+  rw [e, normN_mul_self, normN_mul_self, dotN_eq, dotN_eq, dotN_eq]
+  exact cauchy_schwarz_sum a b n
+
+/-- **Triangle inequality** `‖a + b‖ ≤ ‖a‖ + ‖b‖`. -/
+theorem norm_add_le (n : Nat) (a b : Nat → Real) :
+    normN n (fun k => a k + b k) ≤ normN n a + normN n b := by
+  refine le_of_mul_self_le (add_nonneg (normN_nonneg n a) (normN_nonneg n b)) ?_
+  rw [normN_mul_self]
+  have e : dotN n (fun k => a k + b k) (fun k => a k + b k)
+      = dotN n a a + (dotN n a b + dotN n a b) + dotN n b b := by
+    rw [dotN_eq, dotN_eq, dotN_eq, dotN_eq]
+    have hc : partialSum (fun k => (a k + b k) * (a k + b k)) n
+        = partialSum (fun k => (a k * a k + (a k * b k + a k * b k)) + b k * b k) n :=
+      partialSum_congr (fun k => by ring) n
+    rw [hc, partialSum_add, partialSum_add, partialSum_add]
+  have h1 := le_abs_self (dotN n a b)
+  have h2 := abs_dot_le n a b
+  have h3 := normN_mul_self n a
+  have h4 := normN_mul_self n b
+  rw [e]
+  linarith
+
+/-- The triangle inequality for the distance `d(a, b) = ‖a − b‖`. -/
+theorem dist_triangle_n (n : Nat) (a b c : Nat → Real) :
+    normN n (fun k => a k - c k)
+      ≤ normN n (fun k => a k - b k) + normN n (fun k => b k - c k) := by
+  have e := normN_congr n (fun k => (a k - b k) + (b k - c k)) (fun k => a k - c k)
+    (fun k => by ring)
+  rw [← e]
+  exact norm_add_le n (fun k => a k - b k) (fun k => b k - c k)
+
+end Series
+
+end Leemath

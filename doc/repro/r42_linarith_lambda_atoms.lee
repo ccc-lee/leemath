@@ -1,0 +1,9 @@
+-- linarith treats alpha-equivalent lambda arguments as different atoms
+import Leemath.Series
+
+open Leemath Leemath.Series
+
+example (v : Nat → Real) (a c : Nat)
+    (h : 0 ≤ partialSum (fun k => v (a + k)) c) :
+    partialSum v a ≤ partialSum v a + partialSum (fun i => v (a + i)) c := by
+  linarith

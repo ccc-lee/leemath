@@ -1,0 +1,647 @@
+/-! # Leemath.ArzelaAscoli
+
+The **Arzelà–Ascoli theorem**: a sequence of functions that is equicontinuous and pointwise
+bounded on `[a, b]` has a subsequence converging uniformly on `[a, b]`, and the limit function
+is continuous. Ported from lean-minilib's `Minilib/ArzelaAscoli.lean`. Builds on `Sequence`
+(Bolzano–Weierstrass, the Cauchy criterion) and `Limits` (continuity); no axioms beyond those
+of `Real`.
+
+The proof goes through finite `δ`-nets and a nested diagonal subsequence, with no enumeration
+of the rationals:
+- `StrictInc φ`: subsequence indices (strictly increasing step by step);
+  `exists_subseq_tendsTo_of_bounded` turns Bolzano–Weierstrass's cluster point form into a
+  **convergent subsequence**.
+- `exists_subseq_tendsTo_list`: a subsequence converging at finitely many points at once
+  (induction on the list of points).
+- `exists_net`: `[a, b]` has a finite `δ`-net (through the floor lemma `exists_natCast_le_lt`).
+- Level `m` extracts a subsequence along a `1/(m+1)`-net; nesting them gives `nestedSubseq`;
+  the diagonal `d n = Φ n n` is **uniformly Cauchy** by equicontinuity; the pointwise limits
+  then converge uniformly.
+- `EquicontinuousOn` is **uniform** equicontinuity (`δ` independent of `n` and of the points);
+  on a compact interval it is equivalent to pointwise equicontinuity. The functions `F n` need
+  not be continuous; the limit is extended to the whole line by clamping, so it is continuous
+  (in the global sense) at the end points too.
+
+Lee differences:
+- No `let` in tactic blocks: the choice functions `next`, `step` and the pointwise limit `g` are
+  introduced with `obtain` from an existential built by `Classical.choose`.
+- The net is the list `gridList a b δ N` (defined by recursion) instead of
+  `(List.range N).map …`, to avoid `List.range` lemmas; the statement of `exists_net` is the
+  same.
+- `subseqOf`, `nestedSubseq`, `clamp`, `netPts` and the predicates are opaque: they come with
+  equation lemmas or are unfolded.
+- `∀ x ∈ l, P` is written `∀ x, x ∈ l → P`; the identity index map is `fun n => n`.
+- The original's `grind [abs]` steps are `abs_lt_mp`/`abs_lt_mpr` plus `linarith`.
+- No statement changes.
+-/
+import Leemath.Sequence
+import Leemath.Limits
+
+namespace Leemath
+
+namespace ArzelaAscoli
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField Leemath.Real
+  Leemath.RealAnalysis Classical
+
+/-! ### Subsequence indices -/
+
+/-- Subsequence indices: a step-by-step strictly increasing `φ : Nat → Nat`. -/
+def StrictInc (φ : Nat → Nat) : Prop := ∀ n, φ n < φ (n + 1)
+
+/-- The identity is a subsequence index. -/
+theorem strictInc_id : StrictInc (fun n => n) unfolding StrictInc := by
+  intro n
+  show n < n + 1
+  omega
+
+/-- **Subsequence indices are monotone**: `m ≤ n ⇒ φ m ≤ φ n`. -/
+theorem StrictInc.le_of_le {φ : Nat → Nat} (hφ : StrictInc φ) {m n : Nat} (hmn : m ≤ n) :
+    φ m ≤ φ n := by
+  unfold StrictInc at hφ
+  obtain ⟨k, hk⟩ : ∃ k, n = m + k := ⟨n - m, by omega⟩
+  subst hk
+  clear hmn
+  induction k with
+  | zero =>
+    rw [Nat.add_zero]
+    exact Nat.le_refl _
+  | succ k ih =>
+    have e : m + (k + 1) = (m + k) + 1 := by omega
+    rw [e]
+    exact Nat.le_trans ih (Nat.le_of_lt (hφ (m + k)))
+
+/-- **Subsequence indices are strictly monotone**: `m < n ⇒ φ m < φ n`. -/
+theorem StrictInc.lt_of_lt {φ : Nat → Nat} (hφ : StrictInc φ) {m n : Nat}
+    (hmn : m < n) : φ m < φ n := by
+  have h2 := hφ.le_of_le (show m + 1 ≤ n by omega)
+  unfold StrictInc at hφ
+  exact Nat.lt_of_lt_of_le (hφ m) h2
+
+/-- **Subsequence indices dominate the identity**: `n ≤ φ n`. -/
+theorem StrictInc.le_apply {φ : Nat → Nat} (hφ : StrictInc φ) :
+    ∀ n, n ≤ φ n := by
+  unfold StrictInc at hφ
+  intro n
+  induction n with
+  | zero => exact Nat.zero_le _
+  | succ n ih =>
+    have := hφ n
+    omega
+
+/-- A composition of subsequence indices is one. -/
+theorem StrictInc.comp {φ ψ : Nat → Nat} (hφ : StrictInc φ)
+    (hψ : StrictInc ψ) : StrictInc (fun n => φ (ψ n)) := by
+  have h := hψ
+  unfold StrictInc at h
+  unfold StrictInc
+  intro n
+  exact hφ.lt_of_lt (h n)
+
+/-- **A subsequence of a convergent sequence converges to the same limit**. -/
+theorem seqTendsTo_comp_inc {u : Nat → Real} {L : Real}
+    (hu : SeqTendsTo u L) {ψ : Nat → Nat} (hψ : StrictInc ψ) :
+    SeqTendsTo (fun n => u (ψ n)) L := by
+  unfold SeqTendsTo at hu
+  unfold SeqTendsTo
+  intro ε hε
+  obtain ⟨N, hN⟩ := hu ε hε
+  exact ⟨N, fun n hn => hN (ψ n) (Nat.le_trans hn (hψ.le_apply n))⟩
+
+/-! ### A convergent subsequence from a cluster point -/
+
+/-- Subsequence indices built from a "next" function: `φ 0 = next 0 0`,
+    `φ (n+1) = next (n+1) (φ n)`. -/
+noncomputable def subseqOf (next : Nat → Nat → Nat) : Nat → Nat
+  | 0 => next 0 0
+  | n + 1 => next (n + 1) (subseqOf next n)
+
+theorem subseqOf_zero (next : Nat → Nat → Nat) : subseqOf next 0 = next 0 0
+    unfolding subseqOf := rfl
+
+theorem subseqOf_succ (next : Nat → Nat → Nat) (n : Nat) :
+    subseqOf next (n + 1) = next (n + 1) (subseqOf next n) unfolding subseqOf := rfl
+
+/-- `0 < natCast n + 1`. -/
+theorem natCast_add_one_pos (n : Nat) : (0 : Real) < natCast n + 1 := by
+  have := natCast_nonneg n
+  linarith
+
+/-- `inv (natCast n + 1) < ε` from `seq_inv_nat`'s bound. -/
+theorem inv_lt_of_seq_inv_nat {n : Nat} {ε : Real}
+    (h : LinearOrderedField.abs (inv (natCast n + 1) - 0) < ε) : inv (natCast n + 1) < ε := by
+  have a := abs_lt_mp h
+  linarith
+
+/-- **A bounded sequence has a convergent subsequence** (the subsequence form of
+    Bolzano–Weierstrass): from a cluster point `L`, pick `|u (φ n) − L| < 1/(n+1)` with `φ`
+    strictly increasing. -/
+theorem exists_subseq_tendsTo_of_bounded {u : Nat → Real} {B : Real}
+    (hB : ∀ n, abs (u n) ≤ B) :
+    ∃ φ, StrictInc φ ∧ ∃ L, SeqTendsTo (fun n => u (φ n)) L := by
+  obtain ⟨L, hL⟩ := bolzano_weierstrass hB
+  have hex : ∀ n k : Nat, ∃ m, k < m ∧ abs (u m - L) < inv (natCast n + 1) := by
+    intro n k
+    obtain ⟨m, hm, hclose⟩ := hL _ (inv_pos (natCast_add_one_pos n)) (k + 1)
+    exact ⟨m, by omega, hclose⟩
+  obtain ⟨next, hnext⟩ : ∃ next : Nat → Nat → Nat, ∀ n k, k < next n k ∧
+      abs (u (next n k) - L) < inv (natCast n + 1) :=
+    ⟨fun n k => Classical.choose (hex n k), fun n k => Classical.choose_spec (hex n k)⟩
+  have hinc : StrictInc (subseqOf next) := by
+    unfold StrictInc
+    intro n
+    rw [subseqOf_succ]
+    exact (hnext (n + 1) _).left
+  refine ⟨subseqOf next, hinc, L, ?_⟩
+  have hs := seq_inv_nat
+  unfold SeqTendsTo at hs
+  unfold SeqTendsTo
+  intro ε hε
+  obtain ⟨N, hN⟩ := hs ε hε
+  refine ⟨N, fun n hn => ?_⟩
+  have hclose : abs (u (subseqOf next n) - L) < inv (natCast n + 1) := by
+    cases n with
+    | zero =>
+      rw [subseqOf_zero]
+      exact (hnext 0 0).right
+    | succ n =>
+      rw [subseqOf_succ]
+      exact (hnext (n + 1) _).right
+  have hinv := inv_lt_of_seq_inv_nat (hN n hn)
+  show abs (u (subseqOf next n) - L) < ε
+  exact lt_trans hclose hinv
+
+/-- **A subsequence converging at finitely many points at once**: if `F` is pointwise bounded
+    at every point of the list `pts`, some subsequence converges at each of them (induction on
+    the list: extract a subsequence at each point and compose). -/
+theorem exists_subseq_tendsTo_list (F : Nat → Real → Real) :
+    ∀ pts : List Real, (∀ x, x ∈ pts → ∃ B, ∀ n, abs (F n x) ≤ B) →
+    ∃ φ, StrictInc φ ∧ ∀ x, x ∈ pts → ∃ L, SeqTendsTo (fun n => F (φ n) x) L := by
+  intro pts
+  induction pts with
+  | nil =>
+    intro _
+    exact ⟨fun n => n, strictInc_id, fun x hx => (List.not_mem_nil x hx).elim⟩
+  | cons x pts ih =>
+    intro hbd
+    obtain ⟨φ, hφ, hconv⟩ := ih (fun y hy => hbd y (List.mem_cons_of_mem x hy))
+    obtain ⟨B, hB⟩ := hbd x (List.mem_cons_self x pts)
+    obtain ⟨ψ, hψ, L, hL⟩ :=
+      exists_subseq_tendsTo_of_bounded (u := fun n => F (φ n) x) (fun n => hB (φ n))
+    refine ⟨fun n => φ (ψ n), hφ.comp hψ, fun y hy => ?_⟩
+    cases List.mem_cons.mp hy with
+    | inl h =>
+      subst h
+      exact ⟨L, hL⟩
+    | inr hy =>
+      obtain ⟨M, hM⟩ := hconv y hy
+      exact ⟨M, seqTendsTo_comp_inc (u := fun n => F (φ n) y) hM hψ⟩
+
+/-! ### Finite δ-nets -/
+
+/-- **Floor**: for `0 ≤ y` some natural `k` has `k ≤ y < k + 1`. -/
+theorem exists_natCast_le_lt {y : Real} (hy : 0 ≤ y) :
+    ∃ k : Nat, natCast k ≤ y ∧ y < natCast k + 1 := by
+  obtain ⟨N, hN⟩ := archimedean y
+  revert hN
+  induction N with
+  | zero =>
+    intro hN
+    rw [natCast_zero] at hN
+    exfalso
+    linarith
+  | succ N ih =>
+    intro hN
+    cases em (y < natCast N) with
+    | inl hlt => exact ih hlt
+    | inr hge =>
+      rw [natCast_succ] at hN
+      exact ⟨N, le_of_not_lt hge, hN⟩
+
+/-- The `k`-th grid point `a + kδ`, clamped to `b`. -/
+noncomputable def gridPt (a b δ : Real) (k : Nat) : Real :=
+  if a + natCast k * δ ≤ b then a + natCast k * δ else b
+
+theorem gridPt_eq (a b δ : Real) (k : Nat) :
+    gridPt a b δ k = (if a + natCast k * δ ≤ b then a + natCast k * δ else b)
+    unfolding gridPt := rfl
+
+/-- The grid points with index below `N`. -/
+noncomputable def gridList (a b δ : Real) : Nat → List Real
+  | 0 => []
+  | k + 1 => gridPt a b δ k :: gridList a b δ k
+
+theorem gridList_zero (a b δ : Real) : gridList a b δ 0 = [] unfolding gridList := rfl
+
+theorem gridList_succ (a b δ : Real) (k : Nat) :
+    gridList a b δ (k + 1) = gridPt a b δ k :: gridList a b δ k unfolding gridList := rfl
+
+theorem mem_gridList {a b δ x : Real} :
+    ∀ N : Nat, x ∈ gridList a b δ N ↔ ∃ k, k < N ∧ x = gridPt a b δ k := by
+  intro N
+  induction N with
+  | zero =>
+    rw [gridList_zero]
+    constructor
+    · intro h
+      exact (List.not_mem_nil x h).elim
+    · intro h
+      obtain ⟨k, hk, _⟩ := h
+      exact absurd hk (Nat.not_lt_zero k)
+  | succ N ih =>
+    rw [gridList_succ]
+    constructor
+    · intro h
+      cases List.mem_cons.mp h with
+      | inl e => exact ⟨N, by omega, e⟩
+      | inr h =>
+        obtain ⟨k, hk, e⟩ := ih.mp h
+        exact ⟨k, by omega, e⟩
+    · intro h
+      obtain ⟨k, hk, e⟩ := h
+      cases em (k = N) with
+      | inl hkN =>
+        subst hkN
+        rw [e]
+        exact List.mem_cons_self _ _
+      | inr hkN =>
+        exact List.mem_cons_of_mem _ (ih.mpr ⟨k, by omega, e⟩)
+
+/-- **A finite `δ`-net of `[a, b]`**: a finite list of points of `[a, b]` such that every point
+    of `[a, b]` is within `δ` of one of them. -/
+theorem exists_net {a b : Real} (hab : a ≤ b) {δ : Real} (hδ : 0 < δ) :
+    ∃ pts : List Real, (∀ pt, pt ∈ pts → a ≤ pt ∧ pt ≤ b) ∧
+      ∀ x, a ≤ x → x ≤ b → ∃ pt, pt ∈ pts ∧ abs (x - pt) < δ := by
+  obtain ⟨N, hN⟩ := archimedean ((b - a) * inv δ)
+  have hne : δ ≠ 0 := Ne.symm hδ.right
+  refine ⟨gridList a b δ N, ?_, ?_⟩
+  · intro pt hpt
+    obtain ⟨k, _, e⟩ := (mem_gridList N).mp hpt
+    subst e
+    have hkδ : (0 : Real) ≤ natCast k * δ :=
+      mul_nonneg (natCast_nonneg k) (le_of_lt hδ)
+    rw [gridPt_eq]
+    by_cases hle : a + natCast k * δ ≤ b
+    · rw [if_pos hle]
+      constructor
+      · linarith
+      · exact hle
+    · rw [if_neg hle]
+      exact ⟨hab, le_refl b⟩
+  · intro x hax hxb
+    have hy : (0 : Real) ≤ (x - a) * inv δ :=
+      mul_nonneg (by linarith) (le_of_lt (inv_pos hδ))
+    obtain ⟨k, hklo, hkhi⟩ := exists_natCast_le_lt hy
+    have h4 : (x - a) * inv δ * δ = x - a := by
+      rw [Ring.mul_assoc, Field.inv_mul_cancel δ hne, Ring.mul_one]
+    have hkN : k < N := by
+      have h2 : (x - a) * inv δ ≤ (b - a) * inv δ :=
+        mul_le_mul_right (by linarith) (le_of_lt (inv_pos hδ))
+      have h3 : natCast k < natCast N := lt_of_le_of_lt (le_trans _ _ _ hklo h2) hN
+      cases em (k < N) with
+      | inl h => exact h
+      | inr h =>
+        exfalso
+        have := natCast_le_natCast (show N ≤ k by omega)
+        linarith
+    have hlo : natCast k * δ ≤ x - a := by
+      have h := mul_le_mul_right hklo (le_of_lt hδ)
+      rw [h4] at h
+      exact h
+    have hhi : x - a < natCast k * δ + δ := by
+      have h := mul_lt_mul_right hkhi hδ
+      rw [h4, Ring.right_distrib, Ring.one_mul] at h
+      exact h
+    refine ⟨a + natCast k * δ, (mem_gridList N).mpr ⟨k, hkN, ?_⟩, ?_⟩
+    · rw [gridPt_eq, if_pos (show a + natCast k * δ ≤ b by linarith)]
+    · exact abs_lt_mpr (by linarith) (by linarith)
+
+/-! ### Equicontinuity and uniform convergence on an interval -/
+
+/-- **Uniform equicontinuity**: `δ` independent of `n` and of the points. -/
+def EquicontinuousOn (F : Nat → Real → Real) (a b : Real) : Prop :=
+  ∀ ε, 0 < ε → ∃ δ, 0 < δ ∧ ∀ n, ∀ x y, a ≤ x → x ≤ b → a ≤ y → y ≤ b →
+    abs (x - y) < δ → abs (F n x - F n y) < ε
+
+/-- **Pointwise boundedness**: at each `x ∈ [a, b]` the sequence `F n x` is bounded (the bound
+    may depend on `x`). -/
+def PointwiseBoundedOn (F : Nat → Real → Real) (a b : Real) : Prop :=
+  ∀ x, a ≤ x → x ≤ b → ∃ B, ∀ n, abs (F n x) ≤ B
+
+/-- **Uniform convergence on `[a, b]`**. -/
+def UnifConvOn (G : Nat → Real → Real) (f : Real → Real) (a b : Real) : Prop :=
+  ∀ ε, 0 < ε → ∃ N : Nat, ∀ n, N ≤ n → ∀ x, a ≤ x → x ≤ b →
+    abs (G n x - f x) < ε
+
+/-- Clamp `x` into `[a, b]` (to extend the limit function). -/
+noncomputable def clamp (a b x : Real) : Real :=
+  if x < a then a else if b < x then b else x
+
+theorem clamp_eq (a b x : Real) :
+    clamp a b x = (if x < a then a else if b < x then b else x) unfolding clamp := rfl
+
+/-- **`clamp` lands in `[a, b]`**. -/
+theorem clamp_mem {a b : Real} (hab : a ≤ b) (x : Real) :
+    a ≤ clamp a b x ∧ clamp a b x ≤ b := by
+  rw [clamp_eq]
+  by_cases h1 : x < a
+  · rw [if_pos h1]
+    exact ⟨le_refl a, hab⟩
+  · rw [if_neg h1]
+    by_cases h2 : b < x
+    · rw [if_pos h2]
+      exact ⟨hab, le_refl b⟩
+    · rw [if_neg h2]
+      exact ⟨le_of_not_lt h1, le_of_not_lt h2⟩
+
+/-- **`clamp` fixes the points of the interval**. -/
+theorem clamp_eq_of_mem {a b x : Real} (h1 : a ≤ x) (h2 : x ≤ b) :
+    clamp a b x = x := by
+  have n1 : ¬ x < a := fun h => lt_irrefl x (lt_of_lt_of_le h h1)
+  have n2 : ¬ b < x := fun h => lt_irrefl x (lt_of_le_of_lt h2 h)
+  rw [clamp_eq, if_neg n1, if_neg n2]
+
+/-- **`clamp` does not increase the distance to a point of the interval**: for `x₀ ∈ [a, b]`,
+    `|clamp y − x₀| ≤ |y − x₀|`. -/
+theorem abs_clamp_sub_le {a b x0 : Real} (h1 : a ≤ x0) (h2 : x0 ≤ b)
+    (y : Real) : abs (clamp a b y - x0) ≤ abs (y - x0) := by
+  rw [clamp_eq]
+  by_cases hy1 : y < a
+  · rw [if_pos hy1]
+    have hy1' := le_of_lt hy1
+    rw [abs_of_nonpos (show a - x0 ≤ 0 by linarith),
+      abs_of_nonpos (show y - x0 ≤ 0 by linarith)]
+    linarith
+  · rw [if_neg hy1]
+    by_cases hy2 : b < y
+    · rw [if_pos hy2]
+      have hy2' := le_of_lt hy2
+      rw [abs_of_nonneg (show 0 ≤ b - x0 by linarith),
+        abs_of_nonneg (show 0 ≤ y - x0 by linarith)]
+      linarith
+    · rw [if_neg hy2]
+      exact le_refl _
+
+/-! ### Nested subsequences and the diagonal -/
+
+/-- `0 < inv (natCast m + 1)`. -/
+theorem inv_natCast_add_one_pos (m : Nat) : (0 : Real) < inv (natCast m + 1) :=
+  inv_pos (natCast_add_one_pos m)
+
+/-- The `1/(m+1)`-net of level `m` (chosen by `exists_net`). -/
+noncomputable def netPts (a b : Real) (hab : a ≤ b) (m : Nat) : List Real :=
+  Classical.choose (exists_net hab (inv_natCast_add_one_pos m))
+
+/-- **`netPts` is a `1/(m+1)`-net**. -/
+theorem netPts_spec (a b : Real) (hab : a ≤ b) (m : Nat) :
+    (∀ pt, pt ∈ netPts a b hab m → a ≤ pt ∧ pt ≤ b) ∧
+    ∀ x, a ≤ x → x ≤ b → ∃ pt, pt ∈ netPts a b hab m ∧
+      abs (x - pt) < inv (natCast m + 1) unfolding netPts :=
+  Classical.choose_spec (exists_net hab (inv_natCast_add_one_pos m))
+
+/-- Nested subsequences: level `m+1` is level `m` composed with the subsequence that `step`
+    chooses. -/
+noncomputable def nestedSubseq (step : (Nat → Nat) → Nat → (Nat → Nat)) :
+    Nat → (Nat → Nat)
+  | 0 => fun n => n
+  | m + 1 => fun n => nestedSubseq step m (step (nestedSubseq step m) m n)
+
+theorem nestedSubseq_zero (step : (Nat → Nat) → Nat → (Nat → Nat)) :
+    nestedSubseq step 0 = fun n => n unfolding nestedSubseq := rfl
+
+theorem nestedSubseq_succ (step : (Nat → Nat) → Nat → (Nat → Nat)) (m : Nat) :
+    nestedSubseq step (m + 1) = fun n => nestedSubseq step m (step (nestedSubseq step m) m n)
+    unfolding nestedSubseq := rfl
+
+theorem nestedSubseq_succ_apply (step : (Nat → Nat) → Nat → (Nat → Nat)) (m n : Nat) :
+    nestedSubseq step (m + 1) n = nestedSubseq step m (step (nestedSubseq step m) m n)
+    unfolding nestedSubseq := rfl
+
+/-- **Every level of the nested subsequence is a subsequence index** (if every choice of
+    `step` is). -/
+theorem nestedSubseq_inc {step : (Nat → Nat) → Nat → (Nat → Nat)}
+    (hstep : ∀ φ m, StrictInc (step φ m)) :
+    ∀ m, StrictInc (nestedSubseq step m) := by
+  intro m
+  induction m with
+  | zero =>
+    rw [nestedSubseq_zero]
+    exact strictInc_id
+  | succ m ih =>
+    rw [nestedSubseq_succ]
+    exact ih.comp (hstep _ m)
+
+/-- **A deeper level is a subsequence of a shallower one**: for `m ≤ k`, `Φ k = Φ m ∘ θ` with
+    `θ` a subsequence index. -/
+theorem nestedSubseq_factor {step : (Nat → Nat) → Nat → (Nat → Nat)}
+    (hstep : ∀ φ m, StrictInc (step φ m)) {m k : Nat} (hmk : m ≤ k) : ∃ θ, StrictInc θ ∧
+      nestedSubseq step k = fun n => nestedSubseq step m (θ n) := by
+  revert hmk
+  induction k with
+  | zero =>
+    intro hmk
+    have : m = 0 := by omega
+    subst this
+    exact ⟨fun n => n, strictInc_id, rfl⟩
+  | succ k ih =>
+    intro hmk
+    cases em (m = k + 1) with
+    | inl h =>
+      subst h
+      exact ⟨fun n => n, strictInc_id, rfl⟩
+    | inr h =>
+      obtain ⟨θ, hθ, hfact⟩ := ih (by omega)
+      refine ⟨fun n => θ (step (nestedSubseq step k) k n), hθ.comp (hstep _ k), ?_⟩
+      funext n
+      rw [nestedSubseq_succ_apply]
+      exact congrFun hfact (step (nestedSubseq step k) k n)
+
+/-- **A common Cauchy threshold on a finite list**: convergence at each point gives one `N`
+    such that at all points of the list, `i, j ≥ N` puts the values within `ε`. -/
+theorem exists_N_cauchy_list (G : Nat → Real → Real) :
+    ∀ pts : List Real, (∀ x, x ∈ pts → ∃ L, SeqTendsTo (fun n => G n x) L) →
+    ∀ ε, 0 < ε → ∃ N : Nat, ∀ x, x ∈ pts → ∀ i j, N ≤ i → N ≤ j →
+      abs (G i x - G j x) < ε := by
+  intro pts
+  induction pts with
+  | nil =>
+    exact fun _ ε _ => ⟨0, fun x hx => (List.not_mem_nil x hx).elim⟩
+  | cons x pts ih =>
+    intro hconv ε hε
+    obtain ⟨N1, hN1⟩ := ih (fun y hy => hconv y (List.mem_cons_of_mem x hy)) ε hε
+    obtain ⟨L, hL⟩ := hconv x (List.mem_cons_self x pts)
+    have hc := cauchy_of_tendsTo hL
+    unfold IsCauchy at hc
+    obtain ⟨N2, hN2⟩ := hc ε hε
+    refine ⟨N1 + N2, fun y hy i j hi hj => ?_⟩
+    cases List.mem_cons.mp hy with
+    | inl h =>
+      subst h
+      exact hN2 i j (by omega) (by omega)
+    | inr hy => exact hN1 y hy i j (by omega) (by omega)
+
+/-- Three steps of size `ε/4` stay below `ε`. -/
+theorem abs_sub_lt_of_three {p q r s ε : Real} (hε : 0 < ε)
+    (h1 : abs (p - q) < half (half ε)) (h2 : abs (q - r) < half (half ε))
+    (h3 : abs (r - s) < half (half ε)) : abs (p - s) < ε := by
+  have a1 := abs_lt_mp h1
+  have a2 := abs_lt_mp h2
+  have a3 := abs_lt_mp h3
+  have hh1 := half_add (half ε)
+  have hh2 := half_add ε
+  have hq : (0 : Real) < half (half ε) := half_pos (half_pos hε)
+  exact abs_lt_mpr (by linarith) (by linarith)
+
+/-- **A uniformly Cauchy subsequence exists** (the core of Arzelà–Ascoli): equicontinuous and
+    pointwise bounded ⇒ some subsequence is uniformly Cauchy on `[a, b]`. -/
+theorem exists_unifCauchy_subseq {F : Nat → Real → Real} {a b : Real}
+    (hab : a ≤ b) (heq : EquicontinuousOn F a b)
+    (hbd : PointwiseBoundedOn F a b) :
+    ∃ φ, StrictInc φ ∧ ∀ ε, 0 < ε → ∃ N : Nat, ∀ i j, N ≤ i → N ≤ j →
+      ∀ x, a ≤ x → x ≤ b → abs (F (φ i) x - F (φ j) x) < ε := by
+  unfold EquicontinuousOn at heq
+  unfold PointwiseBoundedOn at hbd
+  -- each level: a subsequence converging at the level's net points
+  have stepEx : ∀ (φ : Nat → Nat) (m : Nat), ∃ ψ, StrictInc ψ ∧
+      ∀ x, x ∈ netPts a b hab m → ∃ L, SeqTendsTo (fun n => F (φ (ψ n)) x) L := by
+    intro φ m
+    refine exists_subseq_tendsTo_list (fun n x => F (φ n) x) _ (fun x hx => ?_)
+    obtain ⟨hpt1, hpt2⟩ := (netPts_spec a b hab m).left x hx
+    obtain ⟨B, hB⟩ := hbd x hpt1 hpt2
+    exact ⟨B, fun n => hB (φ n)⟩
+  obtain ⟨step, hstep⟩ : ∃ step : (Nat → Nat) → Nat → (Nat → Nat), ∀ φ m,
+      StrictInc (step φ m) ∧ ∀ x, x ∈ netPts a b hab m → ∃ L,
+        SeqTendsTo (fun n => F (φ (step φ m n)) x) L :=
+    ⟨fun φ m => Classical.choose (stepEx φ m), fun φ m => Classical.choose_spec (stepEx φ m)⟩
+  have hstepInc : ∀ φ m, StrictInc (step φ m) := fun φ m => (hstep φ m).left
+  -- the diagonal
+  have hdiag : StrictInc (fun n => nestedSubseq step n n) := by
+    unfold StrictInc
+    intro n
+    have hΦ := nestedSubseq_inc hstepInc n
+    have hle : nestedSubseq step n (n + 1) ≤ nestedSubseq step (n + 1) (n + 1) := by
+      rw [nestedSubseq_succ_apply]
+      exact hΦ.le_of_le ((hstepInc _ n).le_apply (n + 1))
+    unfold StrictInc at hΦ
+    exact Nat.lt_of_lt_of_le (hΦ n) hle
+  refine ⟨fun n => nestedSubseq step n n, hdiag, ?_⟩
+  intro ε hε
+  have hq : (0 : Real) < half (half ε) := half_pos (half_pos hε)
+  -- equicontinuity gives δ; take a fine enough net
+  obtain ⟨δ, hδ, heqδ⟩ := heq (half (half ε)) hq
+  have hs := seq_inv_nat
+  unfold SeqTendsTo at hs
+  obtain ⟨m, hm⟩ := hs δ hδ
+  have hmesh : inv (natCast m + 1) < δ := inv_lt_of_seq_inv_nat (hm m (Nat.le_refl m))
+  -- level `m + 1` converges at the net points: a common Cauchy threshold
+  have hconv : ∀ x, x ∈ netPts a b hab m →
+      ∃ L, SeqTendsTo (fun n => F (nestedSubseq step (m + 1) n) x) L := by
+    intro x hx
+    obtain ⟨L, hL⟩ := (hstep (nestedSubseq step m) m).right x hx
+    refine ⟨L, ?_⟩
+    have e : (fun n => F (nestedSubseq step (m + 1) n) x) =
+        fun n => F (nestedSubseq step m (step (nestedSubseq step m) m n)) x := by
+      funext n
+      rw [nestedSubseq_succ_apply]
+    rw [e]
+    exact hL
+  obtain ⟨N0, hN0⟩ := exists_N_cauchy_list
+    (fun n x => F (nestedSubseq step (m + 1) n) x) (netPts a b hab m) hconv
+    (half (half ε)) hq
+  refine ⟨(m + 1) + N0, fun i j hi hj x hax hxb => ?_⟩
+  obtain ⟨θi, hθi, hfacti⟩ := nestedSubseq_factor hstepInc (m := m + 1) (k := i) (by omega)
+  obtain ⟨θj, hθj, hfactj⟩ := nestedSubseq_factor hstepInc (m := m + 1) (k := j) (by omega)
+  have hdi : nestedSubseq step i i = nestedSubseq step (m + 1) (θi i) := congrFun hfacti i
+  have hdj : nestedSubseq step j j = nestedSubseq step (m + 1) (θj j) := congrFun hfactj j
+  obtain ⟨pt, hptmem, hptclose⟩ := (netPts_spec a b hab m).right x hax hxb
+  obtain ⟨hpt1, hpt2⟩ := (netPts_spec a b hab m).left pt hptmem
+  have hclose : abs (x - pt) < δ := lt_trans hptclose hmesh
+  have e1 := heqδ (nestedSubseq step i i) x pt hax hxb hpt1 hpt2 hclose
+  have e2 : abs (F (nestedSubseq step (m + 1) (θi i)) pt -
+      F (nestedSubseq step (m + 1) (θj j)) pt) < half (half ε) :=
+    hN0 pt hptmem (θi i) (θj j)
+      (Nat.le_trans (by omega) (hθi.le_apply i))
+      (Nat.le_trans (by omega) (hθj.le_apply j))
+  rw [← hdi, ← hdj] at e2
+  have e3 := heqδ (nestedSubseq step j j) pt x hpt1 hpt2 hax hxb
+    (by rw [abs_sub_comm]; exact hclose)
+  show abs (F (nestedSubseq step i i) x - F (nestedSubseq step j j) x) < ε
+  exact abs_sub_lt_of_three hε e1 e2 e3
+
+/-- **The Arzelà–Ascoli theorem**: a sequence of functions that is uniformly equicontinuous
+    and pointwise bounded on `[a, b]` has a subsequence converging uniformly on `[a, b]`; the
+    limit is continuous on `[a, b]` (extended to the whole line by clamping). -/
+theorem arzela_ascoli {F : Nat → Real → Real} {a b : Real}
+    (hab : a ≤ b) (heq : EquicontinuousOn F a b)
+    (hbd : PointwiseBoundedOn F a b) :
+    ∃ φ, StrictInc φ ∧ ∃ f, UnifConvOn (fun n x => F (φ n) x) f a b ∧
+      ContinuousOn f a b := by
+  obtain ⟨φ, hφ, hcauchy⟩ := exists_unifCauchy_subseq hab heq hbd
+  unfold EquicontinuousOn at heq
+  -- the pointwise limit (anything, here `0`, outside the interval; clamping extends it)
+  have hex : ∀ x, ∃ L, a ≤ x → x ≤ b → SeqTendsTo (fun n => F (φ n) x) L := by
+    intro x
+    cases em (a ≤ x ∧ x ≤ b) with
+    | inl h =>
+      have hc : IsCauchy (fun n => F (φ n) x) := by
+        unfold IsCauchy
+        intro ε hε
+        obtain ⟨N, hN⟩ := hcauchy ε hε
+        exact ⟨N, fun i j hi hj => hN i j hi hj x h.left h.right⟩
+      obtain ⟨L, hL⟩ := tendsTo_of_cauchy hc
+      exact ⟨L, fun _ _ => hL⟩
+    | inr h =>
+      exact ⟨0, fun h1 h2 => absurd ⟨h1, h2⟩ h⟩
+  obtain ⟨g, hg⟩ : ∃ g : Real → Real, ∀ x, a ≤ x → x ≤ b →
+      SeqTendsTo (fun n => F (φ n) x) (g x) :=
+    ⟨fun x => Classical.choose (hex x), fun x => Classical.choose_spec (hex x)⟩
+  refine ⟨φ, hφ, fun x => g (clamp a b x), ?_, ?_⟩
+  · -- uniform convergence: uniformly Cauchy plus the pointwise limits
+    unfold UnifConvOn
+    intro ε hε
+    obtain ⟨N, hN⟩ := hcauchy (half ε) (half_pos hε)
+    refine ⟨N, fun i hi x hax hxb => ?_⟩
+    show abs (F (φ i) x - g (clamp a b x)) < ε
+    rw [clamp_eq_of_mem hax hxb]
+    have hgx := hg x hax hxb
+    unfold SeqTendsTo at hgx
+    obtain ⟨N', hN'⟩ := hgx (half ε) (half_pos hε)
+    have e1 := abs_lt_mp (hN i (N + N') hi (by omega) x hax hxb)
+    have e2' : abs (F (φ (N + N')) x - g x) < half ε := hN' (N + N') (by omega)
+    have e2 := abs_lt_mp e2'
+    have hh := half_add ε
+    exact abs_lt_mpr (by linarith) (by linarith)
+  · -- the limit is continuous: equicontinuity passes to the limit (an `ε/4` argument;
+    -- clamping handles the points outside the interval)
+    unfold ContinuousOn
+    intro x0 hx01 hx02
+    unfold ContinuousAt
+    unfold TendsTo
+    intro ε hε
+    have hq : (0 : Real) < half (half ε) := half_pos (half_pos hε)
+    obtain ⟨δ, hδ, heqδ⟩ := heq (half (half ε)) hq
+    obtain ⟨N, hN⟩ := hcauchy (half (half ε)) hq
+    refine ⟨δ, hδ, fun y _ hy => ?_⟩
+    have hdist : abs (y - x0) < δ := hy
+    obtain ⟨hc1, hc2⟩ := clamp_mem hab y
+    -- replace `F (φ j)` by `g` at `clamp y` and at `x0`
+    have hg1 := hg (clamp a b y) hc1 hc2
+    unfold SeqTendsTo at hg1
+    have hg2 := hg x0 hx01 hx02
+    unfold SeqTendsTo at hg2
+    obtain ⟨N1, hN1⟩ := hg1 (half (half ε)) hq
+    obtain ⟨N2, hN2⟩ := hg2 (half (half ε)) hq
+    have e1 : abs (F (φ (N + N1 + N2)) (clamp a b y) - g (clamp a b y)) < half (half ε) :=
+      hN1 (N + N1 + N2) (by omega)
+    have e2 : abs (F (φ (N + N1 + N2)) x0 - g x0) < half (half ε) := hN2 (N + N1 + N2) (by omega)
+    have e3 := heqδ (φ (N + N1 + N2)) (clamp a b y) x0 hc1 hc2 hx01 hx02
+      (lt_of_le_of_lt (abs_clamp_sub_le hx01 hx02 y) hdist)
+    rw [abs_sub_comm] at e1
+    have hgoal : abs (g (clamp a b y) - g x0) < ε := abs_sub_lt_of_three hε e1 e3 e2
+    show abs (g (clamp a b y) - g (clamp a b x0)) < ε
+    rw [clamp_eq_of_mem hx01 hx02]
+    exact hgoal
+
+end ArzelaAscoli
+
+end Leemath

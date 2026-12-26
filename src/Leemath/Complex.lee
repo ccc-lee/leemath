@@ -1,0 +1,585 @@
+/-! # Leemath.Complex
+
+The **complex numbers** `Complex` (a structure `⟨re, im⟩` over `Real`). Ported from
+lean-minilib's `Minilib/Complex.lean`. No axioms beyond those of `Real`.
+
+- `Complex` is a **field** (`instance : Field Complex`), so every ring and field theorem of
+  `Algebra` applies to it.
+- Conjugation `conj` and the squared modulus `normSq` (no square roots, like `Geometry`'s
+  `distSq`).
+- Headline results: `I * I = -1`, `z * conj z = normSq z`, `normSq` is multiplicative, `conj`
+  is a field automorphism (additive, multiplicative, an involution).
+- **Complex roots of real polynomials come in conjugate pairs**: `p(z̄) = conj(p(z))`, so if
+  `z` is a root so is `z̄` (`conj_root`).
+- The modulus `abs z = √(normSq z)` (through `Sqrt`): multiplicative (`abs_mul`), the triangle
+  inequality (`abs_add`).
+- The complex square root `csqrt` with `csqrt z * csqrt z = z`, so **every complex quadratic
+  has a root** (`quadratic_has_root`).
+
+After Mathlib's `Mathlib/Data/Complex/Basic.lean`, much simplified: no topology and no order on
+`ℂ`.
+
+Lee differences:
+- The operations are functions (`cadd`, `cmul`, …) handed to the `Field` instance, as in
+  `GaussInt`, with component lemmas (`add_re`, `mul_im`, …) used by `rw` where the original
+  uses `simp only`; the original's `grind` steps are `ring`.
+- `normSq`, `ofReal`, `I`, `conj`, `abs`, `imSign`, `csqrt`, `realPoly` are opaque and come
+  with equation lemmas.
+- The real absolute value is written `LinearOrderedField.abs` and the modulus `Complex.abs`.
+- No statement changes.
+-/
+import Leemath.Sqrt
+import Leemath.Polynomial
+import Leemath.OrderBridge
+
+namespace Leemath
+
+/-- A complex number: real and imaginary parts. -/
+structure Complex where
+  re : Real
+  im : Real
+
+namespace Complex
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField Classical
+
+/-- Extensionality: equal real and imaginary parts give equal complex numbers. -/
+theorem ext : {z w : Complex} → z.re = w.re → z.im = w.im → z = w
+  | ⟨zr, zi⟩, ⟨wr, wi⟩, h1, h2 => by
+    have e1 : zr = wr := h1
+    have e2 : zi = wi := h2
+    rw [e1, e2]
+
+/-! ## Operations -/
+
+def czero : Complex := ⟨0, 0⟩
+def cone : Complex := ⟨1, 0⟩
+def cadd (z w : Complex) : Complex := ⟨z.re + w.re, z.im + w.im⟩
+def cneg (z : Complex) : Complex := ⟨-z.re, -z.im⟩
+def cmul (z w : Complex) : Complex := ⟨z.re * w.re - z.im * w.im, z.re * w.im + z.im * w.re⟩
+
+theorem czero_re : czero.re = 0 unfolding czero := rfl
+theorem czero_im : czero.im = 0 unfolding czero := rfl
+theorem cone_re : cone.re = 1 unfolding cone := rfl
+theorem cone_im : cone.im = 0 unfolding cone := rfl
+theorem cadd_re (z w : Complex) : (cadd z w).re = z.re + w.re unfolding cadd := rfl
+theorem cadd_im (z w : Complex) : (cadd z w).im = z.im + w.im unfolding cadd := rfl
+theorem cneg_re (z : Complex) : (cneg z).re = -z.re unfolding cneg := rfl
+theorem cneg_im (z : Complex) : (cneg z).im = -z.im unfolding cneg := rfl
+theorem cmul_re (z w : Complex) : (cmul z w).re = z.re * w.re - z.im * w.im unfolding cmul := rfl
+theorem cmul_im (z w : Complex) : (cmul z w).im = z.re * w.im + z.im * w.re unfolding cmul := rfl
+
+/-- The squared modulus `|z|² = re² + im²`. -/
+noncomputable def normSq (z : Complex) : Real := z.re * z.re + z.im * z.im
+
+theorem normSq_eq (z : Complex) : normSq z = z.re * z.re + z.im * z.im unfolding normSq := rfl
+
+/-- The inverse `z⁻¹ = conj z / |z|²` (`0` for `z = 0`). -/
+noncomputable def cinv (z : Complex) : Complex :=
+  ⟨z.re * Field.inv (normSq z), -z.im * Field.inv (normSq z)⟩
+
+theorem cinv_re (z : Complex) : (cinv z).re = z.re * Field.inv (normSq z) unfolding cinv := rfl
+theorem cinv_im (z : Complex) : (cinv z).im = -z.im * Field.inv (normSq z) unfolding cinv := rfl
+
+theorem normSq_nonneg (z : Complex) : 0 ≤ normSq z := by
+  rw [normSq_eq]
+  exact add_nonneg (sq_nonneg z.re) (sq_nonneg z.im)
+
+/-- `|z|² = 0 ⇒ z = 0`. -/
+theorem normSq_eq_zero' {z : Complex} (h : normSq z = 0) : z = czero := by
+  rw [normSq_eq] at h
+  have h2 := add_eq_zero_of_nonneg (sq_nonneg z.re) (sq_nonneg z.im) h
+  apply ext
+  · rw [czero_re]
+    exact Field.sq_eq_zero (by rw [sq_eq]; exact h2.left)
+  · rw [czero_im]
+    exact Field.sq_eq_zero (by rw [sq_eq]; exact h2.right)
+
+/-! ## The field structure -/
+
+theorem c_add_assoc (a b c : Complex) : cadd (cadd a b) c = cadd a (cadd b c) := by
+  apply ext
+  · rw [cadd_re, cadd_re, cadd_re, cadd_re]
+    ring
+  · rw [cadd_im, cadd_im, cadd_im, cadd_im]
+    ring
+
+theorem c_add_comm (a b : Complex) : cadd a b = cadd b a := by
+  apply ext
+  · rw [cadd_re, cadd_re]
+    ring
+  · rw [cadd_im, cadd_im]
+    ring
+
+theorem c_add_zero (a : Complex) : cadd a czero = a := by
+  apply ext
+  · rw [cadd_re, czero_re, Ring.add_zero]
+  · rw [cadd_im, czero_im, Ring.add_zero]
+
+theorem c_add_left_neg (a : Complex) : cadd (cneg a) a = czero := by
+  apply ext
+  · rw [cadd_re, cneg_re, czero_re, Ring.add_left_neg]
+  · rw [cadd_im, cneg_im, czero_im, Ring.add_left_neg]
+
+theorem c_mul_assoc (a b c : Complex) : cmul (cmul a b) c = cmul a (cmul b c) := by
+  apply ext
+  · rw [cmul_re, cmul_re, cmul_im, cmul_re, cmul_re, cmul_im]
+    ring
+  · rw [cmul_im, cmul_re, cmul_im, cmul_im, cmul_re, cmul_im]
+    ring
+
+theorem c_one_mul (a : Complex) : cmul cone a = a := by
+  apply ext
+  · rw [cmul_re, cone_re, cone_im]
+    ring
+  · rw [cmul_im, cone_re, cone_im]
+    ring
+
+theorem c_mul_one (a : Complex) : cmul a cone = a := by
+  apply ext
+  · rw [cmul_re, cone_re, cone_im]
+    ring
+  · rw [cmul_im, cone_re, cone_im]
+    ring
+
+theorem c_left_distrib (a b c : Complex) : cmul a (cadd b c) = cadd (cmul a b) (cmul a c) := by
+  apply ext
+  · rw [cmul_re, cadd_re, cadd_im, cadd_re, cmul_re, cmul_re]
+    ring
+  · rw [cmul_im, cadd_re, cadd_im, cadd_im, cmul_im, cmul_im]
+    ring
+
+theorem c_right_distrib (a b c : Complex) : cmul (cadd a b) c = cadd (cmul a c) (cmul b c) := by
+  apply ext
+  · rw [cmul_re, cadd_re, cadd_im, cadd_re, cmul_re, cmul_re]
+    ring
+  · rw [cmul_im, cadd_re, cadd_im, cadd_im, cmul_im, cmul_im]
+    ring
+
+theorem c_mul_comm (a b : Complex) : cmul a b = cmul b a := by
+  apply ext
+  · rw [cmul_re, cmul_re]
+    ring
+  · rw [cmul_im, cmul_im]
+    ring
+
+theorem c_zero_ne_one : czero ≠ cone := by
+  intro h
+  have h' := congrArg Complex.re h
+  rw [czero_re, cone_re] at h'
+  exact Ring.zero_ne_one h'
+
+theorem c_mul_inv_cancel (z : Complex) (hz : z ≠ czero) : cmul z (cinv z) = cone := by
+  have hn0 : normSq z ≠ 0 := fun h => hz (normSq_eq_zero' h)
+  have hn := Field.mul_inv_cancel (normSq z) hn0
+  rw [normSq_eq] at hn
+  apply ext
+  · rw [cmul_re, cinv_re, cinv_im, cone_re, ← hn, normSq_eq]
+    ring
+  · rw [cmul_im, cinv_re, cinv_im, cone_im]
+    ring
+
+/-- **The complex numbers form a field**: the ring axioms reduce componentwise to real
+    identities, proved by `ring`. -/
+noncomputable instance instField : Field Complex where
+  zero := czero
+  one := cone
+  add := cadd
+  mul := cmul
+  neg := cneg
+  add_assoc := fun a b c => c_add_assoc a b c
+  add_comm := fun a b => c_add_comm a b
+  add_zero := fun a => c_add_zero a
+  add_left_neg := fun a => c_add_left_neg a
+  mul_assoc := fun a b c => c_mul_assoc a b c
+  one_mul := fun a => c_one_mul a
+  mul_one := fun a => c_mul_one a
+  left_distrib := fun a b c => c_left_distrib a b c
+  right_distrib := fun a b c => c_right_distrib a b c
+  zero_ne_one := fun h => c_zero_ne_one h
+  mul_comm := fun a b => c_mul_comm a b
+  inv := cinv
+  mul_inv_cancel := fun z hz => c_mul_inv_cancel z hz
+
+theorem zero_re : (0 : Complex).re = 0 := czero_re
+theorem zero_im : (0 : Complex).im = 0 := czero_im
+theorem one_re : (1 : Complex).re = 1 := cone_re
+theorem one_im : (1 : Complex).im = 0 := cone_im
+theorem add_re (z w : Complex) : (z + w).re = z.re + w.re := cadd_re z w
+theorem add_im (z w : Complex) : (z + w).im = z.im + w.im := cadd_im z w
+theorem neg_re (z : Complex) : (-z).re = -z.re := cneg_re z
+theorem neg_im (z : Complex) : (-z).im = -z.im := cneg_im z
+theorem mul_re (z w : Complex) : (z * w).re = z.re * w.re - z.im * w.im := cmul_re z w
+theorem mul_im (z w : Complex) : (z * w).im = z.re * w.im + z.im * w.re := cmul_im z w
+theorem inv_re (z : Complex) : (Field.inv z).re = z.re * Field.inv (normSq z) := cinv_re z
+theorem inv_im (z : Complex) : (Field.inv z).im = -z.im * Field.inv (normSq z) := cinv_im z
+
+theorem sub_re (z w : Complex) : (z - w).re = z.re - w.re := by
+  show (z + -w).re = z.re - w.re
+  rw [add_re, neg_re]
+
+theorem sub_im (z w : Complex) : (z - w).im = z.im - w.im := by
+  show (z + -w).im = z.im - w.im
+  rw [add_im, neg_im]
+
+/-- `|z|² = 0 ⇒ z = 0`. -/
+theorem normSq_eq_zero {z : Complex} (h : normSq z = 0) : z = 0 := normSq_eq_zero' h
+
+theorem normSq_ne_zero {z : Complex} (hz : z ≠ 0) : normSq z ≠ 0 :=
+  fun h => hz (normSq_eq_zero h)
+
+/-! ## The real embedding and the imaginary unit -/
+
+/-- The real embedding `r ↦ r + 0i`. -/
+noncomputable def ofReal (r : Real) : Complex := ⟨r, 0⟩
+
+/-- The imaginary unit `i`. -/
+noncomputable def I : Complex := ⟨0, 1⟩
+
+theorem ofReal_re (r : Real) : (ofReal r).re = r unfolding ofReal := rfl
+theorem ofReal_im (r : Real) : (ofReal r).im = 0 unfolding ofReal := rfl
+theorem I_re : I.re = 0 unfolding I := rfl
+theorem I_im : I.im = 1 unfolding I := rfl
+
+theorem ofReal_zero : ofReal 0 = 0 :=
+  ext (by rw [ofReal_re, zero_re]) (by rw [ofReal_im, zero_im])
+
+theorem ofReal_one : ofReal 1 = 1 :=
+  ext (by rw [ofReal_re, one_re]) (by rw [ofReal_im, one_im])
+
+theorem ofReal_inj {r s : Real} (h : ofReal r = ofReal s) : r = s := by
+  have h' := congrArg Complex.re h
+  rw [ofReal_re, ofReal_re] at h'
+  exact h'
+
+theorem ofReal_add (r s : Real) : ofReal (r + s) = ofReal r + ofReal s := by
+  apply ext
+  · rw [add_re, ofReal_re, ofReal_re, ofReal_re]
+  · rw [add_im, ofReal_im, ofReal_im, ofReal_im, Ring.add_zero]
+
+theorem ofReal_neg (r : Real) : ofReal (-r) = -ofReal r := by
+  apply ext
+  · rw [neg_re, ofReal_re, ofReal_re]
+  · rw [neg_im, ofReal_im, ofReal_im, Ring.neg_zero]
+
+theorem ofReal_mul (r s : Real) : ofReal (r * s) = ofReal r * ofReal s := by
+  apply ext
+  · rw [mul_re, ofReal_re, ofReal_re, ofReal_re, ofReal_im, ofReal_im]
+    ring
+  · rw [mul_im, ofReal_re, ofReal_re, ofReal_im, ofReal_im, ofReal_im]
+    ring
+
+/-- **`i² = −1`**. -/
+theorem I_mul_I : I * I = -1 := by
+  apply ext
+  · rw [mul_re, I_re, I_im, neg_re, one_re]
+    ring
+  · rw [mul_im, I_re, I_im, neg_im, one_im]
+    ring
+
+theorem I_ne_zero : I ≠ 0 := by
+  intro h
+  have h' := congrArg Complex.im h
+  rw [I_im, zero_im] at h'
+  exact Ring.zero_ne_one h'.symm
+
+/-- The standard form `z = re + im · i`. -/
+theorem re_add_im (z : Complex) : z = ofReal z.re + ofReal z.im * I := by
+  apply ext
+  · rw [add_re, ofReal_re, mul_re, ofReal_re, ofReal_im, I_re, I_im]
+    ring
+  · rw [add_im, ofReal_im, mul_im, ofReal_re, ofReal_im, I_re, I_im]
+    ring
+
+/-! ## Conjugation -/
+
+/-- The conjugate `conj (a + bi) = a − bi`. -/
+noncomputable def conj (z : Complex) : Complex := ⟨z.re, -z.im⟩
+
+theorem conj_re (z : Complex) : (conj z).re = z.re unfolding conj := rfl
+theorem conj_im (z : Complex) : (conj z).im = -z.im unfolding conj := rfl
+
+/-- Conjugation is an involution: `conj (conj z) = z`. -/
+theorem conj_conj (z : Complex) : conj (conj z) = z := by
+  apply ext
+  · rw [conj_re, conj_re]
+  · rw [conj_im, conj_im, Ring.neg_neg]
+
+theorem conj_add (z w : Complex) : conj (z + w) = conj z + conj w := by
+  apply ext
+  · rw [conj_re, add_re, add_re, conj_re, conj_re]
+  · rw [conj_im, add_im, add_im, conj_im, conj_im]
+    ring
+
+theorem conj_neg (z : Complex) : conj (-z) = -conj z := by
+  apply ext
+  · rw [conj_re, neg_re, neg_re, conj_re]
+  · rw [conj_im, neg_im, neg_im, conj_im]
+
+/-- Conjugation is multiplicative. -/
+theorem conj_mul (z w : Complex) : conj (z * w) = conj z * conj w := by
+  apply ext
+  · rw [conj_re, mul_re, mul_re, conj_re, conj_re, conj_im, conj_im]
+    ring
+  · rw [conj_im, mul_im, mul_im, conj_re, conj_re, conj_im, conj_im]
+    ring
+
+theorem conj_ofReal (r : Real) : conj (ofReal r) = ofReal r := by
+  apply ext
+  · rw [conj_re]
+  · rw [conj_im, ofReal_im, Ring.neg_zero]
+
+theorem conj_I : conj I = -I := by
+  apply ext
+  · rw [conj_re, neg_re, I_re, Ring.neg_zero]
+  · rw [conj_im, neg_im]
+
+/-- A number fixed by conjugation is real. -/
+theorem conj_eq_self {z : Complex} (h : conj z = z) : z = ofReal z.re := by
+  have him : -z.im = z.im := by
+    have h' := congrArg Complex.im h
+    rw [conj_im] at h'
+    exact h'
+  have h2 : z.im + z.im = 0 := by
+    have h3 : z.im + z.im = -z.im + z.im := by rw [him]
+    rw [h3, Ring.add_left_neg]
+  apply ext
+  · rw [ofReal_re]
+  · rw [ofReal_im]
+    exact eq_zero_of_add_self h2
+
+/-! ## The squared modulus -/
+
+/-- **`z · conj z = |z|²`**. -/
+theorem mul_conj (z : Complex) : z * conj z = ofReal (normSq z) := by
+  apply ext
+  · rw [mul_re, conj_re, conj_im, ofReal_re, normSq_eq]
+    ring
+  · rw [mul_im, conj_re, conj_im, ofReal_im]
+    ring
+
+theorem normSq_conj (z : Complex) : normSq (conj z) = normSq z := by
+  rw [normSq_eq, normSq_eq, conj_re, conj_im]
+  ring
+
+theorem normSq_ofReal (r : Real) : normSq (ofReal r) = r * r := by
+  rw [normSq_eq, ofReal_re, ofReal_im]
+  ring
+
+theorem normSq_I : normSq I = 1 := by
+  rw [normSq_eq, I_re, I_im]
+  ring
+
+/-- **The squared modulus is multiplicative**: `|zw|² = |z|²|w|²` (the Brahmagupta–Fibonacci
+    identity). -/
+theorem normSq_mul (z w : Complex) : normSq (z * w) = normSq z * normSq w := by
+  rw [normSq_eq, normSq_eq, normSq_eq, mul_re, mul_im]
+  ring
+
+/-- A nonzero complex number has positive squared modulus. -/
+theorem normSq_pos {z : Complex} (hz : z ≠ 0) : 0 < normSq z :=
+  ⟨normSq_nonneg z, fun h => normSq_ne_zero hz h.symm⟩
+
+/-! ## The modulus -/
+
+/-- The modulus `|z| = √(re² + im²)`. -/
+noncomputable def abs (z : Complex) : Real := Real.sqrt (normSq z)
+
+theorem abs_eq (z : Complex) : Complex.abs z = Real.sqrt (normSq z) unfolding abs := rfl
+
+theorem abs_nonneg (z : Complex) : 0 ≤ Complex.abs z := by
+  rw [abs_eq]
+  exact Real.sqrt_nonneg _
+
+/-- `|z|² = normSq z`. -/
+theorem mul_self_abs (z : Complex) : Complex.abs z * Complex.abs z = normSq z := by
+  rw [abs_eq]
+  exact Real.mul_self_sqrt (normSq_nonneg z)
+
+theorem abs_eq_zero {z : Complex} (h : Complex.abs z = 0) : z = 0 := by
+  rw [abs_eq] at h
+  exact normSq_eq_zero (Real.eq_zero_of_sqrt_eq_zero (normSq_nonneg z) h)
+
+theorem abs_zero : Complex.abs 0 = 0 := by
+  rw [abs_eq, normSq_eq, zero_re, zero_im, Ring.mul_zero, Ring.add_zero, Real.sqrt_zero]
+
+theorem abs_I : Complex.abs I = 1 := by
+  rw [abs_eq, normSq_I, Real.sqrt_one]
+
+/-- The modulus of a real number is its absolute value. -/
+theorem abs_ofReal (r : Real) : Complex.abs (ofReal r) = LinearOrderedField.abs r := by
+  rw [abs_eq, normSq_ofReal, Real.sqrt_mul_self_eq_abs]
+
+theorem abs_conj (z : Complex) : Complex.abs (conj z) = Complex.abs z := by
+  rw [abs_eq, abs_eq, normSq_conj]
+
+/-- **The modulus is multiplicative**: `|zw| = |z||w|`. -/
+theorem abs_mul (z w : Complex) : Complex.abs (z * w) = Complex.abs z * Complex.abs w := by
+  rw [abs_eq, abs_eq, abs_eq, normSq_mul, Real.sqrt_mul (normSq_nonneg z) (normSq_nonneg w)]
+
+/-- **The triangle inequality**: `|z + w| ≤ |z| + |w|` (the Minkowski inequality). -/
+theorem abs_add (z w : Complex) : Complex.abs (z + w) ≤ Complex.abs z + Complex.abs w := by
+  rw [abs_eq, abs_eq, abs_eq, normSq_eq, normSq_eq, normSq_eq, add_re, add_im]
+  exact Real.sqrt_add_le z.re z.im w.re w.im
+
+/-! ## Complex square roots and quadratic equations -/
+
+/-- The real part is at most the modulus: `|re z| ≤ |z|`. -/
+theorem abs_re_le (z : Complex) : LinearOrderedField.abs z.re ≤ Complex.abs z := by
+  refine le_of_mul_self_le (abs_nonneg z) ?_
+  rw [← LinearOrderedField.abs_mul, abs_of_nonneg (sq_nonneg z.re), mul_self_abs, normSq_eq]
+  exact le_add_of_nonneg_right (sq_nonneg z.im)
+
+/-- The sign of the imaginary part (`1` for `im ≥ 0`, else `−1`). -/
+noncomputable def imSign (z : Complex) : Real := if 0 ≤ z.im then 1 else -1
+
+theorem imSign_eq (z : Complex) : imSign z = (if 0 ≤ z.im then 1 else -1) unfolding imSign := rfl
+
+/-- **The complex square root**: `√z = √((|z| + a)/2) + i·sign(b)·√((|z| − a)/2)` for
+    `z = a + bi`. -/
+noncomputable def csqrt (z : Complex) : Complex :=
+  ⟨Real.sqrt (half (Complex.abs z + z.re)),
+    imSign z * Real.sqrt (half (Complex.abs z - z.re))⟩
+
+theorem csqrt_re (z : Complex) :
+    (csqrt z).re = Real.sqrt (half (Complex.abs z + z.re)) unfolding csqrt := rfl
+
+theorem csqrt_im (z : Complex) :
+    (csqrt z).im = imSign z * Real.sqrt (half (Complex.abs z - z.re)) unfolding csqrt := rfl
+
+theorem imSign_mul_self (z : Complex) : imSign z * imSign z = 1 := by
+  rw [imSign_eq]
+  by_cases h : 0 ≤ z.im
+  · rw [if_pos h]
+    exact Ring.mul_one 1
+  · rw [if_neg h]
+    ring
+
+/-- `sign(b)·|b| = b`. -/
+theorem imSign_mul_abs (z : Complex) : imSign z * LinearOrderedField.abs z.im = z.im := by
+  rw [imSign_eq]
+  by_cases h : 0 ≤ z.im
+  · rw [if_pos h, Ring.one_mul, abs_of_nonneg h]
+  · rw [if_neg h, abs_of_nonpos (le_of_lt (lt_of_not_ge h))]
+    ring
+
+/-- **`√z · √z = z`**. -/
+theorem csqrt_mul_self (z : Complex) : csqrt z * csqrt z = z := by
+  have hk : (1 + 1 : Real) * Field.inv (1 + 1) = 1 :=
+    Field.mul_inv_cancel _ (Ne.symm one_add_one_pos.right)
+  have hk0 : (0 : Real) ≤ Field.inv (1 + 1) := le_of_lt (inv_pos one_add_one_pos)
+  have hre := abs_re_le z
+  have hre1 := le_abs_self z.re
+  have hre2 := neg_le_abs_self z.re
+  have hP : 0 ≤ Complex.abs z + z.re := by linarith
+  have hM : 0 ≤ Complex.abs z - z.re := by linarith
+  have hPh : 0 ≤ half (Complex.abs z + z.re) := by
+    rw [half_eq]
+    exact mul_nonneg hP hk0
+  have hMh : 0 ≤ half (Complex.abs z - z.re) := by
+    rw [half_eq]
+    exact mul_nonneg hM hk0
+  have e1 := imSign_mul_self z
+  have e2 := Real.mul_self_sqrt hPh
+  have e3 := Real.mul_self_sqrt hMh
+  apply ext
+  · -- the real part: `u² − w² = a`
+    rw [mul_re, csqrt_re, csqrt_im]
+    have r1 : imSign z * Real.sqrt (half (Complex.abs z - z.re)) *
+        (imSign z * Real.sqrt (half (Complex.abs z - z.re))) =
+        imSign z * imSign z * (Real.sqrt (half (Complex.abs z - z.re)) *
+          Real.sqrt (half (Complex.abs z - z.re))) := by ring
+    rw [r1, e1, e2, e3, half_eq, half_eq]
+    have r2 : (Complex.abs z + z.re) * Field.inv (1 + 1) -
+        1 * ((Complex.abs z - z.re) * Field.inv (1 + 1)) =
+        z.re * ((1 + 1) * Field.inv (1 + 1)) := by ring
+    rw [r2, hk, Ring.mul_one]
+  · -- the imaginary part: `2·sign(b)·u·w = b`
+    rw [mul_im, csqrt_re, csqrt_im]
+    have hprod : half (Complex.abs z + z.re) * half (Complex.abs z - z.re)
+        = (z.im * Field.inv (1 + 1)) * (z.im * Field.inv (1 + 1)) := by
+      have hA := mul_self_abs z
+      rw [normSq_eq] at hA
+      rw [half_eq, half_eq]
+      have r3 : (Complex.abs z + z.re) * Field.inv (1 + 1) *
+          ((Complex.abs z - z.re) * Field.inv (1 + 1)) =
+          (Complex.abs z * Complex.abs z - z.re * z.re) *
+            (Field.inv (1 + 1) * Field.inv (1 + 1)) := by ring
+      rw [r3, hA]
+      ring
+    have huw : Real.sqrt (half (Complex.abs z + z.re)) * Real.sqrt (half (Complex.abs z - z.re))
+        = LinearOrderedField.abs z.im * Field.inv (1 + 1) := by
+      rw [← Real.sqrt_mul hPh hMh, hprod, Real.sqrt_mul_self_eq_abs,
+        LinearOrderedField.abs_mul, abs_of_nonneg hk0]
+    have r4 : Real.sqrt (half (Complex.abs z + z.re)) *
+        (imSign z * Real.sqrt (half (Complex.abs z - z.re))) +
+        imSign z * Real.sqrt (half (Complex.abs z - z.re)) *
+          Real.sqrt (half (Complex.abs z + z.re)) =
+        imSign z * (Real.sqrt (half (Complex.abs z + z.re)) *
+          Real.sqrt (half (Complex.abs z - z.re))) * (1 + 1) := by ring
+    rw [r4, huw]
+    have r5 : imSign z * (LinearOrderedField.abs z.im * Field.inv (1 + 1)) * (1 + 1) =
+        imSign z * LinearOrderedField.abs z.im * ((1 + 1) * Field.inv (1 + 1)) := by ring
+    rw [r5, hk, Ring.mul_one, imSign_mul_abs]
+
+/-- **Every complex quadratic equation has a root** (`a ≠ 0`):
+    `x = (−b + √(b² − 4ac)) / (2a)`. -/
+theorem quadratic_has_root {a b c : Complex} (ha : a ≠ 0) :
+    ∃ x, a * x * x + b * x + c = 0 := by
+  have h2 : (1 + 1 : Complex) ≠ 0 := by
+    intro h
+    have h' := congrArg Complex.re h
+    rw [add_re, one_re, zero_re] at h'
+    exact one_add_one_pos.right h'.symm
+  exact ⟨_, (Field.quadratic_eq_zero_iff rfl h2 ha
+    (csqrt_mul_self (b * b - (1 + 1) * (1 + 1) * a * c)).symm).mpr (Or.inl rfl)⟩
+
+/-! ## Conjugate roots of real polynomials -/
+
+theorem conj_zero : conj 0 = 0 := by
+  apply ext
+  · rw [conj_re]
+  · rw [conj_im, zero_im, Ring.neg_zero]
+
+/-- A polynomial with real coefficients (embedded by `ofReal`). -/
+noncomputable def realPoly (p : List Real) : Poly Complex := p.map ofReal
+
+theorem realPoly_nil : realPoly [] = ([] : Poly Complex) unfolding realPoly List.map := rfl
+
+theorem realPoly_cons (a : Real) (p : List Real) :
+    realPoly (a :: p) = (ofReal a :: realPoly p : Poly Complex) unfolding realPoly List.map := rfl
+
+/-- **`p(z̄) = conj(p(z))`** (real coefficients). -/
+theorem eval_conj (p : List Real) (z : Complex) :
+    Poly.eval (realPoly p) (conj z) = conj (Poly.eval (realPoly p) z) := by
+  induction p with
+  | nil =>
+    rw [realPoly_nil, Poly.eval_nil, Poly.eval_nil]
+    exact conj_zero.symm
+  | cons a p ih =>
+    rw [realPoly_cons, Poly.eval_cons, Poly.eval_cons, ih, conj_add, conj_mul, conj_ofReal]
+
+/-- **Roots of real polynomials come in conjugate pairs**: `p(z) = 0` ⇒ `p(z̄) = 0`. -/
+theorem conj_root {p : List Real} {z : Complex} (h : Poly.eval (realPoly p) z = 0) :
+    Poly.eval (realPoly p) (conj z) = 0 := by
+  rw [eval_conj, h, conj_zero]
+
+/-- **The inverse of a unit complex number is its conjugate**: `|z| = 1` ⇒ `z⁻¹ = z̄`. -/
+theorem inv_eq_conj {z : Complex} (h : Complex.abs z = 1) : Field.inv z = conj z := by
+  have hz : z ≠ 0 := by
+    intro h0
+    rw [h0, abs_zero] at h
+    exact Ring.zero_ne_one h
+  have h1 : z * conj z = 1 := by
+    rw [mul_conj, ← mul_self_abs, h, Ring.mul_one, ofReal_one]
+  exact Field.mul_left_cancel z hz _ _ (by rw [Field.mul_inv_cancel z hz, h1])
+
+/-- **The parallelogram law for complex numbers**: `|z + w|² + |z − w|² = 2(|z|² + |w|²)`. -/
+theorem normSq_add_sub (z w : Complex) :
+    normSq (z + w) + normSq (z - w) = 2 * (normSq z + normSq w) := by
+  rw [normSq_eq, normSq_eq, normSq_eq, normSq_eq, add_re, add_im, sub_re, sub_im]
+  ring
+
+end Complex
+
+end Leemath

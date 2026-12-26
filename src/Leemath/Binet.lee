@@ -1,0 +1,123 @@
+/-! # Leemath.Binet
+
+**Binet's formula** `√5·Fₙ = φⁿ − ψⁿ`, with `φ = (1 + √5)/2` and `ψ = (1 − √5)/2`. Ported from
+lean-minilib's `Minilib/Binet.lean`. Uses completeness through square roots.
+
+- `phi_sq`: `φ² = φ + 1` and `ψ² = ψ + 1` (from `(√5)² = 5`).
+- **`binet`**: two-step induction, `φⁿ⁺² = φⁿ + φⁿ⁺¹`.
+
+Lee differences:
+- `sqrt5`, `phi` and `psi` are opaque and get equation lemmas (`sqrt5_eq`, `phi_eq`, `psi_eq`).
+- `linarith` reads `inv 2` as an atom (lee-requests #34), so `phi_sq` first derives
+  `2·(i·i) = i` and `2·(s·(i·i)) = s·i` (`i = 1/2`, `s = √5`) and lets `linarith` combine them.
+- `npow_zero` leaves `One.one`; this file uses `npow_zero_real : npow x 0 = 1`.
+- `binet` is proved for the pair `(n, n + 1)` by ordinary induction (`binet_pair`) instead of
+  recursion on `n + 2`.
+- No statement changes.
+-/
+import Leemath.Fibonacci
+import Leemath.Sqrt
+
+namespace Leemath
+
+namespace Real
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.NumberTheory
+
+/-- `√5`. -/
+noncomputable def sqrt5 : Real := sqrt 5
+
+theorem sqrt5_eq : sqrt5 = sqrt 5 unfolding sqrt5 := rfl
+
+theorem sqrt5_sq : sqrt5 * sqrt5 = 5 := by
+  rw [sqrt5_eq]
+  have h : (0 : Real) ≤ 5 := by linarith
+  exact mul_self_sqrt h
+
+/-- The golden ratio `φ = (1 + √5)/2`. -/
+noncomputable def phi : Real := (1 + sqrt5) * inv 2
+
+/-- `ψ = (1 − √5)/2`. -/
+noncomputable def psi : Real := (1 - sqrt5) * inv 2
+
+theorem phi_eq : phi = (1 + sqrt5) * inv 2 unfolding phi := rfl
+
+theorem psi_eq : psi = (1 - sqrt5) * inv 2 unfolding psi := rfl
+
+theorem two_inv : (2 : Real) * inv 2 = 1 := mul_inv_cancel _ (fun e => two_pos.2 e.symm)
+
+theorem npow_zero_real (x : Real) : npow x 0 = 1 := npow_zero x
+
+theorem phi_sq : phi * phi = phi + 1 ∧ psi * psi = psi + 1 := by
+  have h5 := sqrt5_sq
+  have hi := two_inv
+  have F : 2 * (inv (2 : Real) * inv 2) = inv 2 := by
+    have e : 2 * (inv (2 : Real) * inv 2) = (2 * inv 2) * inv 2 := by ring
+    rw [e, hi]
+    ring
+  have G : 2 * (sqrt5 * (inv (2 : Real) * inv 2)) = sqrt5 * inv 2 := by
+    have e : 2 * (sqrt5 * (inv (2 : Real) * inv 2)) = sqrt5 * ((2 * inv 2) * inv 2) := by ring
+    rw [e, hi]
+    ring
+  have ep : phi * phi = (1 + sqrt5 + sqrt5 + sqrt5 * sqrt5) * (inv 2 * inv 2) := by
+    rw [phi_eq]
+    ring
+  have eq : psi * psi = (1 - sqrt5 - sqrt5 + sqrt5 * sqrt5) * (inv 2 * inv 2) := by
+    rw [psi_eq]
+    ring
+  rw [h5] at ep
+  rw [h5] at eq
+  constructor
+  · rw [ep, phi_eq]
+    linarith
+  · rw [eq, psi_eq]
+    linarith
+
+theorem phi_sub_psi : phi - psi = sqrt5 := by
+  have hi := two_inv
+  rw [phi_eq, psi_eq]
+  have e : (1 + sqrt5) * inv 2 - (1 - sqrt5) * inv 2 = sqrt5 * (2 * inv 2) := by ring
+  rw [e, hi]
+  ring
+
+theorem natCast_fib_add_two (n : Nat) :
+    natCast (fib (n + 2)) = natCast (fib n) + natCast (fib (n + 1)) := by
+  rw [fib_add_two, natCast_add]
+
+theorem binet_pair (n : Nat) :
+    sqrt5 * natCast (fib n) = npow phi n - npow psi n ∧
+    sqrt5 * natCast (fib (n + 1)) = npow phi (n + 1) - npow psi (n + 1) := by
+  induction n with
+  | zero =>
+    constructor
+    · rw [fib_zero, natCast_zero, npow_zero_real, npow_zero_real]
+      ring
+    · have e : (0 : Nat) + 1 = 1 := rfl
+      rw [e, fib_one, natCast_one, npow_succ, npow_succ, npow_zero_real, npow_zero_real]
+      have := phi_sub_psi
+      linarith
+  | succ n ih =>
+    obtain ⟨h0, h1⟩ := ih
+    refine ⟨h1, ?_⟩
+    obtain ⟨hp, hq⟩ := phi_sq
+    have e : n + 1 + 1 = n + 2 := rfl
+    rw [e, natCast_fib_add_two]
+    have e1 : npow phi (n + 2) = npow phi n * (phi * phi) := by
+      have e' : n + 2 = n + 1 + 1 := rfl
+      rw [e', npow_succ, npow_succ]
+      ring
+    have e2 : npow psi (n + 2) = npow psi n * (psi * psi) := by
+      have e' : n + 2 = n + 1 + 1 := rfl
+      rw [e', npow_succ, npow_succ]
+      ring
+    rw [npow_succ, npow_succ] at h1
+    rw [e1, e2, hp, hq]
+    linarith
+
+/-- **Binet's formula** `√5·Fₙ = φⁿ − ψⁿ`. -/
+theorem binet (n : Nat) : sqrt5 * natCast (fib n) = npow phi n - npow psi n :=
+  (binet_pair n).1
+
+end Real
+
+end Leemath

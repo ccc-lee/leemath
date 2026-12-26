@@ -1,0 +1,124 @@
+-- Calculus: convexity, inverse functions, `exp' = exp`, the Riemann integral, polynomials,
+-- contractions, Heine–Borel, metric topology.
+import Leemath.Calculus
+import Leemath.Convex
+import Leemath.InverseFun
+import Leemath.Exp
+import Leemath.Integral
+import Leemath.PolyCalculus
+import Leemath.Contraction
+import Leemath.HeineBorelCover
+import Leemath.Topology
+
+open Leemath Leemath.LinearOrderedField Leemath.Field Leemath.Real Leemath.RealAnalysis
+  Leemath.Series
+
+namespace CalculusTest
+
+/-! ## Convex -/
+
+example {f f' f'' : Real → Real} {a b : Real} (hc : ContinuousOn f a b)
+    (hd : ∀ t, a < t → t < b → HasDerivAt f t (f' t))
+    (hd2 : ∀ t, a < t → t < b → HasDerivAt f' t (f'' t))
+    (hp : ∀ t, a < t → t < b → 0 ≤ f'' t) : ConvexOn f a b :=
+  convex_of_deriv2_nonneg hc hd hd2 hp
+
+example {f : Real → Real} {a b x y : Real} (hc : ConvexOn f a b) (hax : a ≤ x) (hxy : x < y)
+    (hyb : y ≤ b) : f ((x + y) * inv 2) ≤ (f x + f y) * inv 2 :=
+  jensen_midpoint hc hax hxy hyb
+
+/-! ## InverseFun -/
+
+example {f : Real → Real} {a b : Real} (hab : a < b) (hc : ContinuousOn f a b)
+    (hm : ∀ x y, a ≤ x → x < y → y ≤ b → f x < f y) :
+    ∃ g : Real → Real, (∀ y, f a ≤ y → y ≤ f b → a ≤ g y ∧ g y ≤ b ∧ f (g y) = y) ∧
+      (∀ x, a ≤ x → x ≤ b → g (f x) = x) ∧ (∀ x, a < x → x < b → ContinuousAt g (f x)) ∧
+      (∀ x d, a < x → x < b → HasDerivAt f x d → d ≠ 0 → HasDerivAt g (f x) (inv d)) :=
+  inverse_function hab hc hm
+
+/-! ## Exp -/
+
+example (x : Real) : HasDerivAt exp x (exp x) := Exp.deriv_exp x
+
+example (x y : Real) : exp (x + y) = exp x * exp y := Exp.exp_add x y
+
+example (x : Real) : 0 < exp x := Exp.exp_pos x
+
+example (x : Real) : exp (-x) = inv (exp x) := Exp.exp_neg x
+
+example {x y : Real} (h : x < y) : exp x < exp y := Exp.exp_lt_exp h
+
+example {f : Real → Real} {k : Real} (hf : ∀ t, HasDerivAt f t (k * f t)) (x : Real) :
+    f x = f 0 * exp (k * x) :=
+  Exp.ode_solution hf x
+
+/-! ## Integral -/
+
+example (c a b : Real) : Integral.integral (fun _ => c) a b = c * (b - a) :=
+  Integral.integral_const c a b
+
+example {f g : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (hg : ContinuousOn g a b) :
+    Integral.integral (fun x => f x + g x) a b = Integral.integral f a b + Integral.integral g a b :=
+  Integral.integral_add hab hf hg
+
+example {f g : Real → Real} {a b : Real} (hab : a ≤ b) (hf : ContinuousOn f a b)
+    (hg : ContinuousOn g a b) (hfg : ∀ x, a ≤ x → x ≤ b → f x ≤ g x) :
+    Integral.integral f a b ≤ Integral.integral g a b :=
+  Integral.integral_mono hab hf hg hfg
+
+example {f : Real → Real} {a b c : Real} (hab : a ≤ b) (hbc : b ≤ c) (hf : ContinuousOn f a c) :
+    Integral.integral f a c = Integral.integral f a b + Integral.integral f b c :=
+  Integral.integral_add_interval hab hbc hf
+
+/-- `∫₀¹ 2 = 2`. -/
+example : Integral.integral (fun _ => (2 : Real)) 0 1 = 2 := by
+  rw [Integral.integral_const]
+  ring
+
+/-! ## PolyCalculus -/
+
+example (p : Poly Real) (a : Real) :
+    HasDerivAt (fun x => Poly.eval p x) a (Poly.eval (Poly.derivPoly p) a) :=
+  Poly.deriv_eval p a
+
+example (q : List Real) {k : Real} (hk : k ≠ 0) (hodd : q.length % 2 = 1) :
+    ∃ x, Poly.eval (q ++ [k]) x = 0 :=
+  odd_degree_root q hk hodd
+
+/-- `x³ − 2` (coefficients `[-2, 0, 0]` then the leading `1`) has a real root. -/
+example : ∃ x : Real, Poly.eval ([-2, 0, 0] ++ [1]) x = 0 :=
+  odd_degree_root [-2, 0, 0] (fun h => zero_lt_one.right h.symm) (by decide)
+
+/-! ## Contraction -/
+
+example {f : Real → Real} {k : Real} (hk0 : 0 ≤ k) (hk1 : k < 1)
+    (hlip : ∀ x y, abs (f x - f y) ≤ k * abs (x - y)) (x0 : Real) :
+    ∃ L, SeqTendsTo (Contraction.iter f x0) L ∧ f L = L :=
+  Contraction.contraction_fixed hk0 hk1 hlip x0
+
+example {f : Real → Real} {k : Real} (hk1 : k < 1)
+    (hlip : ∀ x y, abs (f x - f y) ≤ k * abs (x - y)) {p q : Real} (hp : f p = p)
+    (hq : f q = q) : p = q :=
+  Contraction.contraction_unique hk1 hlip hp hq
+
+/-! ## HeineBorelCover -/
+
+example {p q : Real} {a b : Nat → Real} (h : ∀ x, p ≤ x → x ≤ q → ∃ n, a n < x ∧ x < b n) :
+    ∃ N, ∀ x, p ≤ x → x ≤ q → ∃ n, n < N ∧ a n < x ∧ x < b n :=
+  finite_subcover h
+
+/-! ## Topology -/
+
+example (c r : Real) : Topology.IsOpen (F := Real) (fun z : Real => abs (z - c) < r) :=
+  Topology.isOpen_ball c r
+
+example (a b : Real) : Topology.IsClosed (F := Real) (fun x : Real => a ≤ x ∧ x ≤ b) :=
+  Topology.isClosed_Icc a b
+
+example {S : Set Real} (hS : Topology.IsClosed (F := Real) S) {B : Real}
+    (hB : ∀ x, x ∈ S → abs x ≤ B) (hne : ∃ x, x ∈ S) {f : Real → Real}
+    (hf : ∀ x, x ∈ S → ContinuousAt f x) : ∃ x, x ∈ S ∧ ∀ y, y ∈ S → f y ≤ f x :=
+  Topology.exists_max hS hB hne hf
+
+end CalculusTest

@@ -1,0 +1,250 @@
+/-! # Leemath.PolyCalculus
+
+**Polynomials meet calculus.** No axioms at the generic level (the real-root theorem uses those
+of `Leemath.Real`). Ported from lean-minilib's `Minilib/PolyCalculus.lean`.
+
+- **Continuity**: every polynomial function is continuous everywhere (`continuousAt_eval`).
+- **Differentiability**: the formal derivative `derivPoly`, and
+  `HasDerivAt (eval p) a (eval (derivPoly p) a)`.
+- **Behaviour at infinity**: with a positive leading coefficient, the polynomial is eventually
+  above a positive number as `x → +∞`; as `x → −∞` it is eventually positive or negative
+  according to the parity of the degree (`pos_atTop`, `atBot_parity`).
+- **A real polynomial of odd degree has a real root** (`odd_degree_root`): the behaviour above
+  plus the intermediate value theorem.
+
+A polynomial is written `q ++ [k]` to name its leading coefficient `k` without a normalised
+degree; its degree is then `q.length`.
+
+Lee differences: `derivPoly`, `PosAtTop`, `PosAtBot`, `NegAtBot` are opaque, so they come with
+an equation lemma or are `unfold`ed; functions `fun x => eval (c :: p) x` are rewritten with
+`funext` and `eval_cons`. `grind` steps are `ring`/`linarith`. No statement changes.
+-/
+import Leemath.Polynomial
+import Leemath.RealAnalysis
+
+namespace Leemath
+
+namespace Poly
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField Classical
+
+/-- Formal derivative: `(c + x·q)' = q + x·q'`. -/
+def derivPoly {R : Type} [CommRing R] : Poly R → Poly R
+  | [] => []
+  | _ :: p => add p ((0 : R) :: derivPoly p)
+
+theorem derivPoly_nil {R : Type} [CommRing R] : derivPoly ([] : Poly R) = []
+    unfolding derivPoly := rfl
+
+theorem derivPoly_cons {R : Type} [CommRing R] (c : R) (p : Poly R) :
+    derivPoly (c :: p) = add p ((0 : R) :: derivPoly p) unfolding derivPoly := rfl
+
+/-- `smul` keeps the "leading coefficient" form. -/
+theorem smul_append {R : Type} [CommRing R] (a : R) (q : List R) (k : R) :
+    smul a (q ++ [k]) = smul a q ++ [a * k] := by
+  induction q with
+  | nil => rw [List.nil_append, smul_cons, smul_nil, List.nil_append]
+  | cons c q ih => rw [List.cons_append, smul_cons, smul_cons, ih, List.cons_append]
+
+theorem length_smul {R : Type} [CommRing R] (a : R) (q : List R) :
+    (smul a q).length = q.length := by
+  induction q with
+  | nil => rw [smul_nil]
+  | cons c q ih => rw [smul_cons, len_cons, len_cons, ih]
+
+variable {F : Type} [LinearOrderedField F]
+
+/-! ## Continuity and derivative -/
+
+/-- `fun x => eval (c :: p) x` is Horner's step. -/
+theorem eval_cons_fun (c : F) (p : Poly F) :
+    (fun x => eval (c :: p) x) = (fun x => c + x * eval p x) :=
+  funext (fun x => eval_cons c p x)
+
+/-- **A polynomial is continuous everywhere**. -/
+theorem continuousAt_eval (p : Poly F) (a : F) : ContinuousAt (fun x => eval p x) a := by
+  induction p with
+  | nil =>
+    have e : (fun x => eval ([] : Poly F) x) = (fun _ => (0 : F)) := funext (fun x => eval_nil x)
+    rw [e]
+    exact continuousAt_const 0 a
+  | cons c p ih =>
+    rw [eval_cons_fun]
+    exact continuousAt_add (continuousAt_const c a) (continuousAt_mul (continuousAt_id a) ih)
+
+/-- **A polynomial is differentiable**, and its derivative is the value of the formal
+    derivative. -/
+theorem deriv_eval (p : Poly F) (a : F) :
+    HasDerivAt (fun x => eval p x) a (eval (derivPoly p) a) := by
+  induction p with
+  | nil =>
+    have e : (fun x => eval ([] : Poly F) x) = (fun _ => (0 : F)) := funext (fun x => eval_nil x)
+    rw [e, derivPoly_nil, eval_nil]
+    exact deriv_const 0 a
+  | cons c p ih =>
+    rw [eval_cons_fun]
+    have h := deriv_add (deriv_const c a) (deriv_mul (deriv_id a) ih)
+    refine deriv_eq_of h ?_
+    rw [derivPoly_cons, eval_add, eval_cons]
+    ring
+
+/-! ## Behaviour at infinity -/
+
+/-- Divide by a positive number and multiply back: `x ≤ B/m ⇒ x·m ≤ B` (`m > 0`). -/
+theorem mul_le_of_le_div {x B m : F} (hm : 0 < m) (h : x ≤ B / m) : x * m ≤ B := by
+  have h1 := mul_le_mul_right h (le_of_lt hm)
+  rwa [div_mul_cancel B m (Ne.symm hm.right)] at h1
+
+/-- `B/m ≤ x ⇒ B ≤ x·m` (`m > 0`). -/
+theorem le_mul_of_div_le {x B m : F} (hm : 0 < m) (h : B / m ≤ x) : B ≤ x * m := by
+  have h1 := mul_le_mul_right h (le_of_lt hm)
+  rwa [div_mul_cancel B m (Ne.symm hm.right)] at h1
+
+/-- Multiplying by a nonpositive number reverses order: `x ≤ 0, a ≤ b ⇒ x·b ≤ x·a`. -/
+theorem mul_le_mul_of_nonpos {x a b : F} (hx : x ≤ 0) (h : a ≤ b) : x * b ≤ x * a := by
+  have h1 := mul_le_mul_left h (-x) (neg_nonneg hx)
+  rw [Ring.neg_mul, Ring.neg_mul] at h1
+  have h2 := neg_le_neg h1
+  rwa [Ring.neg_neg, Ring.neg_neg] at h2
+
+/-- Eventually `≥` some positive number as `x → +∞`. -/
+def PosAtTop (f : F → F) : Prop := ∃ m, 0 < m ∧ ∃ M, ∀ x, M ≤ x → m ≤ f x
+
+/-- Eventually `≥` some positive number as `x → −∞`. -/
+def PosAtBot (f : F → F) : Prop := ∃ m, 0 < m ∧ ∃ M, ∀ x, x ≤ M → m ≤ f x
+
+/-- Eventually `≤` some negative number as `x → −∞`. -/
+def NegAtBot (f : F → F) : Prop := ∃ m, 0 < m ∧ ∃ M, ∀ x, x ≤ M → f x ≤ -m
+
+/-- A positive constant is positive at both ends. -/
+theorem const_pos {k : F} (hk : 0 < k) :
+    PosAtTop (fun x => eval [k] x) ∧ PosAtBot (fun x => eval [k] x) := by
+  have he : ∀ x : F, eval [k] x = k := by
+    intro x
+    rw [eval_cons, eval_nil, Ring.mul_zero, Ring.add_zero]
+  unfold PosAtTop PosAtBot
+  exact ⟨⟨k, hk, 0, fun x _ => by show k ≤ eval [k] x; rw [he]; exact le_refl k⟩,
+    ⟨k, hk, 0, fun x _ => by show k ≤ eval [k] x; rw [he]; exact le_refl k⟩⟩
+
+/-- A Horner step keeps the `+∞` end positive: `g` eventually positive ⇒ `c + x·g` eventually
+    `≥ 1`. -/
+theorem step_atTop {g : F → F} (c : F) (hg : PosAtTop g) :
+    PosAtTop (fun x => c + x * g x) := by
+  unfold PosAtTop at hg
+  unfold PosAtTop
+  obtain ⟨m, hm, M, hM⟩ := hg
+  refine ⟨1, zero_lt_one, max (max M 0) ((1 - c) / m), fun x hx => ?_⟩
+  have hxM : M ≤ x := le_trans _ _ _ (le_trans _ _ _ (le_max_left M 0) (le_max_left _ _)) hx
+  have hx0 : 0 ≤ x := le_trans _ _ _ (le_trans _ _ _ (le_max_right M 0) (le_max_left _ _)) hx
+  have h1 : x * m ≤ x * g x := mul_le_mul_left (hM x hxM) x hx0
+  have h2 : 1 - c ≤ x * m := le_mul_of_div_le hm (le_trans _ _ _ (le_max_right _ _) hx)
+  have h3 := add_le_add_left (le_trans _ _ _ h2 h1) c
+  rwa [add_comm c (1 - c), Ring.sub_add_cancel] at h3
+
+/-- A Horner step flips the sign at `−∞`: `g` eventually positive ⇒ `c + x·g` eventually
+    `≤ −1`. -/
+theorem step_pos_atBot {g : F → F} (c : F) (hg : PosAtBot g) :
+    NegAtBot (fun x => c + x * g x) := by
+  unfold PosAtBot at hg
+  unfold NegAtBot
+  obtain ⟨m, hm, M, hM⟩ := hg
+  refine ⟨1, zero_lt_one, min (min M 0) ((-1 - c) / m), fun x hx => ?_⟩
+  have hxM : x ≤ M := le_trans _ _ _ hx (le_trans _ _ _ (min_le_left _ _) (min_le_left M 0))
+  have hx0 : x ≤ 0 := le_trans _ _ _ hx (le_trans _ _ _ (min_le_left _ _) (min_le_right M 0))
+  have h1 : x * g x ≤ x * m := mul_le_mul_of_nonpos hx0 (hM x hxM)
+  have h2 : x * m ≤ -1 - c := mul_le_of_le_div hm (le_trans _ _ _ hx (min_le_right _ _))
+  have h3 := add_le_add_left (le_trans _ _ _ h1 h2) c
+  have he : c + (-1 - c) = -1 := by ring
+  rwa [he] at h3
+
+/-- A Horner step flips the sign at `−∞`: `g` eventually negative ⇒ `c + x·g` eventually
+    `≥ 1`. -/
+theorem step_neg_atBot {g : F → F} (c : F) (hg : NegAtBot g) :
+    PosAtBot (fun x => c + x * g x) := by
+  unfold NegAtBot at hg
+  unfold PosAtBot
+  obtain ⟨m, hm, M, hM⟩ := hg
+  refine ⟨1, zero_lt_one, min (min M 0) ((c - 1) / m), fun x hx => ?_⟩
+  have hxM : x ≤ M := le_trans _ _ _ hx (le_trans _ _ _ (min_le_left _ _) (min_le_left M 0))
+  have hx0 : x ≤ 0 := le_trans _ _ _ hx (le_trans _ _ _ (min_le_left _ _) (min_le_right M 0))
+  have h1 : x * -m ≤ x * g x := mul_le_mul_of_nonpos hx0 (hM x hxM)
+  have h2 : x * m ≤ c - 1 := mul_le_of_le_div hm (le_trans _ _ _ hx (min_le_right _ _))
+  have h3 : 1 - c ≤ x * -m := by
+    have h := neg_le_neg h2
+    have e1 : -(c - 1) = 1 - c := by ring
+    have e2 : -(x * m) = x * -m := by ring
+    rwa [e1, e2] at h
+  have h4 := add_le_add_left (le_trans _ _ _ h3 h1) c
+  rwa [add_comm c (1 - c), Ring.sub_add_cancel] at h4
+
+/-- **A positive leading coefficient ⇒ eventually positive as `x → +∞`**. -/
+theorem pos_atTop (q : List F) {k : F} (hk : 0 < k) :
+    PosAtTop (fun x => eval (q ++ [k]) x) := by
+  induction q with
+  | nil =>
+    rw [List.nil_append]
+    exact (const_pos hk).left
+  | cons c q ih =>
+    rw [List.cons_append, eval_cons_fun]
+    exact step_atTop c ih
+
+/-- **The sign as `x → −∞` is decided by the parity of the degree** (positive leading
+    coefficient). -/
+theorem atBot_parity (q : List F) {k : F} (hk : 0 < k) :
+    (q.length % 2 = 0 → PosAtBot (fun x => eval (q ++ [k]) x)) ∧
+    (q.length % 2 = 1 → NegAtBot (fun x => eval (q ++ [k]) x)) := by
+  induction q with
+  | nil =>
+    rw [List.nil_append, len_nil]
+    exact ⟨fun _ => (const_pos hk).right, fun h => absurd h (by decide)⟩
+  | cons c q ih =>
+    rw [List.cons_append, eval_cons_fun, len_cons]
+    refine ⟨fun h => step_neg_atBot c (ih.right ?_), fun h => step_pos_atBot c (ih.left ?_)⟩
+    · omega
+    · omega
+
+end Poly
+
+namespace RealAnalysis
+
+open Leemath.Ring Leemath.CommRing Leemath.Field Leemath.LinearOrderedField Leemath.Poly Classical
+
+/-- A real polynomial of odd degree with positive leading coefficient has a real root. -/
+theorem odd_degree_root_pos (q : List Real) {k : Real} (hk : 0 < k)
+    (hodd : q.length % 2 = 1) : ∃ x, eval (q ++ [k]) x = 0 := by
+  have hb := (atBot_parity q hk).right hodd
+  have ht := pos_atTop q hk
+  unfold NegAtBot at hb
+  unfold PosAtTop at ht
+  obtain ⟨m1, hm1, M1, hM1⟩ := hb
+  obtain ⟨m2, hm2, M2, hM2⟩ := ht
+  have h1 : eval (q ++ [k]) (min M1 M2) ≤ -m1 := hM1 _ (min_le_left M1 M2)
+  have h2 : m2 ≤ eval (q ++ [k]) M2 := hM2 M2 (le_refl M2)
+  have hc : ContinuousOn (fun x => eval (q ++ [k]) x) (min M1 M2) M2 := by
+    unfold ContinuousOn
+    intro x _ _
+    exact continuousAt_eval _ x
+  obtain ⟨x, _, _, hx⟩ := IVT (f := fun x => eval (q ++ [k]) x) (c := 0)
+    (min_le_right M1 M2) hc (by show eval (q ++ [k]) (min M1 M2) ≤ 0; linarith)
+    (by show 0 ≤ eval (q ++ [k]) M2; linarith)
+  exact ⟨x, hx⟩
+
+/-- **A real polynomial of odd degree has a real root**: `p = q ++ [k]`, `k ≠ 0`, odd degree
+    `q.length`. -/
+theorem odd_degree_root (q : List Real) {k : Real} (hk : k ≠ 0)
+    (hodd : q.length % 2 = 1) : ∃ x, eval (q ++ [k]) x = 0 := by
+  cases le_total 0 k with
+  | inl h => exact odd_degree_root_pos q ⟨h, Ne.symm hk⟩ hodd
+  | inr h =>
+    have hk' : 0 < -1 * k := by
+      have := neg_pos_of_neg ⟨h, hk⟩
+      linarith
+    obtain ⟨x, hx⟩ := odd_degree_root_pos (smul (-1) q) hk'
+      (by rw [length_smul]; exact hodd)
+    refine ⟨x, ?_⟩
+    rw [← smul_append, eval_smul] at hx
+    linarith
+
+end RealAnalysis
+
+end Leemath

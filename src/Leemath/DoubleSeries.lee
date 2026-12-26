@@ -1,0 +1,188 @@
+/-! # Leemath.DoubleSeries
+
+**Nonnegative double series**. Ported from lean-minilib's `Minilib/DoubleSeries.lean`. Uses
+completeness through monotone convergence.
+
+- `tri d = 0 + 1 + ⋯ + d`, the number of lattice points on the diagonals `i + j < d`.
+- `enum : ℕ → ℕ × ℕ` walks along the diagonals: `(i, j) ↦ (i + 1, j − 1)`, and from `j = 0`
+  it jumps to `(0, i + 1)`. `enum (tri d + i) = (i, d − i)` for `i ≤ d`, so **every pair is
+  listed** (`enum_surj`).
+- `partialSum_enum_tri`: the sum of the first `tri D` terms is `Σ_{i<D} Σ_{j<D−i} uᵢⱼ`.
+- **`hasSum_enum_le`**: `uᵢⱼ ≥ 0`, `Σⱼ uᵢⱼ = sᵢ`, `Σᵢ sᵢ = S` ⇒ `Σₘ u(enum m)` converges, with
+  sum `≤ S`.
+
+Lee differences:
+- `tri`, `step`, `enum` and `diag` are opaque, so they get equation lemmas (`tri_zero`,
+  `tri_succ`, `step_eq`, `enum_zero`, `enum_succ`, `diag_eq`). The original's `show`/`rfl`
+  steps are `rw` with them.
+- `enum_diag` (by recursion on `d` and `i` in the original) is split into `enum_walk` (walk
+  along one diagonal) and `enum_tri` (`enum (tri D) = (0, D)`).
+- The original's `variable (u)` is an explicit argument of each theorem.
+- `partialSum_congr'` is `Series.partialSum_congr_lt` (kept under the original name).
+- No statement changes.
+-/
+import Leemath.Series
+
+namespace Leemath
+
+namespace Series
+
+open Leemath.LinearOrderedField Leemath.Ring Leemath.CommRing Leemath.Field Leemath.Real
+  Leemath.RealAnalysis
+
+/-- `tri (d + 1) = tri d + (d + 1)`, `tri 0 = 0`. -/
+def tri : Nat → Nat
+  | 0 => 0
+  | d + 1 => tri d + (d + 1)
+
+theorem tri_zero : tri 0 = 0 unfolding tri := rfl
+
+theorem tri_succ (d : Nat) : tri (d + 1) = tri d + (d + 1) unfolding tri := rfl
+
+theorem le_tri (n : Nat) : n ≤ tri n := by
+  induction n with
+  | zero => rw [tri_zero]; exact _root_.Nat.le_refl 0
+  | succ n ih =>
+    rw [tri_succ]
+    omega
+
+/-- The next lattice point along the diagonals. -/
+def step (p : Nat × Nat) : Nat × Nat := if p.2 = 0 then (0, p.1 + 1) else (p.1 + 1, p.2 - 1)
+
+theorem step_eq (p : Nat × Nat) :
+    step p = if p.2 = 0 then (0, p.1 + 1) else (p.1 + 1, p.2 - 1) unfolding step := rfl
+
+theorem step_zero (a : Nat) : step (a, 0) = (0, a + 1) := by
+  rw [step_eq]
+  exact if_pos rfl
+
+theorem step_ne (a b : Nat) (h : b ≠ 0) : step (a, b) = (a + 1, b - 1) := by
+  rw [step_eq]
+  exact if_neg h
+
+/-- **Enumeration along the diagonals** `ℕ → ℕ × ℕ`. -/
+def enum : Nat → Nat × Nat
+  | 0 => (0, 0)
+  | m + 1 => step (enum m)
+
+theorem enum_zero : enum 0 = (0, 0) unfolding enum := rfl
+
+theorem enum_succ (m : Nat) : enum (m + 1) = step (enum m) unfolding enum := rfl
+
+/-- Walking along one diagonal from its start `(0, D)`. -/
+theorem enum_walk (D : Nat) (h0 : enum (tri D) = (0, D)) :
+    ∀ i, i ≤ D → enum (tri D + i) = (i, D - i) := by
+  intro i
+  induction i with
+  | zero =>
+    intro _
+    rw [_root_.Nat.add_zero, h0, _root_.Nat.sub_zero]
+  | succ i ih =>
+    intro hi
+    have e : tri D + (i + 1) = tri D + i + 1 := by omega
+    rw [e, enum_succ, ih (by omega), step_ne i (D - i) (by omega)]
+    have e2 : D - i - 1 = D - (i + 1) := by omega
+    rw [e2]
+
+/-- Each diagonal starts at `(0, D)`. -/
+theorem enum_tri (D : Nat) : enum (tri D) = (0, D) := by
+  induction D with
+  | zero => rw [tri_zero, enum_zero]
+  | succ d ih =>
+    have e : tri (d + 1) = tri d + d + 1 := by rw [tri_succ]; omega
+    rw [e, enum_succ, enum_walk d ih d (_root_.Nat.le_refl d), _root_.Nat.sub_self, step_zero]
+
+theorem enum_diag (d i : Nat) (h : i ≤ d) : enum (tri d + i) = (i, d - i) :=
+  enum_walk d (enum_tri d) i h
+
+/-- **Every pair is listed**. -/
+theorem enum_surj (i j : Nat) : enum (tri (i + j) + i) = (i, j) := by
+  rw [enum_diag (i + j) i (by omega)]
+  have e : i + j - i = j := by omega
+  rw [e]
+
+theorem partialSum_congr' {u v : Nat → Real} {n : Nat} (h : ∀ k, k < n → u k = v k) :
+    partialSum u n = partialSum v n :=
+  partialSum_congr_lt h
+
+/-- The sum along the `d`-th diagonal, `Σ_{i≤d} u_{i, d−i}`. -/
+noncomputable def diag (u : Nat → Nat → Real) (d : Nat) : Real :=
+  partialSum (fun i => u i (d - i)) (d + 1)
+
+theorem diag_eq (u : Nat → Nat → Real) (d : Nat) :
+    diag u d = partialSum (fun i => u i (d - i)) (d + 1) unfolding diag := rfl
+
+theorem partialSum_enum_tri (u : Nat → Nat → Real) (D : Nat) :
+    partialSum (fun m => u (enum m).1 (enum m).2) (tri D) = partialSum (diag u) D := by
+  induction D with
+  | zero => rw [tri_zero, partialSum_zero_eq, partialSum_zero_eq]
+  | succ D ih =>
+    rw [tri_succ, partialSum_split, ih, partialSum_succ (diag u) D, diag_eq]
+    have hc : partialSum (fun i => u (enum (tri D + i)).1 (enum (tri D + i)).2) (D + 1)
+        = partialSum (fun i => u i (D - i)) (D + 1) :=
+      partialSum_congr_lt (fun i hi => by rw [enum_diag D i (by omega)])
+    rw [hc]
+
+/-- Triangle = sum by rows: `Σ_{d<D} diag d = Σ_{i<D} Σ_{j<D−i} uᵢⱼ`. -/
+theorem diag_sum_eq (u : Nat → Nat → Real) (D : Nat) :
+    partialSum (diag u) D = partialSum (fun i => partialSum (u i) (D - i)) D := by
+  induction D with
+  | zero => rw [partialSum_zero_eq, partialSum_zero_eq]
+  | succ D ih =>
+    rw [partialSum_succ, partialSum_succ, ih]
+    have e1 : partialSum (fun i => partialSum (u i) (D + 1 - i)) D
+        = partialSum (fun i => partialSum (u i) (D - i) + u i (D - i)) D :=
+      partialSum_congr_lt (fun i hi => by
+        have e : D + 1 - i = (D - i) + 1 := by omega
+        rw [e, partialSum_succ])
+    have e2 : D + 1 - D = 0 + 1 := by omega
+    rw [e1, partialSum_add, e2, partialSum_succ, partialSum_zero_eq, diag_eq, partialSum_succ,
+      _root_.Nat.sub_self]
+    ring
+
+theorem partialSum_le_termwise {u v : Nat → Real} (h : ∀ k, u k ≤ v k) (n : Nat) :
+    partialSum u n ≤ partialSum v n := by
+  induction n with
+  | zero =>
+    rw [partialSum_zero_eq, partialSum_zero_eq]
+    exact le_refl _
+  | succ n ih =>
+    rw [partialSum_succ, partialSum_succ]
+    exact add_le_add ih (h n)
+
+theorem partialSum_le_of_le_index {v : Nat → Real} (hv : ∀ k, 0 ≤ v k) {a b : Nat}
+    (h : a ≤ b) : partialSum v a ≤ partialSum v b := by
+  obtain ⟨c, hc⟩ : ∃ c, b = a + c := ⟨b - a, by omega⟩
+  rw [hc, partialSum_split]
+  exact le_add_of_nonneg_right (partialSum_nonneg (fun k => hv (a + k)) c)
+
+/-- **Nonnegative double series**: the enumerated series converges, with sum
+    `≤ Σᵢ Σⱼ uᵢⱼ`. -/
+theorem hasSum_enum_le (u : Nat → Nat → Real) (hu : ∀ i j, 0 ≤ u i j) {s : Nat → Real}
+    (hs : ∀ i, HasSum (u i) (s i)) {S : Real} (hS : HasSum s S) :
+    ∃ T, HasSum (fun m => u (enum m).1 (enum m).2) T ∧ T ≤ S := by
+  have hs' : ∀ i, SeqTendsTo (partialSum (u i)) (s i) := fun i => by
+    have h := hs i
+    unfold HasSum at h
+    exact h
+  unfold HasSum at hS
+  have hv : ∀ m, 0 ≤ u (enum m).1 (enum m).2 := fun m => hu _ _
+  have hs0 : ∀ i, 0 ≤ s i := fun i => by
+    have h1 := partialSum_nonneg (hu i) 0
+    have h2 := le_lim_of_mono (partialSum_mono (hu i)) (hs' i) 0
+    linarith
+  have hbd : ∀ M, partialSum (fun m => u (enum m).1 (enum m).2) M ≤ S := fun M => by
+    have h1 := partialSum_le_of_le_index hv (le_tri M)
+    rw [partialSum_enum_tri u M, diag_sum_eq u M] at h1
+    have h2 : partialSum (fun i => partialSum (u i) (M - i)) M ≤ partialSum s M :=
+      partialSum_le_termwise (fun i => le_lim_of_mono (partialSum_mono (hu i)) (hs' i) (M - i)) M
+    have h3 := le_lim_of_mono (partialSum_mono hs0) hS M
+    linarith
+  obtain ⟨T, hT, _⟩ := monotone_convergence (partialSum_mono hv) ⟨S, hbd⟩
+  refine ⟨T, ?_, lim_le_of_le hbd hT⟩
+  unfold HasSum
+  exact hT
+
+end Series
+
+end Leemath
