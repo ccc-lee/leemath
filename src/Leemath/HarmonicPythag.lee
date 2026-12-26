@@ -86,7 +86,7 @@ theorem sumTo_eq_zero {f : Nat → Nat} : {n : Nat} → (∀ k, k < n → f k = 
   | 0, _ => by rw [sumToN_zero]
   | n + 1, h => by
     have ih : sumToN f n = 0 := sumTo_eq_zero (fun k hk => h k (by omega))
-    rw [sumToN_succ, ih, h n (by omega)]
+    rw [sumToN_succ, ih, h n (by omega)]; rfl
 
 /-- An indicator sums to one: `a < n` ⇒ `Σ_{k < n} [k = a] = 1`. -/
 theorem sumTo_indicator {a : Nat} :
@@ -97,7 +97,7 @@ theorem sumTo_indicator {a : Nat} :
     show sumToN (fun k => if k = a then 1 else 0) n + (if n = a then 1 else 0) = 1
     cases _root_.Nat.lt_or_ge a n with
     | inl hlt =>
-      rw [sumTo_indicator hlt, if_neg (show ¬n = a by omega)]
+      rw [sumTo_indicator hlt, if_neg (show ¬n = a by omega)]; rfl
     | inr hge =>
       have hz : sumToN (fun k => if k = a then 1 else 0) n = 0 :=
         sumTo_eq_zero (fun k hk => if_neg (show ¬k = a by omega))
@@ -115,11 +115,11 @@ theorem oddProd_odd (n : Nat) : oddProd n % 2 = 1 := by
     intro N
     induction N with
     | zero =>
-      rw [prodSel_zero]
+      rw [prodSel_zero]; rfl
     | succ N ih =>
       show prodSel (fun k => k % 2 = 1) (N + 1) % 2 = 1
       by_cases hN : N % 2 = 1
-      · rw [prodSel_succ_pos (s := fun k => k % 2 = 1) hN, mul_mod, hN, ih]
+      · rw [prodSel_succ_pos (s := fun k => k % 2 = 1) hN, mul_mod, hN, ih]; rfl
         try decide
       · rw [prodSel_succ_neg (s := fun k => k % 2 = 1) hN]
         exact ih
@@ -301,9 +301,9 @@ theorem harmonic_not_integer {n : Nat} (hn : 2 ≤ n) : ¬∃ m : Nat, harmonic 
       show harmDenom n / (k + 1) % 2 = (if k = 2 ^ log2 n - 1 then 1 else 0) % 2
       rw [harmDenom_div_mod_two (k := k + 1) (n := n) (by omega) (by omega)]
       by_cases he : k + 1 = 2 ^ log2 n
-      · rw [if_pos he, if_pos (show k = 2 ^ log2 n - 1 by omega)]
-      · rw [if_neg he, if_neg (show ¬k = 2 ^ log2 n - 1 by omega)]
-    rw [h, sumTo_indicator (a := 2 ^ log2 n - 1) (by omega)]
+      · rw [if_pos he, if_pos (show k = 2 ^ log2 n - 1 by omega)]; rfl
+      · rw [if_neg he, if_neg (show ¬k = 2 ^ log2 n - 1 by omega)]; rfl
+    rw [h, sumTo_indicator (a := 2 ^ log2 n - 1) (by omega)]; rfl
   have hDeven : harmDenom n % 2 = 0 := by
     have hd : log2 n = (log2 n - 1) + 1 := by
       have := one_le_log2 hn
@@ -317,7 +317,7 @@ theorem harmonic_not_integer {n : Nat} (hn : 2 ≤ n) : ¬∃ m : Nat, harmonic 
     rw [hm, ← rat_natCast_mul] at h
     exact rat_natCast_inj h
   have h1 : harmDenom n * m % 2 = 0 := by
-    rw [mul_mod, hDeven, _root_.Nat.zero_mul]
+    rw [mul_mod, hDeven, _root_.Nat.zero_mul]; rfl
   rw [heq] at h1
   omega
 
@@ -328,10 +328,10 @@ theorem sq_mod_two (n : Nat) : (n * n) % 2 = n % 2 := by
   rw [mul_mod]
   cases _root_.Nat.mod_two_eq n with
   | inl h =>
-    rw [h]
+    rw [h]; rfl
     try decide
   | inr h =>
-    rw [h]
+    rw [h]; rfl
     try decide
 
 /-- A square is `0` or `1` mod 4 (existential form). -/
@@ -396,7 +396,7 @@ theorem isSquare_of_coprime_mul :
   intro u ih v w huv hgcd
   by_cases hlt : u < 2
   · by_cases hu0 : u = 0
-    · exact ⟨0, by rw [hu0]⟩
+    · exact ⟨0, by rw [hu0]; rfl⟩
     · exact ⟨1, by omega⟩
   · obtain ⟨p, hp, hpu⟩ := exists_prime_dvd u (by omega)
     obtain ⟨u', hu'⟩ := dvd_iff.mp hpu

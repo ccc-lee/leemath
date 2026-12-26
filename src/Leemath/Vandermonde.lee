@@ -12,7 +12,7 @@ namespace Leemath
 namespace Binomial
 
 theorem sumN_add (f g : Nat → Nat) : ∀ m, sumN (fun j => f j + g j) m = sumN f m + sumN g m
-  | 0 => by rw [sumN_at_zero, sumN_at_zero, sumN_at_zero]
+  | 0 => by rw [sumN_at_zero, sumN_at_zero, sumN_at_zero]; rfl
   | m + 1 => by
     rw [sumN_succ, sumN_succ, sumN_succ, sumN_add f g m]
     omega
@@ -26,7 +26,7 @@ theorem sumN_congr {f g : Nat → Nat} {m : Nat} (h : ∀ j, j < m → f j = g j
 
 theorem sumN_zero : ∀ m, sumN (fun _ => 0) m = 0
   | 0 => sumN_at_zero _
-  | m + 1 => by rw [sumN_succ, sumN_zero m]
+  | m + 1 => by rw [sumN_succ, sumN_zero m]; rfl
 
 /-- **Vandermonde's identity**. -/
 theorem vandermonde (n : Nat) : ∀ m r,
@@ -39,7 +39,7 @@ theorem vandermonde (n : Nat) : ∀ m r,
     rw [hc, sumN_zero r, choose_zero_right, Nat.one_mul, Nat.sub_zero, Nat.zero_add, Nat.add_zero]
   | m + 1, 0 => by
     rw [sumN_succ, sumN_at_zero, Nat.sub_zero, choose_zero_right, choose_zero_right,
-      choose_zero_right]
+      choose_zero_right]; rfl
   | m + 1, r + 1 => by
     have em : m + 1 + n = m + n + 1 := by omega
     rw [sumN_shift, em, choose_succ_succ (m + n) r,

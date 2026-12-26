@@ -1,0 +1,8 @@
+-- lee-requests #33: a pi binder in an inductive's type that has the same name as a `variable`,
+-- and is used later in that type, makes the inductive take the `variable` too.
+variable {n : Nat}
+
+inductive Foo : (n : Nat) → n = n → Prop
+  | zero : Foo 0 rfl
+
+example : Foo 0 rfl := Foo.zero

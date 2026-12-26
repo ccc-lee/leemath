@@ -42,12 +42,12 @@ theorem choose_eq_zero_of_lt : (n k : Nat) → n < k → choose n k = 0
   | _ + 1, 0, h => absurd h (by omega)
   | n + 1, k + 1, h => by
     rw [choose_succ_succ, choose_eq_zero_of_lt n k (by omega),
-      choose_eq_zero_of_lt n (k + 1) (by omega)]
+      choose_eq_zero_of_lt n (k + 1) (by omega)]; rfl
 
 theorem choose_self (n : Nat) : choose n n = 1 := by
   induction n with
   | zero => exact choose_zero_right 0
-  | succ n ih => rw [choose_succ_succ, ih, choose_eq_zero_of_lt n (n + 1) (by omega)]
+  | succ n ih => rw [choose_succ_succ, ih, choose_eq_zero_of_lt n (n + 1) (by omega)]; rfl
 
 /-- **Symmetry** `C(n, k) = C(n, n − k)` for `k ≤ n`. -/
 theorem choose_symm : (n k : Nat) → k ≤ n → choose n k = choose n (n - k)
@@ -63,7 +63,7 @@ theorem choose_symm : (n k : Nat) → k ≤ n → choose n k = choose n (n - k)
       rw [e3, Nat.add_comm]
     · have hj : j = n := by omega
       rw [hj, Nat.sub_self, choose_self, choose_zero_right,
-        choose_eq_zero_of_lt n (n + 1) (by omega)]
+        choose_eq_zero_of_lt n (n + 1) (by omega)]; rfl
 
 variable {R : Type} [CommRing R]
 
@@ -231,7 +231,7 @@ theorem sum_choose (n : Nat) :
 
 /-- **Absorption**: `(k + 1)·C(n + 1, k + 1) = (n + 1)·C(n, k)`. -/
 theorem succ_mul_choose : (n k : Nat) → (k + 1) * choose (n + 1) (k + 1) = (n + 1) * choose n k
-  | 0, 0 => by rw [choose_succ_succ, choose_zero_right, choose_zero_succ]
+  | 0, 0 => by rw [choose_succ_succ, choose_zero_right, choose_zero_succ]; rfl
   | 0, k + 1 => by
     rw [choose_eq_zero_of_lt 1 (k + 2) (by omega), choose_eq_zero_of_lt 0 (k + 1) (by omega),
       Nat.mul_zero, Nat.mul_zero]
@@ -312,7 +312,7 @@ theorem sum_nsmul2_term (a b : R) (n : Nat) :
     = nsmul ((n + 2) * (n + 1)) 1 * (a * a * term a b n j)
   have e1 : (j + 1 + 1) * (j + 1 + 1 - 1) = (j + 2) * (j + 1) := by
     have : j + 1 + 1 - 1 = j + 1 := by omega
-    rw [this]
+    rw [this]; rfl
   rw [e1, term_eq, term_eq, ← nsmul_mul]
   have e2 : j + 1 + 1 = j + 2 := rfl
   rw [e2, succ_succ_mul_choose, nsmul_mul, nsmul_eq_mul ((n + 2) * (n + 1))]

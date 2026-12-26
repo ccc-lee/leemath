@@ -400,23 +400,23 @@ theorem trace_mul_comm (A B : Mat n R) : trace (A * B) = trace (B * A) := by
 
 theorem fin_last1 : Fin.last 1 = (1 : Fin 2) := by
   apply Fin.ext
-  rw [Fin.val_last]
+  rw [Fin.val_last]; rfl
 
 theorem fin_cs_last0 : Fin.castSucc (Fin.last 0) = (0 : Fin 2) := by
   apply Fin.ext
-  rw [Fin.val_castSucc, Fin.val_last]
+  rw [Fin.val_castSucc, Fin.val_last]; rfl
 
 theorem fin_cs_cs_last0 : Fin.castSucc (Fin.castSucc (Fin.last 0)) = (0 : Fin 3) := by
   apply Fin.ext
-  rw [Fin.val_castSucc, Fin.val_castSucc, Fin.val_last]
+  rw [Fin.val_castSucc, Fin.val_castSucc, Fin.val_last]; rfl
 
 theorem fin_cs_last1 : Fin.castSucc (Fin.last 1) = (1 : Fin 3) := by
   apply Fin.ext
-  rw [Fin.val_castSucc, Fin.val_last]
+  rw [Fin.val_castSucc, Fin.val_last]; rfl
 
 theorem fin_last2 : Fin.last 2 = (2 : Fin 3) := by
   apply Fin.ext
-  rw [Fin.val_last]
+  rw [Fin.val_last]; rfl
 
 theorem sumFin_two (f : Fin 2 → R) : sumFin 2 f = f 0 + f 1 := by
   rw [sumFin_defS, sumFin_defS, sumFin_def0, zero_add, fin_cs_last0, fin_last1]

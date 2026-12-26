@@ -54,7 +54,7 @@ theorem mul_add_mod (n q r : Nat) : (n * q + r) % n = r % n := by
 theorem mul_mod_left_self (q n : Nat) : n * q % n = 0 := by
   have h := mul_add_mod n q 0
   rw [_root_.Nat.add_zero] at h
-  rw [h]
+  rw [h]; rfl
 
 /-- Equal remainders: the difference is divisible. -/
 theorem dvd_sub_of_mod_eq {x y n : Nat} (h : x % n = y % n) : n ∣ x - y := by

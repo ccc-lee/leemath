@@ -1172,7 +1172,7 @@ theorem length_filter_partition {β : Type} [DecidableEq β] (l : List Nat) (f :
     l.length = (l.filter (fun x => decide (f x = b))).length +
       (l.filter (fun x => !decide (f x = b))).length := by
   induction l with
-  | nil => rw [List.filter_nil, List.filter_nil, length_nil']
+  | nil => rw [List.filter_nil, List.filter_nil, length_nil']; rfl
   | cons x l ih =>
     by_cases hx : f x = b
     · rw [List.filter_cons_of_pos (p := fun x => decide (f x = b)) l (decide_eq_true_of hx),
@@ -1181,7 +1181,7 @@ theorem length_filter_partition {β : Type} [DecidableEq β] (l : List Nat) (f :
       try omega
     · rw [List.filter_cons_of_neg (p := fun x => decide (f x = b)) l (decide_eq_false_of hx),
         List.filter_cons_of_pos (p := fun x => !decide (f x = b)) l (notdec_of hx),
-        length_cons', length_cons', ih]
+        length_cons', length_cons', ih]; rfl
       try omega
 
 /-- Removing the fibre over `b` does not change the fibre over `b' ≠ b`. -/

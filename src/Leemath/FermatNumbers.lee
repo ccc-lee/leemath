@@ -31,7 +31,7 @@ theorem prodF_succ (n : Nat) : prodF (n + 1) = prodF n * fermat n unfolding prod
 /-- **`F₀⋯Fₙ₋₁ + 2 = Fₙ`**. -/
 theorem prodF_add_two (n : Nat) : prodF n + 2 = fermat n := by
   induction n with
-  | zero => rw [prodF_zero, fermat_eq]
+  | zero => rw [prodF_zero, fermat_eq]; rfl
   | succ n ih =>
     rw [fermat_eq] at ih
     rw [prodF_succ, fermat_eq, fermat_eq, _root_.Nat.pow_succ, Nat.pow_mul]

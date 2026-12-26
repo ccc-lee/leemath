@@ -120,7 +120,7 @@ theorem sumOver_congr {f g : α → Nat} (h : ∀ x, f x = g x) : (l : List α) 
 
 theorem sumOver_add (f g : α → Nat) : (l : List α) →
     sumOver l (fun x => f x + g x) = sumOver l f + sumOver l g
-  | [] => by rw [sumOver_nil, sumOver_nil, sumOver_nil]
+  | [] => by rw [sumOver_nil, sumOver_nil, sumOver_nil]; rfl
   | a :: l => by
     rw [sumOver_cons, sumOver_cons, sumOver_cons, sumOver_add f g l]
     omega
@@ -129,7 +129,7 @@ theorem sumOver_eq_zero {f : α → Nat} : (l : List α) → (∀ x, x ∈ l →
   | [], _ => sumOver_nil f
   | a :: l, h => by
     rw [sumOver_cons, h a (List.mem_cons_self a l),
-      sumOver_eq_zero l (fun x hx => h x (List.mem_cons_of_mem a hx))]
+      sumOver_eq_zero l (fun x hx => h x (List.mem_cons_of_mem a hx))]; rfl
 
 /-- **Swapping a double sum.** -/
 theorem sumOver_swap (m : List β) (f : α → β → Nat) : (l : List α) →
@@ -213,7 +213,7 @@ theorem sumOver_unique_indic {P : Set α} {c : Nat} : {l : List α} → ListPerm
         apply hal
         rw [← hxa]
         exact hx
-      rw [hzero]
+      rw [hzero]; rfl
     · rw [indic_neg hPa, _root_.Nat.zero_add]
       apply sumOver_unique_indic hl'
       refine ⟨r, ?_, hPr, fun r' hr' hPr' => huniq r' (List.mem_cons_of_mem a hr') hPr'⟩

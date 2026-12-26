@@ -83,7 +83,7 @@ theorem prodToZ_congr {f g : Nat → Int} {n : Nat} (h : ∀ k, k < n → f k = 
 
 theorem sumTo_add (f g : Nat → Nat) : (n : Nat) →
     sumTo (fun k => f k + g k) n = sumTo f n + sumTo g n
-  | 0 => by rw [sumTo_zero, sumTo_zero, sumTo_zero]
+  | 0 => by rw [sumTo_zero, sumTo_zero, sumTo_zero]; rfl
   | n + 1 => by
     rw [sumTo_succ, sumTo_succ, sumTo_succ, sumTo_add f g n]
     show sumTo f n + sumTo g n + (f n + g n) = sumTo f n + f n + (sumTo g n + g n)
@@ -102,7 +102,7 @@ theorem mul_sumTo (c : Nat) (f : Nat → Nat) : (n : Nat) →
 
 theorem prodTo_mul (f g : Nat → Nat) : (n : Nat) →
     prodTo (fun k => f k * g k) n = prodTo f n * prodTo g n
-  | 0 => by rw [prodTo_zero, prodTo_zero, prodTo_zero]
+  | 0 => by rw [prodTo_zero, prodTo_zero, prodTo_zero]; rfl
   | n + 1 => by
     rw [prodTo_succ, prodTo_succ, prodTo_succ, prodTo_mul f g n]
     show prodTo f n * prodTo g n * (f n * g n) = prodTo f n * f n * (prodTo g n * g n)
@@ -116,7 +116,7 @@ theorem prodTo_const (c : Nat) : (n : Nat) → prodTo (fun _ => c) n = c ^ n
 theorem sumTo_zero_fun (m : Nat) : (n : Nat) → sumTo (fun _ => sumTo (fun _ => 0) m) n = 0
   | 0 => sumTo_zero _
   | n + 1 => by
-    rw [sumTo_succ, sumTo_zero_fun m n, sumTo_const, _root_.Nat.mul_zero]
+    rw [sumTo_succ, sumTo_zero_fun m n, sumTo_const, _root_.Nat.mul_zero]; rfl
 
 /-- Swapping a double sum. -/
 theorem sumTo_sumTo_comm (f : Nat → Nat → Nat) : (m n : Nat) →
@@ -263,7 +263,7 @@ theorem sumTo_indicator_lt (t : Nat) : (n : Nat) →
       · rw [if_pos h2]
         omega
       · rw [if_neg h2]
-    · rw [if_neg h, if_pos (show t ≤ n by omega), if_pos (show t ≤ n + 1 by omega)]
+    · rw [if_neg h, if_pos (show t ≤ n by omega), if_pos (show t ≤ n + 1 by omega)]; rfl
 
 /-- Indicator sum: `Σ_{k<n} [t ≤ k] = n − t`. -/
 theorem sumTo_indicator_ge (t : Nat) : (n : Nat) →
@@ -604,7 +604,7 @@ theorem neg_one_pow_cases (n : Nat) :
       try decide
     | inr h =>
       left
-      rw [h]
+      rw [h]; rfl
       try decide
 
 theorem neg_one_pow_isSign (n : Nat) : IsSign (npow (-1 : Int) n) := by

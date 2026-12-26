@@ -35,7 +35,7 @@ theorem hockey_stick (k : Nat) : ∀ n, sumN (fun i => choose i k) (n + 1) = cho
 theorem sumN_choose_succ (n : Nat) : ∀ m,
     sumN (fun k => choose (n + 1) k) (m + 1) = sumN (choose n) (m + 1) + sumN (choose n) m
   | 0 => by
-    rw [sumN_succ, sumN_succ, sumN_at_zero, sumN_at_zero, choose_zero_right, choose_zero_right]
+    rw [sumN_succ, sumN_succ, sumN_at_zero, sumN_at_zero, choose_zero_right, choose_zero_right]; rfl
   | m + 1 => by
     have h1 := sumN_succ (choose n) m
     have h2 := sumN_succ (choose n) (m + 1)

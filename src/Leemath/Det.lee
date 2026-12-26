@@ -255,9 +255,9 @@ theorem fin3_val0 : (0 : Fin 3).val = 0 := rfl
 theorem fin3_val1 : (1 : Fin 3).val = 1 := rfl
 theorem fin3_val2 : (2 : Fin 3).val = 2 := rfl
 
-theorem succ_fin1_0 : Fin.succ (0 : Fin 1) = (1 : Fin 2) := Fin.ext (by rw [Fin.val_succ])
-theorem succ_fin2_0 : Fin.succ (0 : Fin 2) = (1 : Fin 3) := Fin.ext (by rw [Fin.val_succ])
-theorem succ_fin2_1 : Fin.succ (1 : Fin 2) = (2 : Fin 3) := Fin.ext (by rw [Fin.val_succ])
+theorem succ_fin1_0 : Fin.succ (0 : Fin 1) = (1 : Fin 2) := Fin.ext (by rw [Fin.val_succ]; rfl)
+theorem succ_fin2_0 : Fin.succ (0 : Fin 2) = (1 : Fin 3) := Fin.ext (by rw [Fin.val_succ]; rfl)
+theorem succ_fin2_1 : Fin.succ (1 : Fin 2) = (2 : Fin 3) := Fin.ext (by rw [Fin.val_succ]; rfl)
 
 theorem skip_val {n : Nat} (j : Fin (n + 1)) (k : Fin n) :
     (skip j k).val = if k.val < j.val then k.val else k.val + 1 := by
@@ -266,14 +266,14 @@ theorem skip_val {n : Nat} (j : Fin (n + 1)) (k : Fin n) :
   · rw [if_pos h, if_pos h, Fin.val_castSucc]
   · rw [if_neg h, if_neg h, Fin.val_succ]
 
-theorem skip20_0 : skip (0 : Fin 2) (0 : Fin 1) = 1 := Fin.ext (by rw [skip_val])
-theorem skip21_0 : skip (1 : Fin 2) (0 : Fin 1) = 0 := Fin.ext (by rw [skip_val])
-theorem skip30_0 : skip (0 : Fin 3) (0 : Fin 2) = 1 := Fin.ext (by rw [skip_val])
-theorem skip30_1 : skip (0 : Fin 3) (1 : Fin 2) = 2 := Fin.ext (by rw [skip_val])
-theorem skip31_0 : skip (1 : Fin 3) (0 : Fin 2) = 0 := Fin.ext (by rw [skip_val])
-theorem skip31_1 : skip (1 : Fin 3) (1 : Fin 2) = 2 := Fin.ext (by rw [skip_val])
-theorem skip32_0 : skip (2 : Fin 3) (0 : Fin 2) = 0 := Fin.ext (by rw [skip_val])
-theorem skip32_1 : skip (2 : Fin 3) (1 : Fin 2) = 1 := Fin.ext (by rw [skip_val])
+theorem skip20_0 : skip (0 : Fin 2) (0 : Fin 1) = 1 := Fin.ext (by rw [skip_val]; rfl)
+theorem skip21_0 : skip (1 : Fin 2) (0 : Fin 1) = 0 := Fin.ext (by rw [skip_val]; rfl)
+theorem skip30_0 : skip (0 : Fin 3) (0 : Fin 2) = 1 := Fin.ext (by rw [skip_val]; rfl)
+theorem skip30_1 : skip (0 : Fin 3) (1 : Fin 2) = 2 := Fin.ext (by rw [skip_val]; rfl)
+theorem skip31_0 : skip (1 : Fin 3) (0 : Fin 2) = 0 := Fin.ext (by rw [skip_val]; rfl)
+theorem skip31_1 : skip (1 : Fin 3) (1 : Fin 2) = 2 := Fin.ext (by rw [skip_val]; rfl)
+theorem skip32_0 : skip (2 : Fin 3) (0 : Fin 2) = 0 := Fin.ext (by rw [skip_val]; rfl)
+theorem skip32_1 : skip (2 : Fin 3) (1 : Fin 2) = 1 := Fin.ext (by rw [skip_val]; rfl)
 
 theorem det_one_size (A : Mat 1 R) : det 1 A = A 0 0 := by
   rw [det_succ, sumFin_one, det_zero, Fin.val_zero, npow_neg_one_zero, Leemath.Ring.one_mul,

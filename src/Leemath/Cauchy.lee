@@ -480,7 +480,7 @@ theorem count_tuples_prod {elems : List G} (he : FiniteGroup.IsEnum elems) :
           rw [prodList_cons, prodList_nil, Monoid.mul_one]
           apply propext
           exact ⟨fun h => h.symm, fun h => h.symm⟩
-        rw [e]
+        rw [e]; rfl
     rw [tuples_succ, tuples_zero, aux, card_singleton he g, Nat.pow_zero]
   | succ n ih =>
     intro g
@@ -860,7 +860,7 @@ theorem sumOver_one_or {l : List α} {f : α → Nat} {p : Nat} (hp : 1 < p)
     sumOver l f = card l (fun x => f x = 1) + p * (l.length - card l (fun x => f x = 1)) := by
   induction l with
   | nil =>
-    rw [sumOver_nil, card_nil, ListPerm.length_nil', _root_.Nat.sub_self, _root_.Nat.mul_zero]
+    rw [sumOver_nil, card_nil, ListPerm.length_nil', _root_.Nat.sub_self, _root_.Nat.mul_zero]; rfl
   | cons a l ih =>
     have ih' := ih (fun x hx => h x (List.mem_cons_of_mem a hx))
     have hle := card_le_length (fun x => f x = 1) l

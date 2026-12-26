@@ -138,12 +138,12 @@ theorem divLin_cons_cons (c b a : R) (p : Poly R) :
 theorem length_divLin (p : Poly R) (a : R) :
     List.length (α := R) (divLin p a) = List.length (α := R) p - 1 := by
   induction p with
-  | nil => rw [divLin_nil, len_nil]
+  | nil => rw [divLin_nil, len_nil]; rfl
   | cons c p ih =>
     cases p with
-    | nil => rw [divLin_single, len_nil, len_cons, len_nil]
+    | nil => rw [divLin_single, len_nil, len_cons, len_nil]; rfl
     | cons b p =>
-      rw [divLin_cons_cons, len_cons, ih, len_cons, len_cons, len_cons]
+      rw [divLin_cons_cons, len_cons, ih, len_cons, len_cons, len_cons]; rfl
 
 /-- **Factor theorem (remainder form)**: `p(x) = (x − a)·q(x) + p(a)`. -/
 theorem eval_eq_divLin (p : Poly R) (a x : R) :

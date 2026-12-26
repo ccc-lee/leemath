@@ -74,7 +74,7 @@ theorem lt_succ_isqrt_mul_self (m : Nat) : m < (isqrt m + 1) * (isqrt m + 1) := 
   rw [isqrt_eq]
   by_cases h : sqrtAux m m + 1 ≤ m
   · exact (sqrtAux_spec m m).right (sqrtAux m m + 1) (by omega) h
-  · have := le_mul_of_one_le (a := sqrtAux m m + 1) (b := sqrtAux m m + 1) (by omega)
+  · have := BertrandPrep.le_mul_of_one_le (a := sqrtAux m m + 1) (b := sqrtAux m m + 1) (by omega)
     omega
 
 /-! ## Grouping a factorization by primes -/
@@ -119,7 +119,7 @@ theorem count_eq_zero_of_not_mem {p : Nat} {L : List Nat} (h : ¬ p ∈ L) : cou
 theorem prodL_eq_pow_count_mul_filter (p : Nat) : ∀ L : List Nat,
     prodL L = p ^ (count p L) * prodL (filterNe p L)
   | [] => by
-    rw [prodL_nil, count_nil, filterNe_nil, prodL_nil, _root_.Nat.pow_zero_eq]
+    rw [prodL_nil, count_nil, filterNe_nil, prodL_nil, _root_.Nat.pow_zero_eq]; rfl
   | a :: L => by
     rw [prodL_cons, filterNe_cons]
     by_cases hap : a = p
@@ -207,7 +207,7 @@ theorem genProd_primeB_le_pow {c : Nat} (hc : 1 ≤ c) : ∀ s,
     genProd (fun k => if primeB k = true then c else 1) (s + 1) ≤ c ^ (s / 2 + 1) := by
   apply Nat.strong_induction
   intro s ih
-  have hcc : c ≤ c * c := le_mul_of_one_le hc
+  have hcc : c ≤ c * c := BertrandPrep.le_mul_of_one_le hc
   cases Nat.lt_or_ge s 4 with
   | inl hlt =>
     by_cases h : s = 0

@@ -202,7 +202,7 @@ theorem countInc_cons (e : Nat × Nat) (L : List (Nat × Nat)) (v : Nat) :
   rw [countInc_def, countInc_def]
   by_cases h : e.1 = v ∨ e.2 = v
   · rw [filter_cons_of_pos L (decide_eq_true_of h), length_cons, if_pos h]
-  · rw [filter_cons_of_neg L (decide_eq_false_of h), if_neg h]
+  · rw [filter_cons_of_neg L (decide_eq_false_of h), if_neg h]; rfl
 
 /-- Normalizing does not change incidence counts. -/
 theorem countInc_map_canon (L : List (Nat × Nat)) (v : Nat) :
@@ -227,7 +227,7 @@ theorem sum_map_add (verts : List Nat) (f g : Nat → Nat) :
     (verts.map fun v => f v + g v).sum = (verts.map f).sum + (verts.map g).sum := by
   induction verts with
   | nil =>
-    rw [map_nil, map_nil, map_nil, sum_nil]
+    rw [map_nil, map_nil, map_nil, sum_nil]; rfl
   | cons v verts ih =>
     rw [map_cons, map_cons, map_cons, sum_cons, sum_cons, sum_cons, ih]
     omega
@@ -238,7 +238,7 @@ theorem sum_map_zero {l : List Nat} {f : Nat → Nat} (h : ∀ x, x ∈ l → f 
   induction l with
   | nil => rw [map_nil, sum_nil]
   | cons y ys ih =>
-    rw [map_cons, sum_cons, h y (mem_cons_self y ys), ih (fun x hx => h x (mem_cons_of_mem y hx))]
+    rw [map_cons, sum_cons, h y (mem_cons_self y ys), ih (fun x hx => h x (mem_cons_of_mem y hx))]; rfl
 
 /-- On a list without duplicates, the indicator of one member sums to one. -/
 theorem sum_ind_single (verts : List Nat) (hnd : verts.Nodup) {a : Nat} (ha : a ∈ verts) :
@@ -251,7 +251,7 @@ theorem sum_ind_single (verts : List Nat) (hnd : verts.Nodup) {a : Nat} (ha : a 
     by_cases hv : v = a
     · have h0 : (verts.map fun x => if a = x then 1 else 0).sum = 0 :=
         sum_map_zero (fun x hx => if_neg (fun h : a = x => hnd'.1 (by rw [hv, h]; exact hx)))
-      rw [h0, if_pos hv.symm]
+      rw [h0, if_pos hv.symm]; rfl
     · have ha' : a ∈ verts := by
         cases mem_cons.mp ha with
         | inl h => exact (hv h.symm).elim
@@ -268,10 +268,10 @@ theorem sum_indicator (verts : List Nat) (hnd : verts.Nodup) {a b : Nat} (ha : a
     intro v _
     by_cases h1 : a = v
     · have h2 : ¬b = v := fun h => hab (h1.trans h.symm)
-      rw [if_pos (Or.inl h1), if_pos h1, if_neg h2]
+      rw [if_pos (Or.inl h1), if_pos h1, if_neg h2]; rfl
     · by_cases h2 : b = v
-      · rw [if_pos (Or.inr h2), if_neg h1, if_pos h2]
-      · rw [if_neg (fun h : a = v ∨ b = v => h.elim h1 h2), if_neg h1, if_neg h2]
+      · rw [if_pos (Or.inr h2), if_neg h1, if_pos h2]; rfl
+      · rw [if_neg (fun h : a = v ∨ b = v => h.elim h1 h2), if_neg h1, if_neg h2]; rfl
   rw [hmap, sum_map_add, sum_ind_single verts hnd ha, sum_ind_single verts hnd hb]
 
 /-- The inductive core of the handshake lemma. -/
@@ -282,7 +282,7 @@ theorem handshake_aux (verts : List Nat) (hnd : verts.Nodup) :
   induction edges with
   | nil =>
     intro _
-    rw [sum_map_zero (fun v _ => countInc_nil v), length_nil]
+    rw [sum_map_zero (fun v _ => countInc_nil v), length_nil]; rfl
   | cons e edges ih =>
     intro h
     have he := h e (mem_cons_self e edges)
@@ -293,7 +293,7 @@ theorem handshake_aux (verts : List Nat) (hnd : verts.Nodup) :
       apply map_congr_left
       intro v _
       rw [countInc_cons]
-    rw [hmap, sum_map_add, ih hrest, sum_indicator verts hnd he.1 he.2.1 he.2.2, length_cons]
+    rw [hmap, sum_map_add, ih hrest, sum_indicator verts hnd he.1 he.2.1 he.2.2, length_cons]; rfl
     all_goals omega
 
 /-- **Handshake lemma**: the degrees sum to twice the number of edges. -/
@@ -1037,8 +1037,8 @@ theorem countInc_trail_parity {G : Graph} {s : Nat} {L : List (Nat × Nat)}
     intro _
     rw [countInc_nil, endOf_nil]
     cases ite_01 (v = s) with
-    | inl h => rw [h.2]
-    | inr h => rw [h.2]
+    | inl h => rw [h.2]; rfl
+    | inr h => rw [h.2]; rfl
   | cons e rest ih =>
     intro h
     obtain ⟨hs, htrail⟩ := isTrail_cons_inv h
@@ -1231,7 +1231,7 @@ theorem euler_even {G : Graph} {L : List (Nat × Nat)} (h : IsEulerCircuit G L) 
     G.deg v % 2 = 0 := by
   cases L with
   | nil =>
-    rw [deg_def, edges_eq_nil_of_euler_nil h, countInc_nil]
+    rw [deg_def, edges_eq_nil_of_euler_nil h, countInc_nil]; rfl
   | cons e rest =>
     have htrail := isTrail_of_euler h
     have hparity := countInc_trail_parity htrail v
@@ -1316,7 +1316,7 @@ theorem perm_of_nodup_subset_length {l₁ l₂ : List (Nat × Nat)} (hnd : l₁.
 theorem countInc_filter_partition (l : List (Nat × Nat)) (q : Nat × Nat → Bool) (v : Nat) :
     countInc l v = countInc (l.filter q) v + countInc (l.filter fun e => !q e) v := by
   induction l with
-  | nil => rw [filter_nil, filter_nil, countInc_nil]
+  | nil => rw [filter_nil, filter_nil, countInc_nil]; rfl
   | cons e rest ih =>
     cases hq : q e with
     | true =>
@@ -1325,14 +1325,14 @@ theorem countInc_filter_partition (l : List (Nat × Nat)) (q : Nat × Nat → Bo
         countInc_cons, countInc_cons, ih]
       cases ite_01 (e.1 = v ∨ e.2 = v) with
       | inl h => rw [h.2]; all_goals omega
-      | inr h => rw [h.2]; all_goals omega
+      | inr h => rw [h.2]; rfl; all_goals omega
     | false =>
       have hnq : (!q e) = true := by rw [hq]; all_goals rfl
       rw [filter_cons_of_neg rest hq, filter_cons_of_pos (p := fun e => !q e) rest hnq,
         countInc_cons, countInc_cons, ih]
       cases ite_01 (e.1 = v ∨ e.2 = v) with
-      | inl h => rw [h.2]; all_goals omega
-      | inr h => rw [h.2]; all_goals omega
+      | inl h => rw [h.2]; rfl; all_goals omega
+      | inr h => rw [h.2]; rfl; all_goals omega
 
 /-- The two parts of a chain, and their seam. -/
 theorem chain_append_inv {L M : List (Nat × Nat)} (h : Chain (L ++ M)) :

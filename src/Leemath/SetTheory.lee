@@ -221,11 +221,11 @@ theorem pair_unstep (x : Nat × Nat) : pair (unstep x) = pair x + 1 := by
     | zero =>
       rw [unstep_zero, pair_mk, pair_mk]
       show tri (b + 1 + 0) + 0 = tri (0 + b) + b + 1
-      rw [Nat.add_zero, Nat.add_zero, Nat.zero_add, tri_succ]
+      rw [Nat.add_zero, Nat.add_zero, Nat.zero_add, tri_succ]; rfl
     | succ a =>
       rw [unstep_succ, pair_mk, pair_mk]
       have e : a + (b + 1) = a + 1 + b := by omega
-      rw [e]
+      rw [e]; rfl
 
 /-- `pair (unpair n) = n`. -/
 theorem pair_unpair (n : Nat) : pair (unpair n) = n := by

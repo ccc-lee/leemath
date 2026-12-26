@@ -260,7 +260,7 @@ theorem consRow_succ {n : Nat} (e : Fin (n + 1) → R) (N : Fin n → Fin (n + 1
   apply congrArg N
   apply Fin.ext
   show i.succ.val - 1 = i.val
-  rw [Fin.val_succ]
+  rw [Fin.val_succ]; rfl
 
 theorem consRow_updateRow {n : Nat} (e : Fin (n + 1) → R) (N : Fin n → Fin (n + 1) → R)
     (r : Fin n) (w : Fin (n + 1) → R) :
@@ -328,7 +328,7 @@ theorem moveIdx_succ {n : Nat} (j : Fin (n + 2)) (i : Fin (n + 1)) : moveIdx j i
   apply congrArg (skip j)
   apply Fin.ext
   show i.succ.val - 1 = i.val
-  rw [Fin.val_succ]
+  rw [Fin.val_succ]; rfl
 
 /-- The permutation matrix with row 0 equal to `eⱼ` and row `i + 1` equal to `e_{skip j i}`
 (row `j` of `I` moved to the top). -/

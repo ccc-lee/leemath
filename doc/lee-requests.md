@@ -155,7 +155,7 @@ theorem t (l : List Nat) (h : l.length = 3) : l.length + 1 - 1 = 3 := by
 needs the next tactic depends on this, which makes ported proofs brittle.
 **Workaround**: `all_goals omega` (or `all_goals rfl`) after such a `rw`.
 
-**Status.** planned for lee v2.0.
+**Status.** fixed in lee 2.0.0 (`rw` closes goals only by reducible `rfl`; leemath migrated with `LEE_FIXRW`).
 
 ## 11. `induction … with | @step y w _ h ih`: no way to name a constructor's implicit fields
 
@@ -324,7 +324,7 @@ or size limit hit by the unrelated hypotheses.
 
 **Workaround.** Move the last step into a small lemma (`GaussInt.absurd_sq`).
 
-**Status.** requested 2026-12-26.
+**Status.** fixed in lee 2.0.0 (reproducer passes).
 
 ## 21. Named argument refused for an implicit binder bound by a pattern
 
@@ -336,7 +336,7 @@ seems dropped, and `rfl` then counts as one argument too many. Lean accepts it.
 
 **Workaround.** Use `@f 3 rfl`, or state the binder as `(n := …)` before the colon.
 
-**Status.** requested 2026-12-26 (found porting MobiusInversion).
+**Status.** fixed in lee 2.1.0.
 
 ## 22. Library gaps met while porting (Cauchy, Sylow, MobiusInversion, HarmonicPythag)
 
@@ -372,7 +372,7 @@ example fails at `intro x` with "no goals left").
 **Workaround.** Use `refine` instead of `apply` when the term has `?_` holes (done throughout
 `src/Leemath/Limits.lee`, e.g. `refine tendsTo_congr (f := …) ?_ h`).
 
-**Status.** requested 2026-12-26 (found porting Limits; fails on 1.4.17).
+**Status.** fixed in lee 2.0.0.
 
 ## 24. `variable` instance binders attach to theorems that mention only some of their variables
 
@@ -386,7 +386,7 @@ argument that no caller can infer ("failed to synthesize instance `C ?m F`").
 **Workaround.** No `variable {X : Type} [DistSpace X F]` section in `src/Leemath/Limits.lee`:
 the theorems about `X → F` take `{X : Type} [DistSpace X F]` as explicit binders.
 
-**Status.** requested 2026-12-26 (found porting Limits; fails on 1.4.17).
+**Status.** fixed in lee 2.1.0.
 
 ## 25. `rcases h with a | a | a <;> rcases …` mixes up hypotheses
 
@@ -401,7 +401,7 @@ following `rw [h1, h2]` reports that it cannot find `x` even though `h1 : x = 1`
 **Workaround.** No `<;>` after a three-way `rcases`: a case-analysis lemma over the three values
 (`sign_elim` in `QuadReciprocityPrep.lee`), or nested `cases … with | inl | inr`.
 
-**Status.** requested 2026-12-26 (found porting QuadReciprocityPrep; fails on 1.4.17).
+**Status.** fixed in lee 2.1.0.
 
 ## 26. `rcases` with four or more alternatives
 
@@ -416,7 +416,7 @@ an equation").
 **Workaround.** A chain of `by_cases h : s = 0`, `by_cases h : s = 1`, …, with `omega` for the last
 case (`Bertrand.genProd_primeB_le_pow`, `Bertrand.succ_le_two_pow_div_four`).
 
-**Status.** requested 2026-12-26 (found porting Bertrand; fails on 1.4.17).
+**Status.** fixed in lee 2.1.0.
 
 ## 27. `omega` on nested disjunctions
 
@@ -428,7 +428,7 @@ side of the `∨` from the negation of the other").
 
 **Workaround.** Keep goals right-nested, or split by `by_cases`.
 
-**Status.** requested 2026-12-26 (found porting Bertrand; fails on 1.4.17).
+**Status.** fixed in lee 2.1.0.
 
 ## 28. More library gaps (Bertrand)
 
@@ -470,7 +470,7 @@ fails with "failed to synthesize instance `C (?m4 n)`".
 (`try rw [← CommRing.intCast_zero (R := R)]` in the `mat_ring R` macro of `Leemath.Matrix`;
 `repeat rw [transpose_apply A]`).
 
-**Status.** requested 2026-12-26 (found porting the matrix chain; fails on 1.4.17).
+**Status.** fixed in lee 2.1.0.
 
 ## 30. `rw … at h` cannot infer the rule's arguments when `h` contains an instance-using lambda
 
@@ -529,7 +529,7 @@ inductive P : List α → Prop
 (`inductive RowOp {F : Type} [Field F] {n : Nat} : …` in `GaussElim`,
 `structure Basis {L : Type} [Field L] (F : Subfield L) …` in `FieldExt`).
 
-**Status.** requested 2026-12-26 (found porting the matrix chain; fails on 1.4.17).
+**Status.** fixed in lee 2.1.0.
 
 ## 32. A `variable` mentioned only in a proof body becomes an argument of the theorem
 
@@ -555,4 +555,36 @@ example : (3 : Nat) + 0 = 3 := f 3
 **Workaround.** Use a different name for the pattern variable (`| m + 1, sys => …` in
 `GaussElim.echelon_exists`).
 
-**Status.** requested 2026-12-26 (found porting the matrix chain; fails on 1.4.17).
+**Status.** fixed in lee 2.1.0.
+
+## 33. A pi binder in an inductive's type captures a `variable` of the same name
+
+**Request.** With `variable {n : Nat}`, the declaration
+`inductive Foo : (n : Nat) → n = n → Prop | zero : Foo 0 rfl` makes `Foo` take the section
+variable `n` as an extra implicit argument. The `n` in its type is the bound pi binder, not the
+variable. Each use then fails with "could not infer an implicit argument of type `Nat`". This
+is new in 2.1 (the variable rules of #24/#31/#32). Free occurrences should be computed after
+binding, as Lean does.
+
+**Reproducer.** `doc/repro/r33_inductive_binder_captures_variable.lee` (fails on 2.2.0).
+
+**Workaround.** Rename the binder (`GaussElim.Echelon` uses `(k r : Nat) → Sys k F → Prop`).
+
+**Status.** requested 2026-12-26 (found migrating GaussElim to lee 2.2).
+
+## 34. `linarith` over a non-`Rat` ordered field: numeral division, and `One.one`
+
+**Request.**
+- (a) Over a `Std.OrderedField` instance other than `Rat`, `x / k` for a numeral `k` should
+  be handled like over `Rat` (as `x * k⁻¹`, with `k * k⁻¹ = 1` from `mul_inv_cancel`). Today it
+  is an atom, so `a < b ⊢ a < (a + b) / 2` fails. Midpoints are everywhere in the analysis
+  modules.
+- (b) `One.one` (what `npow_zero` leaves) should be read as `1`.
+
+**Reproducer.** `doc/repro/r34_linarith_field_div_one.lee` (both parts fail on 2.4.0).
+
+**Workaround.**
+- (a) Multiply out by hand with `div_mul_cancel`, then call `linarith` on the products.
+- (b) `rw [zero_mul, add_zero]; exact le_refl _`, or `show … 1 …`.
+
+**Status.** requested 2026-12-26 (found porting Real).

@@ -102,7 +102,7 @@ theorem gaussMu_parity {p a : Nat} (hp : Prime p) (h2 : p ≠ 2)
       by_cases hc : (p - 1) / 2 < r
       · rw [if_pos hc, if_pos hc, if_neg (show ¬(r ≤ (p - 1) / 2) by omega)]
         omega
-      · rw [if_neg hc, if_neg hc, if_pos (show r ≤ (p - 1) / 2 by omega)]
+      · rw [if_neg hc, if_neg hc, if_pos (show r ≤ (p - 1) / 2 by omega)]; rfl
     have hsum := sumTo_congr hpoint
     have hA : sumTo (fun i => ((i + 1) * a) % p
           + 2 * (if (p - 1) / 2 < ((i + 1) * a) % p then foldRes p a (i + 1) else 0))
@@ -255,8 +255,8 @@ theorem indicator_sum_one {p q i j : Nat} (hp : Prime p) (h2p : p ≠ 2) (hq : P
   have hne' : p * (j + 1) ≠ (i + 1) * q := fun heq => hndvd (dvd_intro (j + 1) heq.symm)
   rw [_root_.Nat.mul_comm q (i + 1), _root_.Nat.mul_comm (j + 1) p]
   by_cases hc : p * (j + 1) < (i + 1) * q
-  · rw [if_pos hc, if_neg (show ¬((i + 1) * q < p * (j + 1)) by omega)]
-  · rw [if_neg hc, if_pos (show (i + 1) * q < p * (j + 1) by omega)]
+  · rw [if_pos hc, if_neg (show ¬((i + 1) * q < p * (j + 1)) by omega)]; rfl
+  · rw [if_neg hc, if_pos (show (i + 1) * q < p * (j + 1) by omega)]; rfl
 
 /-- **Counting lattice points**: `Σ_{k=1}^{m} ⌊kq/p⌋ + Σ_{j=1}^{n} ⌊jp/q⌋ = m·n`. -/
 theorem lattice_count {p q : Nat} (hp : Prime p) (h2p : p ≠ 2)
@@ -607,7 +607,7 @@ theorem legendre_two {p : Nat} (hp : Prime p) (h2 : p ≠ 2) :
     have hE := mul_succ_even m
     have h : (2 * m + 1) * (2 * m + 1) - 1 = 4 * (m * (m + 1)) := by
       have e2 : (2 * m + 1) * (2 * m + 1) = 4 * (m * (m + 1)) + 1 := by ring
-      rw [e2]
+      rw [e2]; rfl
       try omega
     rw [h]
     generalize m * (m + 1) / 2 = X at hE ⊢

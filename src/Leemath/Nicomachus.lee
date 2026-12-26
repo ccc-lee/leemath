@@ -30,14 +30,14 @@ theorem cubeSum_succ (n : Nat) : cubeSum (n + 1) = cubeSum n + (n + 1) * (n + 1)
 
 theorem two_mul_triSum (n : Nat) : 2 * triSum n = n * (n + 1) := by
   induction n with
-  | zero => rw [triSum_zero]
+  | zero => rw [triSum_zero]; rfl
   | succ n ih =>
     rw [triSum_succ, _root_.Nat.mul_add, ih]
     ring
 
 theorem four_mul_cubeSum (n : Nat) : 4 * cubeSum n = (n * (n + 1)) * (n * (n + 1)) := by
   induction n with
-  | zero => rw [cubeSum_zero]
+  | zero => rw [cubeSum_zero]; rfl
   | succ n ih =>
     rw [cubeSum_succ, _root_.Nat.mul_add, ih]
     ring

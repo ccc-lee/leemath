@@ -112,7 +112,7 @@ theorem mod_eq_zero_of_dvd {k n : Nat} (h : k ∣ n) : n % k = 0 := by
   cases _root_.Nat.eq_zero_or_pos k with
   | inl h0 =>
     rw [h0] at h
-    rw [eq_zero_of_zero_dvd h, h0, _root_.Nat.mod_eq_sub]
+    rw [eq_zero_of_zero_dvd h, h0, _root_.Nat.mod_eq_sub]; rfl
   | inr hk => exact (dvd_iff_mod_eq_zero hk).mp h
 
 theorem dvd_of_mod_eq_zero {k n : Nat} (h : n % k = 0) : k ∣ n := by

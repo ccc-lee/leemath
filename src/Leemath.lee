@@ -66,6 +66,7 @@ import Leemath.CramerVandermonde
 import Leemath.GaussElim
 import Leemath.FieldExt
 import Leemath.SymGroup
+import Leemath.Real
 import Leemath.ListBasic
 import Leemath.Graph
 import Leemath.HallRamsey

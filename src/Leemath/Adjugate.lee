@@ -44,7 +44,7 @@ theorem upIdx_succ {n : Nat} (i : Fin (n + 1)) (r : Fin n) : upIdx i r.succ = sk
   apply congrArg (skip i)
   apply Fin.ext
   show r.succ.val - 1 = r.val
-  rw [Fin.val_succ]
+  rw [Fin.val_succ]; rfl
 
 theorem upIdx_val_spec {n : Nat} (j i : Fin (n + 1)) :
     (i.val = 0 ∧ (upIdx j i).val = j.val)
@@ -84,7 +84,7 @@ theorem moveRow_eq_rowsUp {n : Nat} (j : Fin (n + 2)) : moveRow (R := R) j = row
     apply Fin.ext
     rcases moveIdx_val_spec j i with ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ | ⟨a1, a2, a3⟩ <;>
       rcases upIdx_val_spec j i with ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ | ⟨b1, b2, b3⟩ <;> omega
-  rw [e]
+  rw [e]; rfl
 
 theorem rowsUp_congr {n : Nat} (A : Mat (n + 1) R) {j j' i i' : Fin (n + 1)}
     (h : (upIdx j i).val = (upIdx j' i').val) : rowsUp j A i = rowsUp j' A i' := by

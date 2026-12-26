@@ -1,0 +1,10 @@
+-- The axiomatic reals: Archimedean property, √2, Bernoulli.
+import Leemath.Real
+open Leemath Leemath.Real
+
+example (x : Real) : ∃ n : Nat, x < natCast n := archimedean x
+example : ∃ L : Real, Leemath.Ring.sq L = 2 := sqrt2_exists
+example (x : Real) (hx : -1 ≤ x) (n : Nat) : 1 + natCast n * x ≤ Leemath.npow (1 + x) n :=
+  bernoulli hx n
+example (a : Real) : a * 2 = a + a := by ring
+example (a b : Real) (h : a < b) : a + a < b + b := by linarith

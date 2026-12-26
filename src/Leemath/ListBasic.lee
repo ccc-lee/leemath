@@ -402,7 +402,7 @@ theorem length_erase_of_mem {α : Type u} [BEq α] [LawfulBEq α] {a : α} :
   | [], h => (not_mem_nil a h).elim
   | x :: l, h => by
     by_cases e : x = a
-    · rw [erase_cons_of_eq l e, length_cons]
+    · rw [erase_cons_of_eq l e, length_cons]; rfl
       all_goals omega
     · rw [erase_cons_of_ne l e, length_cons, length_cons]
       have h' : a ∈ l := by

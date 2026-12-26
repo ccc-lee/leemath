@@ -79,7 +79,7 @@ theorem nodup_map_on {α : Type} {f : α → Nat} {l : List α} (hl : l.Nodup)
 theorem length_filter_add {α : Type} (p : α → Bool) (l : List α) :
     (l.filter p).length + (l.filter (fun x => !p x)).length = l.length := by
   induction l with
-  | nil => rw [filter_nil, filter_nil, length_nil]
+  | nil => rw [filter_nil, filter_nil, length_nil]; rfl
   | cons a l ih =>
     cases hp : p a with
     | true =>

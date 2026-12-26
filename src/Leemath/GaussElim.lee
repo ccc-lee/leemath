@@ -175,7 +175,7 @@ theorem consVec_succ (a : F) (v : Fin n → F) (i : Fin n) :
   apply congrArg v
   apply Fin.ext
   show i.succ.val - 1 = i.val
-  rw [Fin.val_succ]
+  rw [Fin.val_succ]; rfl
 
 /-- A vector is determined by its head and tail. -/
 theorem consVec_ext {x y : Fin (n + 1) → F} (h0 : x 0 = y 0)
@@ -494,14 +494,14 @@ theorem RowEquiv.lift {sys sys' : Sys n F} (h : RowEquiv sys sys') :
 /-- **Echelon form** (with `r` pivots), by recursion on the columns: column 0 all zero is
 skipped (a free variable); or the first row is a pivot row (pivot `1`, column 0 of the other
 rows `0`) and the tails of the other rows are in echelon form with `r` pivots. -/
-inductive Echelon {F : Type} [Field F] : (n r : Nat) → Sys n F → Prop
+inductive Echelon {F : Type} [Field F] : (k r : Nat) → Sys k F → Prop
   | zero (sys : Sys 0 F) : Echelon 0 0 sys
-  | skip {n r : Nat} {sys : Sys (n + 1) F}
+  | skip {m r : Nat} {sys : Sys (m + 1) F}
       (hhead : ∀ row ∈ sys, row.1 0 = 0)
-      (h : Echelon n r (tailSys sys)) : Echelon (n + 1) r sys
-  | pivot {n r : Nat} {p : Row (n + 1) F} {rest : Sys (n + 1) F}
+      (h : Echelon m r (tailSys sys)) : Echelon (m + 1) r sys
+  | pivot {m r : Nat} {p : Row (m + 1) F} {rest : Sys (m + 1) F}
       (hp : p.1 0 = 1) (hhead : ∀ row ∈ rest, row.1 0 = 0)
-      (h : Echelon n r (tailSys rest)) : Echelon (n + 1) (r + 1) (p :: rest)
+      (h : Echelon m r (tailSys rest)) : Echelon (m + 1) (r + 1) (p :: rest)
 
 theorem liftSys_head (ech : Sys n F) : ∀ row ∈ liftSys ech, row.1 0 = 0 := by
   intro row hrow

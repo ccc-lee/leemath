@@ -74,11 +74,11 @@ theorem eraseL_cons (a b : α) (l : List α) :
     eraseL (b :: l) a = if b = a then l else b :: eraseL l a unfolding eraseL := rfl
 
 theorem count_eraseL_self (a : α) : (l : List α) → count a (eraseL l a) = count a l - 1
-  | [] => by rw [eraseL_nil, count_nil]
+  | [] => by rw [eraseL_nil, count_nil]; rfl
   | b :: l => by
     rw [eraseL_cons]
     by_cases e : b = a
-    · rw [if_pos e, e, count_cons_self]
+    · rw [if_pos e, e, count_cons_self]; rfl
     · rw [if_neg e, count_cons_ne e, count_cons_ne e, count_eraseL_self a l]
 
 

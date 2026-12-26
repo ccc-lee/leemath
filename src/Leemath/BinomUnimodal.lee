@@ -77,7 +77,7 @@ theorem four_pow_le_central (n : Nat) : 4 ^ n ≤ (n + n + 1) * choose (n + n) n
   rw [sum_choose_nat] at h
   have e : (4 : Nat) ^ n = 2 ^ (n + n) := by
     have e2 : n + n = 2 * n := by omega
-    rw [e2, Nat.pow_mul]
+    rw [e2, Nat.pow_mul]; rfl
   rw [e]
   exact h
 

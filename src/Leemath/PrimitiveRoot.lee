@@ -332,7 +332,7 @@ theorem nodup_units (p : Nat) : Nodup (units p) := by
 
 /-- There are `p − 1` nonzero residues. -/
 theorem length_units : (p : Nat) → (units p).length = p - 1
-  | 0 => by rw [units_eq, rangeN_zero, List.filter_nil, length_nil']
+  | 0 => by rw [units_eq, rangeN_zero, List.filter_nil, length_nil']; rfl
   | m + 1 => by
     have ih := length_units m
     rw [units_eq] at ih

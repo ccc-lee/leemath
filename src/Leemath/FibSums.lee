@@ -27,7 +27,7 @@ theorem sum_fib : ∀ n, sumN fib n + 1 = fib (n + 1)
 theorem sum_fib_sq : ∀ n, sumN (fun k => fib k * fib k) (n + 1) = fib n * fib (n + 1)
   | 0 => by
     show sumN (fun k => fib k * fib k) (0 + 1) = fib 0 * fib 1
-    rw [sumN_succ, sumN_at_zero, fib_zero, fib_one]
+    rw [sumN_succ, sumN_at_zero, fib_zero, fib_one]; rfl
   | n + 1 => by
     show sumN (fun k => fib k * fib k) (n + 1 + 1) = fib (n + 1) * fib (n + 2)
     rw [sumN_succ, sum_fib_sq n, fib_add_two]

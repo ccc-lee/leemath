@@ -72,7 +72,7 @@ theorem fib_add (m : Nat) : ∀ n, fib (m + n + 1) = fib (m + 1) * fib (n + 1) +
     have h4 : fib (n + 2) = fib n + fib (n + 1) := fib_add_two n
     have h5 : fib (n + 2 + 1) = fib (n + 1) + fib (n + 2) := by
       have e : n + 2 + 1 = (n + 1) + 2 := by omega
-      rw [e, fib_add_two]
+      rw [e, fib_add_two]; rfl
     have e3 : n + 1 + 1 = n + 2 := by omega
     rw [e3] at h2
     rw [h3, h1, h2, h5, h4]

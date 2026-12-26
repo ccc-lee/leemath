@@ -553,7 +553,7 @@ theorem totient_prime {p : Nat} (hp : Prime p) : totient p = p - 1 := by
     induction m with
     | zero =>
       intro _
-      rw [coprimeL_zero, length_nil']
+      rw [coprimeL_zero, length_nil']; rfl
     | succ m ih =>
       intro hm
       have ih' := ih (by omega)

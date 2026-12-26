@@ -32,7 +32,7 @@ theorem sub_one_dvd_pow_sub_one {x : Nat} (hx : 1 ≤ x) : ∀ k, x - 1 ∣ x ^ 
     have e : x ^ (k + 1) - 1 = x * (x ^ k - 1) + (x - 1) := by
       rw [_root_.Nat.pow_succ, hQ, hz, _root_.Nat.add_sub_cancel, _root_.Nat.add_sub_cancel]
       have e2 : (Q + 1) * (z + 1) = (z + 1) * Q + z + 1 := by ring
-      rw [e2]
+      rw [e2]; rfl
     rw [e]
     exact dvd_add (dvd_mul_of_dvd_right ih x) (dvd_refl (x - 1))
 

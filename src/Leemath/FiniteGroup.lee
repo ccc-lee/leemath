@@ -91,7 +91,7 @@ theorem card_cons_neg {P : Set α} {x : α} (l : List α) (h : ¬P x) :
 /-- Splitting a count: `|S| = |S ∩ T| + |S \ T|`. -/
 theorem card_split (S T : Set α) : (l : List α) →
     card l S = card l (fun x => S x ∧ T x) + card l (fun x => S x ∧ ¬T x)
-  | [] => by rw [card_nil, card_nil, card_nil]
+  | [] => by rw [card_nil, card_nil, card_nil]; rfl
   | x :: l => by
     have ih := card_split S T l
     by_cases hS : S x

@@ -246,7 +246,7 @@ theorem genProd_le {f g : Nat → Nat} (h : ∀ k, f k ≤ g k) : ∀ n, genProd
 theorem genProd_split (f : Nat → Nat) (a : Nat) : ∀ b,
     genProd f (a + b) = genProd f a * genProd (fun k => f (a + k)) b
   | 0 => by
-    rw [genProd_zero, _root_.Nat.mul_one]
+    rw [genProd_zero, _root_.Nat.mul_one]; rfl
   | b + 1 => by
     have e : genProd (fun k => f (a + k)) (b + 1) = f (a + b) * genProd (fun k => f (a + k)) b :=
       genProd_succ _ b
@@ -258,14 +258,14 @@ theorem genProd_le_of_le {f : Nat → Nat} (hf : ∀ k, 1 ≤ f k) {a b : Nat} (
     genProd f a ≤ genProd f b := by
   obtain ⟨c, hc⟩ : ∃ c, b = a + c := ⟨b - a, by omega⟩
   rw [hc, genProd_split]
-  exact le_mul_of_one_le (genProd_pos (fun k => hf (a + k)) c)
+  exact BertrandPrep.le_mul_of_one_le (genProd_pos (fun k => hf (a + k)) c)
 
 theorem genProd_eq_one {f : Nat → Nat} {n : Nat} (h : ∀ k, k < n → f k = 1) :
     genProd f n = 1 := by
   induction n with
   | zero => rw [genProd_zero]
   | succ n ih =>
-    rw [genProd_succ, h n (by omega), ih (fun k hk => h k (by omega))]
+    rw [genProd_succ, h n (by omega), ih (fun k hk => h k (by omega))]; rfl
 
 /-! ## The primorial -/
 
@@ -498,7 +498,7 @@ theorem primorial_lt_four_pow : ∀ n, 1 ≤ n → primorial n < 4 ^ n := by
       have hsplit : primorial (2 * t + 1)
           = primorial (t + 1) * genProd (fun k => primeFactor (t + 2 + k)) t := by
         rw [primorial_eq, primorial_eq, show 2 * t + 1 + 1 = (t + 2) + t by omega,
-          genProd_split, show t + 1 + 1 = t + 2 by omega]
+          genProd_split, show t + 1 + 1 = t + 2 by omega]; rfl
       have hinterval : genProd (fun k => primeFactor (t + 2 + k)) t
           = genProd (fun k => if primeB k = true ∧ t + 1 < k then k else 1) (2 * t + 2) := by
         rw [show 2 * t + 2 = (t + 2) + t by omega, genProd_split,
@@ -684,7 +684,7 @@ theorem sumN_indicator_lt (a : Nat) : ∀ m,
       by_cases h' : m ≤ a
       · rw [if_pos h']
         omega
-      · rw [if_neg h']
+      · rw [if_neg h']; rfl
 
 section Legendre
 
@@ -738,7 +738,7 @@ theorem div_succ_indicator {q : Nat} (hq : 0 < q) (m : Nat) :
       have e : q * (m / q + 1) = q * (m / q) + q := by ring
       omega
     have h2 : (m + 1) / q = m / q := div_eq_of_bounds hq (by omega) (by omega)
-    rw [if_neg h, h2]
+    rw [if_neg h, h2]; rfl
 
 /-- Counting multiples: `#{k < m : q ∣ k+1} = m / q`. -/
 theorem sumN_dvd_indicator {q : Nat} (hq : 0 < q) : ∀ m,
@@ -925,7 +925,7 @@ theorem vp_choose_eq_zero {p n : Nat} (hp : Prime p) (hn : 5 ≤ n)
       show (n + n) / p ^ (i + 1 + 1) = 2 * (n / p ^ (i + 1 + 1))
       have hpow := mul_self_le_pow hp.pos i
       rw [div_eq_zero_of_lt (show n + n < p ^ (i + 1 + 1) by omega),
-        div_eq_zero_of_lt (show n < p ^ (i + 1 + 1) by omega)]
+        div_eq_zero_of_lt (show n < p ^ (i + 1 + 1) by omega)]; rfl
     have hmul : sumN (fun i => 2 * (n / p ^ (i + 1 + 1))) (n + n - 1)
         = 2 * sumN (fun i => n / p ^ (i + 1 + 1)) (n + n - 1) :=
       sumN_mul 2 (fun i => n / p ^ (i + 1 + 1)) (n + n - 1)

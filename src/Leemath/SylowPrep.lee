@@ -125,7 +125,7 @@ theorem length_filter_sublists : (l : List α) → (m : Nat) →
     card (sublists l) (fun s => s.length = m) = Binomial.choose l.length m
   | [], 0 => by
     rw [sublists_nil, card_cons_pos (P := fun s : List α => s.length = 0) [] ListPerm.length_nil',
-      card_nil, ListPerm.length_nil', choose_zero_right]
+      card_nil, ListPerm.length_nil', choose_zero_right]; rfl
   | [], m + 1 => by
     have h : ¬(([] : List α).length = m + 1) := by
       rw [ListPerm.length_nil']
@@ -141,7 +141,7 @@ theorem length_filter_sublists : (l : List α) → (m : Nat) →
       show ¬((a :: s).length = 0)
       rw [ListPerm.length_cons']
       omega
-    rw [h0, choose_zero_right, choose_zero_right]
+    rw [h0, choose_zero_right, choose_zero_right]; rfl
   | a :: l, m + 1 => by
     rw [sublists_cons, card_append', length_filter_sublists l (m + 1),
       length_filter_map_cons a _ m, length_filter_sublists l m, ListPerm.length_cons',
@@ -367,7 +367,7 @@ theorem not_dvd_choose_pred {p a : Nat} (hp : Prime p) :
         have hsh := sumN_shift (fun k => Binomial.choose (p ^ a) k
           * Binomial.choose (p ^ a * t - 1) (p ^ a - 1 - k)) (p ^ a - 1)
         rw [e] at hsh
-        rw [hsh, choose_zero_right, _root_.Nat.one_mul, Nat.sub_zero]
+        rw [hsh, choose_zero_right, _root_.Nat.one_mul, Nat.sub_zero]; rfl
       rw [hsplit] at hvand
       intro hdvd
       rw [← hvand] at hdvd

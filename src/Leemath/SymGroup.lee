@@ -702,7 +702,7 @@ theorem sign_cycleOf : {l : List (Fin n)} → l.Nodup → l ≠ [] →
     sign (cycleOf l) = npow (-1 : Int) (l.length - 1)
   | [], _, hne => absurd rfl hne
   | a :: l, hl, _ => by
-    rw [cycleOf_cons, sign_cycleFrom hl, List.length_cons]
+    rw [cycleOf_cons, sign_cycleFrom hl, List.length_cons]; rfl
     try rfl
 
 /-! ## The sign homomorphism and the alternating group -/
@@ -727,8 +727,8 @@ theorem sign1_mul_mem (x y : Sign1) : x.val * y.val = 1 ∨ x.val * y.val = -1 :
     | inr hy => exact Or.inr (by rw [hx, hy]; try decide)
   | inr hx =>
     cases y.property with
-    | inl hy => exact Or.inr (by rw [hx, hy]; try decide)
-    | inr hy => exact Or.inl (by rw [hx, hy]; try decide)
+    | inl hy => exact Or.inr (by rw [hx, hy]; rfl; try decide)
+    | inr hy => exact Or.inl (by rw [hx, hy]; rfl; try decide)
 
 def sign1Mul (x y : Sign1) : Sign1 := ⟨x.val * y.val, sign1_mul_mem x y⟩
 def sign1One : Sign1 := ⟨1, Or.inl rfl⟩

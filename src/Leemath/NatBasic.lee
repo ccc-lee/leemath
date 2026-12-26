@@ -28,7 +28,7 @@ theorem not_lt_zero (n : Nat) : ¬n < 0 := by omega
 theorem one_pow (n : Nat) : 1 ^ n = 1 := by
   induction n with
   | zero => exact Nat.pow_zero 1
-  | succ n ih => rw [Nat.pow_succ, ih]
+  | succ n ih => rw [Nat.pow_succ, ih]; rfl
 theorem pow_add (a m n : Nat) : a ^ (m + n) = a ^ m * a ^ n := by
   induction n with
   | zero => rw [Nat.add_zero, Nat.pow_zero, Nat.mul_one]
@@ -39,7 +39,7 @@ theorem pow_mul (a m n : Nat) : a ^ (m * n) = (a ^ m) ^ n := by
   | succ n ih => rw [Nat.mul_succ, Nat.pow_add, ih, Nat.pow_succ]
 theorem mul_pow (a b n : Nat) : (a * b) ^ n = a ^ n * b ^ n := by
   induction n with
-  | zero => rw [Nat.pow_zero, Nat.pow_zero, Nat.pow_zero]
+  | zero => rw [Nat.pow_zero, Nat.pow_zero, Nat.pow_zero]; rfl
   | succ n ih =>
     rw [Nat.pow_succ, Nat.pow_succ, Nat.pow_succ, ih]
     ring
@@ -52,7 +52,7 @@ theorem pow_le_pow_left {a b : Nat} (h : a ≤ b) (n : Nat) : a ^ n ≤ b ^ n :=
     exact Nat.le_trans (Nat.mul_le_mul_right a ih) (Nat.mul_le_mul_left (b ^ n) h)
 theorem mod_self (n : Nat) : n % n = 0 := by
   cases n with
-  | zero => rw [Nat.mod_eq_sub]
+  | zero => rw [Nat.mod_eq_sub]; rfl
   | succ k =>
     have h := Nat.mul_mod_self 1 (k + 1) (by omega)
     rw [Nat.mul_one] at h

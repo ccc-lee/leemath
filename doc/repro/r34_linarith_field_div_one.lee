@@ -1,0 +1,15 @@
+-- lee-requests #34: `linarith` over a non-`Rat` ordered field (leemath's bridge):
+-- (a) division by a numeral is an atom, although `OrderedField` has `div_eq_mul_inv` and
+--     `mul_inv_cancel`; (b) `One.one` (what `npow_zero` produces) is not read as `1`.
+import Leemath.OrderBridge
+open Leemath Leemath.LinearOrderedField Leemath.Ring
+
+variable {F : Type} [LinearOrderedField F]
+
+-- (a) fails: "no contradiction" (`(a + b) / (1 + 1)` is an atom)
+example (a b : F) (h : a < b) : a < (a + b) / (1 + 1) := by linarith
+
+-- (b) fails: `One.one` is an atom
+example (x : F) (h : 0 ≤ x) : 1 + 0 * x ≤ npow (1 + x) 0 := by
+  rw [npow_zero]
+  linarith
